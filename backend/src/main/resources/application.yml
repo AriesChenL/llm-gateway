@@ -1,0 +1,12 @@
+spring:
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/gateway}
+    username: ${DB_USER:gateway}
+    password: ${DB_PASSWORD:gateway}
+
+gateway:
+  # base64 of 32 random bytes, encrypts channel upstream keys; no default on purpose
+  secret: ${GATEWAY_SECRET}

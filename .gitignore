@@ -1,0 +1,6 @@
+target/
+.idea/
+*.iml
+.claude/
+node_modules/
+dist/
