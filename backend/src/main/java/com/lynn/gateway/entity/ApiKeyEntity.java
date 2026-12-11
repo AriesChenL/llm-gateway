@@ -22,27 +22,35 @@ public class ApiKeyEntity {
     private String keyPrefix;
     private String name;
     private boolean enabled = true;
+    /** 每分钟最多多少次请求，null 表示不限。 */
+    private Integer rpmLimit;
     @Column(insertable = false, updatable = false)
     private OffsetDateTime createdAt;
 
     protected ApiKeyEntity() {}
 
-    public ApiKeyEntity(long userId, String keyHash, String keyPrefix, String name) {
+    public ApiKeyEntity(long userId, String keyHash, String keyPrefix, String name, Integer rpmLimit) {
         this.userId = userId;
         this.keyHash = keyHash;
         this.keyPrefix = keyPrefix;
         this.name = name;
+        this.rpmLimit = rpmLimit;
     }
 
     public Long getId() { return id; }
 
     public void disable() { this.enabled = false; }
 
+    public void configure(String name, Integer rpmLimit) {
+        this.name = name;
+        this.rpmLimit = rpmLimit;
+    }
+
     public ApiKey toApiKey() {
-        return new ApiKey(id, userId);
+        return new ApiKey(id, userId, rpmLimit);
     }
 
     public ApiKeySummary toSummary() {
-        return new ApiKeySummary(id, name, keyPrefix, enabled, createdAt);
+        return new ApiKeySummary(id, name, keyPrefix, enabled, rpmLimit, createdAt);
     }
 }

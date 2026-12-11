@@ -13,6 +13,7 @@ Layout (`com.lynn.gateway`):
 - `routing/`: `ChannelSelector` (default `AffinityChannelSelector`, weighted rendezvous hashing).
 - `breaker/`: `ChannelHealth` keeps one Resilience4j breaker per channel (built-in error-rate rule) and runs every `BreakerRule` bean after each upstream call; a hit opens the channel for the rule's duration. New rule = new bean. `ForwardFilter` must `record` or `release` once on every exit after `tryAcquire`, or half-open permits leak. Skipped channels appear in traces as attempt status -1.
 - `billing/`: `PricingPolicy` (default `PerTokenPricing`), `BillingService` (authorize before, settle after; settle = charge + trace in one transaction).
+- `ratelimit/`: `KeyRateLimiter` (Resilience4j RateLimiter per api key, 1-minute fixed window). A changed `rpmLimit` replaces the limiter so it applies at once (`changeLimitForPeriod` waits for the next period). `RateLimitFilter` runs after PARSE so 429s are traced.
 - `catalog/`: `RelayCatalog` serves hot-path reads (api keys, channels, prices, model names) from Caffeine caches. Admin services publish `CatalogChangedEvent`; caches are cleared AFTER_COMMIT (not `@CacheEvict`, which would clear before commit and let stale rows back in). Tests that seed through repositories must clear caches first.
 - `admin/`: controllers -> services -> repositories, DTOs with Bean Validation, `AdminExceptionHandler`.
 - `entity/` JPA entities, `repository/` Spring Data interfaces, `domain/` records passed between layers, `security/` admin auth + key encryption (`EncryptedStringConverter`).
@@ -20,7 +21,7 @@ Layout (`com.lynn.gateway`):
 - `upstream/`: `UpstreamClient` applies connect / response-header timeouts and wraps every body in `IdleTimeoutInputStream` (a watchdog closes the stream when one read waits longer than `idle-timeout`; closing unblocks JDK HttpClient reads, verified on JDK 25). Don't test it with `PipedInputStream`: its close does not wake a blocked read.
 - All code comments are written in Chinese.
 
-- Test: `cd backend && mvn -q test -Dtest='RelayIntegrationTest,*AdapterTest,AffinityChannelSelectorTest,PerTokenPricingTest,RetryAfterTest,BreakerRulesTest,ChannelHealthTest,IdleTimeoutInputStreamTest'`; read `target/surefire-reports/TEST-*.xml`. Needs Docker; tests use local images `postgres:16` and `testcontainers/ryuk:0.12.0` (Docker Hub may be unreachable).
+- Test: `cd backend && mvn -q test -Dtest='RelayIntegrationTest,*AdapterTest,AffinityChannelSelectorTest,PerTokenPricingTest,RetryAfterTest,BreakerRulesTest,ChannelHealthTest,IdleTimeoutInputStreamTest,KeyRateLimiterTest'`; read `target/surefire-reports/TEST-*.xml`. Needs Docker; tests use local images `postgres:16` and `testcontainers/ryuk:0.12.0` (Docker Hub may be unreachable).
 - Run: `docker compose -f backend/compose.yaml up -d`, then `GATEWAY_SECRET=... GATEWAY_ADMIN_TOKEN=... mvn spring-boot:run`. `GATEWAY_SECRET` is base64 of 32 bytes (`openssl rand -base64 32`); keep it, it decrypts stored channel keys. Admin API is `/admin/**` with `Authorization: Bearer <GATEWAY_ADMIN_TOKEN>`.
 - Billing: prices in `models` are USD per 1M tokens by client-facing model name; cost = usage x price x user group_ratio, charged after the response. Unpriced models are refused.
 - Requests are passed through, never converted: OpenAI clients only reach `openai` channels, Anthropic clients only `anthropic` channels. Channel `base_url` has no `/v1` suffix.
@@ -29,4 +30,4 @@ Layout (`com.lynn.gateway`):
 
 - Dev: `cd frontend && npm install && npm run dev`; Vite proxies `/admin` to `GATEWAY_URL` (default `http://localhost:8080`). Log in with `GATEWAY_ADMIN_TOKEN`; it is kept in localStorage.
 - Check: `npm run build` (vue-tsc type check + build).
-- Element Plus multi-select (channel models): browser automation must click `.el-select__wrapper`, then type and press Enter; filling the combobox does not create a tag.
+- Element Plus in browser automation: multi-select needs a click on `.el-select__wrapper` then type + Enter (filling the combobox creates no tag); switches need a click on `.el-switch` (the role=switch input is hidden); the keys drawer is itself a dialog titled "...的密钥", so match the key dialog by its exact title.

@@ -1,5 +1,6 @@
 package com.lynn.gateway.admin;
 
+import com.lynn.gateway.admin.dto.ApiKeyRequest;
 import com.lynn.gateway.admin.dto.CreatedKeyResponse;
 import com.lynn.gateway.admin.dto.UserRequest;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
@@ -69,15 +70,24 @@ public class UserAdminService {
 
     /** 生成 Key，只存哈希和前缀，明文只在这里返回一次。 */
     @Transactional
-    public CreatedKeyResponse createKey(long userId, String name) {
+    public CreatedKeyResponse createKey(long userId, ApiKeyRequest req) {
         find(userId);
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
         String key = "sk-" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-        ApiKeyEntity saved = keys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(key), key.substring(0, KEY_PREFIX_LENGTH), name));
+        ApiKeyEntity saved = keys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(key),
+                key.substring(0, KEY_PREFIX_LENGTH), req.name(), req.rpmLimit()));
         // 新 Key 之前不可能被查过，但「查不到」也会缓存，保险起见一起清
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
         return new CreatedKeyResponse(saved.getId(), key);
+    }
+
+    /** 修改备注和每分钟上限；提交后清掉 Key 缓存，新上限下一个请求就生效。 */
+    @Transactional
+    public void updateKey(long keyId, ApiKeyRequest req) {
+        ApiKeyEntity key = keys.findById(keyId).orElseThrow(() -> GatewayException.notFound("key " + keyId + " not found"));
+        key.configure(req.name(), req.rpmLimit());
+        events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
     }
 
     @Transactional

@@ -160,7 +160,7 @@ class RelayIntegrationTest {
         price("gpt-x", "2", "8", "0.5", "2.5");
         price("claude-x", "3", "15", "0.3", "3.75");
         price("nobody", "1", "1", "1", "1");
-        apiKeys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(KEY), KEY.substring(0, 8), null));
+        apiKeys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(KEY), KEY.substring(0, 8), null, null));
     }
 
     @AfterEach
@@ -688,5 +688,40 @@ class RelayIntegrationTest {
 
         assertThat(chat("b").statusCode()).isEqualTo(503);
         assertThat(u.bodies).hasSize(1);
+    }
+
+    @Test
+    void perKeyRateLimitConfiguredInAdmin() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[]}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        String key = json.readTree(admin("POST", "/admin/users/" + userId + "/keys", "{\"name\":\"limited\",\"rpmLimit\":2}").body())
+                .path("key").asString();
+        long keyId = json.readTree(admin("GET", "/admin/users/" + userId + "/keys", null).body()).valueStream()
+                .filter(k -> "limited".equals(k.path("name").asString())).findFirst().orElseThrow().path("id").asLong();
+        String body = "{\"model\":\"gpt-x\",\"messages\":[]}";
+
+        assertThat(post("/v1/chat/completions", body, "Authorization", "Bearer " + key).statusCode()).isEqualTo(200);
+        assertThat(post("/v1/chat/completions", body, "Authorization", "Bearer " + key).statusCode()).isEqualTo(200);
+        HttpResponse<String> limited = post("/v1/chat/completions", body, "Authorization", "Bearer " + key);
+
+        assertThat(limited.statusCode()).isEqualTo(429);
+        assertThat(limited.body()).contains("rate_limit_error").contains("2 requests per minute");
+        assertThat(Long.parseLong(limited.headers().firstValue("Retry-After").orElseThrow())).isBetween(1L, 60L);
+        assertThat(log(limited).statusCode()).isEqualTo(429);
+        assertThat(u.bodies).hasSize(2);
+        // 别的 Key 不受影响
+        assertThat(chat("other key").statusCode()).isEqualTo(200);
+
+        // 后台调高上限，立即生效
+        admin("PUT", "/admin/keys/" + keyId, "{\"name\":\"limited\",\"rpmLimit\":10}");
+        assertThat(post("/v1/chat/completions", body, "Authorization", "Bearer " + key).statusCode()).isEqualTo(200);
+        assertThat(admin("GET", "/admin/users/" + userId + "/keys", null).body()).contains("\"rpmLimit\":10");
+    }
+
+    @Test
+    void rateLimitMustBePositive() throws Exception {
+        HttpResponse<String> r = admin("POST", "/admin/users/" + userId + "/keys", "{\"name\":\"x\",\"rpmLimit\":0}", ADMIN);
+        assertThat(r.statusCode()).isEqualTo(400);
+        assertThat(r.body()).contains("rpmLimit");
     }
 }

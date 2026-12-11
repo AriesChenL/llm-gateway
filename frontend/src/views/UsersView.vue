@@ -4,7 +4,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, fmtTime, fmtUsd } from '../api'
 
 interface User { id: number; name: string; balance: number; groupRatio: number; createdAt: string }
-interface Key { id: number; name: string | null; keyPrefix: string; enabled: boolean; createdAt: string }
+interface Key {
+  id: number; name: string | null; keyPrefix: string; enabled: boolean; rpmLimit: number | null; createdAt: string
+}
 
 const rows = ref<User[]>([])
 const loading = ref(false)
@@ -16,6 +18,11 @@ const userForm = ref({ name: '', groupRatio: 1 })
 const keysUser = ref<User | null>(null)
 const keys = ref<Key[]>([])
 const newKey = ref('')
+
+/** 新建或编辑密钥的弹窗；rpmLimit 为 null 表示不限。 */
+const keyDialog = ref(false)
+const editingKeyId = ref<number | null>(null)
+const keyForm = ref({ name: '', limited: false, rpmLimit: 60 })
 
 async function load() {
   loading.value = true
@@ -63,10 +70,28 @@ async function openKeys(u: User) {
   keys.value = await api<Key[]>('GET', `/users/${u.id}/keys`)
 }
 
-async function createKey() {
-  const { value } = await ElMessageBox.prompt('密钥备注（可选，比如用在哪台机器）', '新建密钥', { inputValue: '' })
-  const res = await api<{ key: string }>('POST', `/users/${keysUser.value!.id}/keys`, { name: value || null })
-  newKey.value = res.key
+function openCreateKey() {
+  editingKeyId.value = null
+  keyForm.value = { name: '', limited: false, rpmLimit: 60 }
+  keyDialog.value = true
+}
+
+function openEditKey(k: Key) {
+  editingKeyId.value = k.id
+  keyForm.value = { name: k.name ?? '', limited: k.rpmLimit != null, rpmLimit: k.rpmLimit ?? 60 }
+  keyDialog.value = true
+}
+
+async function saveKey() {
+  const body = { name: keyForm.value.name.trim() || null, rpmLimit: keyForm.value.limited ? keyForm.value.rpmLimit : null }
+  if (editingKeyId.value == null) {
+    const res = await api<{ key: string }>('POST', `/users/${keysUser.value!.id}/keys`, body)
+    newKey.value = res.key
+  } else {
+    await api('PUT', `/keys/${editingKeyId.value}`, body)
+    ElMessage.success('已保存，立即生效')
+  }
+  keyDialog.value = false
   await openKeys(keysUser.value!)
 }
 
@@ -128,25 +153,51 @@ async function copy(text: string) {
         <el-button size="small" @click="copy(newKey)">复制</el-button>
       </div>
     </el-alert>
-    <el-button type="primary" @click="createKey" style="margin-bottom: 12px">新建密钥</el-button>
+    <el-button type="primary" @click="openCreateKey" style="margin-bottom: 12px">新建密钥</el-button>
     <el-table :data="keys" border empty-text="还没有密钥">
       <el-table-column label="密钥" width="130"><template #default="{ row }">{{ row.keyPrefix }}…</template></el-table-column>
       <el-table-column prop="name" label="备注" />
+      <el-table-column label="每分钟上限" width="100">
+        <template #default="{ row }">{{ row.rpmLimit ?? '不限' }}</template>
+      </el-table-column>
       <el-table-column label="状态" width="80">
         <template #default="{ row }">
           <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '已停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="80">
+      <el-table-column label="操作" width="110">
         <template #default="{ row }">
-          <el-button v-if="row.enabled" link type="danger" @click="disableKey(row)">停用</el-button>
+          <template v-if="row.enabled">
+            <el-button link type="primary" @click="openEditKey(row)">编辑</el-button>
+            <el-button link type="danger" @click="disableKey(row)">停用</el-button>
+          </template>
         </template>
       </el-table-column>
     </el-table>
   </el-drawer>
+
+  <el-dialog v-model="keyDialog" :title="editingKeyId == null ? '新建密钥' : '编辑密钥'" width="420px" append-to-body>
+    <el-form label-width="96px">
+      <el-form-item label="备注">
+        <el-input v-model="keyForm.name" placeholder="可选，比如用在哪台机器" />
+      </el-form-item>
+      <el-form-item label="限制请求数">
+        <el-switch v-model="keyForm.limited" />
+      </el-form-item>
+      <el-form-item v-if="keyForm.limited" label="每分钟上限">
+        <el-input-number v-model="keyForm.rpmLimit" :min="1" :step="10" />
+        <span class="unit">次 / 分钟</span>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="keyDialog = false">取消</el-button>
+      <el-button type="primary" @click="saveKey">保存</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
 .new-key { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .new-key code { word-break: break-all; }
+.unit { margin-left: 8px; color: var(--el-text-color-secondary); }
 </style>
