@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { PhBroadcast } from '@phosphor-icons/vue'
-import { api, fmtInt, fmtTime, fmtUsd } from '../api'
+import { PhX, PhMagnifyingGlass, PhArrowsLeftRight, PhArrowClockwise } from '@phosphor-icons/vue'
+import { api, fmtInt, fmtShortTime, fmtTime } from '../api'
+import { toast } from '../notify'
 import { useLookups } from '../lookups'
 import TraceDrawer, { type FilterField, type Log } from '../components/TraceDrawer.vue'
+import StatusBadge from '../components/StatusBadge.vue'
+import Money from '../components/Money.vue'
+import EmptyState from '../components/EmptyState.vue'
+import TableSkeleton from '../components/TableSkeleton.vue'
+import { statusKind } from '../components/status'
 
 const PAGE = 50
 const LIVE_EVERY_MS = 10_000
@@ -92,7 +97,7 @@ function apiParams(more: boolean) {
 async function load(more = false) {
   const traceId = filter.traceId.trim()
   if (traceId && !UUID.test(traceId)) {
-    ElMessage.error('Trace ID 格式不对，应该是响应头 x-trace-id 里的那串 UUID')
+    toast.error('Trace ID 格式不对，应该是响应头 x-trace-id 里的那串 UUID')
     return
   }
   loading.value = true
@@ -163,81 +168,104 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
 })
 
-const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s < 500 ? 'warning' : 'danger')
+
+/** 空状态里描述当前筛选条件，让人知道为什么是空的。 */
+const filterSummary = computed(() => {
+  const parts: string[] = []
+  if (filter.traceId.trim()) parts.push(`Trace ID = ${filter.traceId.trim().slice(0, 8)}…`)
+  if (filter.model) parts.push(`模型 = ${filter.model}`)
+  if (filter.userId) parts.push(`用户 = ${userName(+filter.userId)}`)
+  if (filter.apiKeyId) parts.push(`Key = ${keyLabel(+filter.apiKeyId)}`)
+  if (filter.channelId) parts.push(`渠道 = ${channelName(+filter.channelId)}`)
+  if (filter.status) parts.push(`状态 = ${STATUSES.find((x) => x.value === filter.status)?.label ?? filter.status}`)
+  const range = RANGES.find((r) => r.key === filter.range)?.label
+  return `${range}${parts.length ? '，' + parts.join('，') : ''}`
+})
 const rowClass = ({ rowIndex }: { rowIndex: number }) => (rowIndex === selected.value ? 'is-selected' : '')
 const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || String(k.userId) === filter.userId))
 </script>
 
 <template>
-  <section class="panel">
-    <div class="filters">
-      <el-input v-model="filter.traceId" placeholder="Trace ID（响应头 x-trace-id）" clearable class="trace-input"
-        @keyup.enter="apply" @clear="apply" />
-      <el-select v-model="filter.range" class="w-range" @change="filter.range !== 'custom' && apply()">
+  <section class="panel logs">
+    <Teleport to="#page-actions" defer>
+      <el-button v-if="activeCount" link type="primary" @click="clearFilters"><PhX :size="13" />清空筛选（{{ activeCount }}）</el-button>
+      <el-tooltip content="每 10 秒自动刷新（打开详情时暂停）">
+        <button type="button" class="live" :class="{ on: live }" @click="live = !live">
+          <span class="pulse" />{{ live ? '实时追踪中' : '实时追踪' }}
+        </button>
+      </el-tooltip>
+    </Teleport>
+
+    <div class="panel-toolbar">
+      <el-input v-model="filter.traceId" placeholder="Trace ID（x-trace-id）" clearable class="trace-input"
+        :class="{ 'filter-active': filter.traceId }" @keyup.enter="apply" @clear="apply">
+        <template #prefix><PhMagnifyingGlass :size="13" /></template>
+      </el-input>
+      <el-select v-model="filter.range" class="w-range" :class="{ 'filter-active': filter.range !== '24h' }"
+        @change="filter.range !== 'custom' && apply()">
         <el-option v-for="r in RANGES" :key="r.key" :value="r.key" :label="r.label" />
       </el-select>
-      <el-date-picker v-if="filter.range === 'custom'" v-model="filter.custom" type="datetimerange"
-        start-placeholder="开始" end-placeholder="结束" class="w-custom" @change="apply" />
-      <el-select v-model="filter.model" placeholder="模型" clearable filterable class="w-md" @change="apply">
+      <el-date-picker v-if="filter.range === 'custom'" v-model="filter.custom" type="datetimerange" format="MM-DD HH:mm"
+        start-placeholder="开始" end-placeholder="结束" class="w-custom filter-active" @change="apply" />
+      <el-select v-model="filter.model" placeholder="模型" clearable filterable class="w-md" :class="{ 'filter-active': filter.model }" @change="apply">
         <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
       </el-select>
-      <el-select v-model="filter.userId" placeholder="用户" clearable filterable class="w-sm" @change="apply">
+      <el-select v-model="filter.userId" placeholder="用户" clearable filterable class="w-sm" :class="{ 'filter-active': filter.userId }" @change="apply">
         <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
       </el-select>
-      <el-select v-model="filter.apiKeyId" placeholder="API Key" clearable filterable class="w-sm" @change="apply">
+      <el-select v-model="filter.apiKeyId" placeholder="API Key" clearable filterable class="w-sm" :class="{ 'filter-active': filter.apiKeyId }" @change="apply">
         <el-option v-for="k in keyOptions" :key="k.id" :value="String(k.id)" :label="k.name || k.keyPrefix + '…'" />
       </el-select>
-      <el-select v-model="filter.channelId" placeholder="渠道" clearable filterable class="w-sm" @change="apply">
+      <el-select v-model="filter.channelId" placeholder="渠道" clearable filterable class="w-sm" :class="{ 'filter-active': filter.channelId }" @change="apply">
         <el-option v-for="c in lookups.channels" :key="c.id" :value="String(c.id)" :label="c.name" />
       </el-select>
-      <el-select v-model="filter.status" placeholder="状态" clearable class="w-sm" @change="apply">
-        <el-option v-for="s in STATUSES" :key="s.value" :value="s.value" :label="s.label" />
+      <el-select v-model="filter.status" placeholder="全部状态" clearable class="w-sm" :class="{ 'filter-active': filter.status }" @change="apply">
+        <el-option v-for="st in STATUSES" :key="st.value" :value="st.value" :label="st.label" />
       </el-select>
-      <div class="right">
-        <el-button v-if="activeCount" link type="primary" @click="clearFilters">清空筛选（{{ activeCount }}）</el-button>
-        <el-tooltip content="每 10 秒自动刷新（打开详情时暂停）">
-          <el-button :type="live ? 'primary' : 'default'" @click="live = !live">
-            <PhBroadcast :size="15" :weight="live ? 'fill' : 'regular'" />&nbsp;实时
-          </el-button>
-        </el-tooltip>
-      </div>
     </div>
 
-    <el-table :data="rows" v-loading="loading" row-key="traceId" :row-class-name="rowClass" class="clickable"
-      :empty-text="filter.traceId.trim() ? '没有找到这个 Trace ID 的记录' : '没有符合条件的请求'"
+    <TableSkeleton v-if="loading && !rows.length" :cols="8" :rows="8" />
+    <EmptyState v-else-if="!rows.length" :title="filter.traceId.trim() ? '没有找到这个 Trace ID 的记录' : '没有找到匹配的请求 Trace'"
+      :description="`当前筛选条件（${filterSummary}）下暂无请求记录，请调整时间范围或清空筛选。`">
+      <el-button v-if="activeCount" @click="clearFilters"><PhX :size="13" />清空筛选（{{ activeCount }}）</el-button>
+      <el-button type="primary" @click="load()"><PhArrowClockwise :size="13" />刷新列表</el-button>
+    </EmptyState>
+    <el-table v-else :data="rows" row-key="traceId" :row-class-name="rowClass" class="clickable"
       @row-click="(_row: Log, _c: unknown, e: Event) => { selected = rows.indexOf(_row); (e.target as HTMLElement).blur?.() }">
-      <el-table-column label="时间" width="165">
-        <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
+      <el-table-column label="时间" width="138">
+        <template #default="{ row }"><el-tooltip :content="fmtTime(row.createdAt)"><span class="num muted-strong">{{ fmtShortTime(row.createdAt) }}</span></el-tooltip></template>
       </el-table-column>
-      <el-table-column label="用户 / Key" min-width="140">
+      <el-table-column label="用户 / Key" min-width="110">
         <template #default="{ row }">
-          <div class="two-line"><span>{{ userName(row.userId) }}</span><small>{{ keyLabel(row.apiKeyId) }}</small></div>
+          <div class="two-line"><b>{{ userName(row.userId) }}</b><small>{{ keyLabel(row.apiKeyId) }}</small></div>
         </template>
       </el-table-column>
-      <el-table-column label="模型" min-width="120">
+      <el-table-column label="模型" min-width="160">
         <template #default="{ row }">
-          <div class="two-line"><span>{{ row.model }}</span><small v-if="row.requestedModel">请求名 {{ row.requestedModel }}</small></div>
+          <div class="two-line"><span class="mono">{{ row.model }}</span><small v-if="row.requestedModel">请求名 <span class="mono">{{ row.requestedModel }}</span></small></div>
         </template>
       </el-table-column>
       <el-table-column label="渠道" min-width="110">
         <template #default="{ row }">{{ row.channelId == null ? '-' : channelName(row.channelId) }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="130">
+      <el-table-column label="状态" width="150">
         <template #default="{ row }">
-          <el-tag :type="statusType(row.statusCode)">{{ row.statusCode ?? (row.error ? '中断' : '-') }}</el-tag>
-          <el-tag v-if="row.attempts.length > 1" type="info" size="small" class="ml">换渠道</el-tag>
+          <div class="badges">
+            <StatusBadge :kind="row.statusCode == null ? 'err' : statusKind(row.statusCode)" :label="row.statusCode ?? (row.error ? '中断' : '-')" />
+            <StatusBadge v-if="row.attempts.length > 1" kind="warn" :icon="PhArrowsLeftRight" label="换渠道" />
+          </div>
         </template>
       </el-table-column>
-      <el-table-column label="首字 / 总耗时" width="120">
-        <template #default="{ row }">{{ row.ttftMs ?? '-' }} / {{ row.durationMs }} ms</template>
+      <el-table-column label="首字 / 总耗时" width="130" align="right">
+        <template #default="{ row }"><span class="num">{{ row.ttftMs == null ? '–' : fmtInt(row.ttftMs) }} / {{ fmtInt(row.durationMs) }} ms</span></template>
       </el-table-column>
-      <el-table-column label="输入 / 缓存读 / 输出" min-width="160">
+      <el-table-column label="输入 / 缓存读 / 输出" min-width="170" align="right">
         <template #default="{ row }">
-          {{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.outputTokens) }}
+          <span class="num">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.outputTokens) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="费用" width="100">
-        <template #default="{ row }">{{ fmtUsd(row.cost) }}</template>
+      <el-table-column label="费用" width="110" align="right">
+        <template #default="{ row }"><Money :value="row.cost" strong /></template>
       </el-table-column>
     </el-table>
     <div class="more" v-if="hasMore">
@@ -250,17 +278,27 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 </template>
 
 <style scoped>
-.filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
-.trace-input { width: 300px; }
-.w-range { width: 120px; }
-.w-custom { width: 340px; }
-.w-md { width: 160px; }
-.w-sm { width: 128px; }
-.right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-.two-line { display: flex; flex-direction: column; line-height: 1.35; }
-.two-line small { color: var(--ink-3); font-size: 12px; }
-.ml { margin-left: 4px; }
-.more { text-align: center; margin-top: 12px; }
+.trace-input { width: 196px; }
+.w-range { width: 104px; }
+.w-custom { width: 270px; }
+.w-md { width: 140px; }
+.w-sm { width: 112px; }
+.two-line { display: flex; flex-direction: column; line-height: 1.4; }
+.two-line b { font-weight: 600; }
+.two-line small { color: var(--text-tertiary); font-size: 11.5px; }
+.badges { display: flex; gap: 4px; flex-wrap: wrap; }
+.muted-strong { color: var(--text-secondary); }
+.more { text-align: center; padding: 12px; border-top: 1px solid var(--border-subtle); }
 .clickable :deep(.el-table__row) { cursor: pointer; }
-.clickable :deep(.el-table__row.is-selected > td) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+
+.live {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: var(--r-md);
+  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  color: var(--text-secondary); background: var(--glass-l2-bg); border: 1px solid var(--border-default);
+  box-shadow: var(--glass-l2-rim); transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+}
+.live .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
+.live.on { color: var(--ok-text); background: var(--ok-bg); border-color: var(--ok-border); }
+.live.on .pulse { background: var(--ok-solid); animation: breathe 2000ms ease-in-out infinite; }
+@keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); } 50% { box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.15); } }
 </style>

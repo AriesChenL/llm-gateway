@@ -4,6 +4,7 @@ import com.lynn.gateway.domain.BreakdownRow;
 import com.lynn.gateway.domain.ChannelModelStats;
 import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.domain.SeriesPoint;
+import com.lynn.gateway.domain.StatsSummary;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -50,6 +51,12 @@ public class TraceAdminController {
                                     @RequestParam(defaultValue = "UTC") String zone,
                                     @RequestParam(defaultValue = "none") String groupBy) {
         return analytics.series(hours, bucket, zone, groupBy);
+    }
+
+    /** 汇总数字和环比：当前时间段对比紧挨着的上一个同等时间段。 */
+    @GetMapping("/stats/summary")
+    public StatsSummary summary(@RequestParam(defaultValue = "24") int hours) {
+        return analytics.summary(hours);
     }
 
     /** 排行：按维度汇总，花费高的在前。 */
