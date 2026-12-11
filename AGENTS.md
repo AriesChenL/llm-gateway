@@ -3,7 +3,7 @@
 LLM API gateway: channels, model mapping, channel affinity for upstream prompt cache, per-request trace.
 
 - `backend/`: Java 25, Spring Boot 4.1 (MVC + virtual threads), Spring Data JPA (Hibernate 7) on Postgres, Flyway owns the schema (`ddl-auto: none`). No Lombok (breaks on JDK 25). No JdbcClient/JdbcTemplate: data access goes through Spring Data repositories.
-- `frontend/`: admin UI, Vue 3 + Vite + TypeScript + Element Plus + vue-router.
+- `frontend/`: admin UI, Vue 3 + Vite + TypeScript + Element Plus + vue-router, liquid-glass theme (light/dark follows the OS).
 
 ## backend
 
@@ -30,4 +30,8 @@ Layout (`com.lynn.gateway`):
 
 - Dev: `cd frontend && npm install && npm run dev`; Vite proxies `/admin` to `GATEWAY_URL` (default `http://localhost:8080`). Log in with `GATEWAY_ADMIN_TOKEN`; it is kept in localStorage.
 - Check: `npm run build` (vue-tsc type check + build).
+- Look: all styling lives in `src/styles/theme.css` (design tokens, Element Plus variable overrides, glass surfaces); `src/theme.ts` toggles `html.dark` from `prefers-color-scheme`. One accent color (`--accent`); every Element color derives from it via `color-mix`. Fonts: Geist / Geist Mono (fontsource) + PingFang SC; icons: Phosphor.
+- Every `el-dialog` / `el-drawer` needs `append-to-body`: `.panel` uses `backdrop-filter`, which makes it the containing block for fixed children, so in-place overlays get clipped inside the panel.
+- Element table colors are variables declared on `.el-table` itself; override them on `.el-table`, not `:root`.
+- Each routed view must have a single root element (page transition uses `mode="out-in"`).
 - Element Plus in browser automation: multi-select needs a click on `.el-select__wrapper` then type + Enter (filling the combobox creates no tag); switches need a click on `.el-switch` (the role=switch input is hidden); the keys drawer is itself a dialog titled "...的密钥", so match the key dialog by its exact title.

@@ -57,6 +57,7 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
 </script>
 
 <template>
+  <section class="panel">
   <div class="toolbar">
     <el-input v-model="filter.traceId" placeholder="Trace ID（响应头 x-trace-id）" clearable style="width: 330px"
       @keyup.enter="load()" />
@@ -66,7 +67,7 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
     <el-button type="primary" @click="load()" :loading="loading">查询</el-button>
   </div>
 
-  <el-table :data="rows" v-loading="loading" border row-key="traceId" :expand-row-keys="expanded"
+  <el-table :data="rows" v-loading="loading" row-key="traceId" :expand-row-keys="expanded"
     :empty-text="filter.traceId.trim() ? '没有找到这个 Trace ID 的记录' : '没有请求记录'">
     <el-table-column type="expand">
       <template #default="{ row }">
@@ -75,7 +76,7 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
           <p><b>上游模型：</b>{{ row.upstreamModel ?? '-' }}　<b>流式：</b>{{ row.stream ? '是' : '否' }}</p>
           <p v-if="row.error"><b>错误：</b><code>{{ row.error }}</code></p>
           <b>渠道尝试（按顺序）：</b>
-          <el-table :data="row.attempts" size="small" border style="margin-top: 8px" empty-text="未发往上游">
+          <el-table :data="row.attempts" size="small" style="margin-top: 8px" empty-text="未发往上游">
             <el-table-column prop="channelId" label="渠道 ID" width="90" />
             <el-table-column prop="status" label="状态码" width="90">
               <template #default="{ row: a }">{{ a.status === -1 ? '熔断跳过' : a.status || '连接失败' }}</template>
@@ -90,11 +91,11 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
       <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
     </el-table-column>
     <el-table-column prop="userId" label="用户" width="70" />
-    <el-table-column prop="model" label="模型" min-width="130" />
+    <el-table-column prop="model" label="模型" min-width="120" />
     <el-table-column label="渠道" width="70">
       <template #default="{ row }">{{ row.channelId ?? '-' }}</template>
     </el-table-column>
-    <el-table-column label="状态" width="90">
+    <el-table-column label="状态" width="140">
       <template #default="{ row }">
         <el-tag :type="statusType(row.statusCode)">{{ row.statusCode ?? (row.error ? '中断' : '-') }}</el-tag>
         <el-tag v-if="row.attempts.length > 1" type="info" size="small" style="margin-left: 4px">换渠道</el-tag>
@@ -116,6 +117,7 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
   <div style="text-align: center; margin-top: 12px" v-if="hasMore">
     <el-button @click="load(true)" :loading="loading">加载更多</el-button>
   </div>
+  </section>
 </template>
 
 <style scoped>

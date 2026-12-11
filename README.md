@@ -17,7 +17,7 @@
 
 ```
 backend/    后端：Java 25 + Spring Boot 4（虚拟线程）+ Spring Data JPA + PostgreSQL + Flyway
-frontend/   管理后台：Vue 3 + Vite + TypeScript + Element Plus
+frontend/   管理后台：Vue 3 + Vite + TypeScript + Element Plus，液态玻璃风格，浅色 / 深色跟随系统
 ```
 
 后端分层（`backend/src/main/java/com/lynn/gateway`）：

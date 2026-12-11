@@ -113,21 +113,22 @@ async function remove(c: Channel) {
 </script>
 
 <template>
+  <section class="panel">
   <div class="toolbar">
     <el-button type="primary" @click="openCreate">新增渠道</el-button>
     <span class="hint">同优先级内，同一会话固定走同一个渠道（命中上游缓存），不同会话按权重分散；失败时自动换下一个。</span>
   </div>
 
-  <el-table :data="rows" v-loading="loading" border empty-text="还没有渠道">
+  <el-table :data="rows" v-loading="loading" empty-text="还没有渠道">
     <el-table-column prop="id" label="ID" width="60" />
-    <el-table-column prop="name" label="名称" min-width="100" />
-    <el-table-column label="协议" width="90">
+    <el-table-column prop="name" label="名称" min-width="130" />
+    <el-table-column label="协议" width="110">
       <template #default="{ row }"><el-tag>{{ row.protocol }}</el-tag></template>
     </el-table-column>
-    <el-table-column prop="baseUrl" label="Base URL" min-width="150" show-overflow-tooltip />
-    <el-table-column label="模型" min-width="160">
+    <el-table-column prop="baseUrl" label="Base URL" min-width="120" show-overflow-tooltip />
+    <el-table-column label="模型" min-width="190">
       <template #default="{ row }">
-        <el-tag v-for="m in row.models" :key="m" type="info" style="margin: 2px">
+        <el-tag v-for="m in row.models" :key="m" type="info" class="model-tag">
           {{ m }}<template v-if="row.modelMap[m]"> → {{ row.modelMap[m] }}</template>
         </el-tag>
       </template>
@@ -161,7 +162,7 @@ async function remove(c: Channel) {
     </el-table-column>
   </el-table>
 
-  <el-dialog v-model="dialog" :title="editingId == null ? '新增渠道' : '编辑渠道'" width="560px">
+  <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新增渠道' : '编辑渠道'" width="560px">
     <el-form label-width="96px">
       <el-form-item label="名称" required><el-input v-model="form.name" /></el-form-item>
       <el-form-item label="协议" required>
@@ -194,9 +195,12 @@ async function remove(c: Channel) {
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
   </el-dialog>
+  </section>
 </template>
 
 <style scoped>
 .hint { color: var(--el-text-color-secondary); font-size: 13px; }
 .sub { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 2px; }
+/* 模型映射可能很长，允许标签内换行而不是被截断 */
+.model-tag { margin: 2px; height: auto; min-height: 24px; white-space: normal; line-height: 1.4; padding: 2px 8px; }
 </style>
