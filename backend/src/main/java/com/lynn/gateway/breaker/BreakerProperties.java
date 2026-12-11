@@ -1,11 +1,13 @@
 package com.lynn.gateway.breaker;
 
 import java.time.Duration;
+import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
- * 熔断配置（{@code gateway.breaker.*}）。
+ * 熔断配置（{@code gateway.breaker.*}）。除 {@code historySize} 外，这些只是默认值：
+ * 管理员在后台保存过熔断配置后，以数据库里的为准（见 {@link BreakerSettingsSource}）。
  *
  * @param windowSize           错误率按最近多少次调用统计
  * @param minimumCalls         窗口里至少有多少次调用才开始按错误率判断
@@ -28,6 +30,16 @@ public record BreakerProperties(
         @DefaultValue AuthFailure authFailure,
         @DefaultValue QuotaExhausted quotaExhausted,
         @DefaultValue RetryAfterRule retryAfter) {
+
+    /** 后台没保存过配置时生效的那份；默认没有自定义规则。 */
+    public BreakerSettings defaults() {
+        return new BreakerSettings(
+                new BreakerSettings.ErrorRate(windowSize, minimumCalls, failureRateThreshold, openDuration, halfOpenCalls),
+                new BreakerSettings.Toggle(true, authFailure.openDuration()),
+                new BreakerSettings.Toggle(true, quotaExhausted.openDuration()),
+                new BreakerSettings.Toggle(true, retryAfter.maxOpenDuration()),
+                List.of());
+    }
 
     /** @param openDuration 上游返回 401/403 后熔断多久 */
     public record AuthFailure(@DefaultValue("10m") Duration openDuration) {}

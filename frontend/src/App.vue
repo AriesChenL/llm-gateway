@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  PhChartLineUp, PhListMagnifyingGlass, PhTreeStructure, PhStack, PhKey, PhUsers, PhSignOut, PhMagnifyingGlass, PhHexagon,
+  PhChartLineUp, PhListMagnifyingGlass, PhTreeStructure, PhStack, PhKey, PhUsers, PhSignOut, PhMagnifyingGlass, PhHexagon, PhShieldWarning,
 } from '@phosphor-icons/vue'
 import { adminToken } from './api'
 import { gateway, refreshHealth } from './health'
@@ -22,6 +22,7 @@ const groups = [
   { label: '路由', items: [
     { path: '/channels', label: '渠道', icon: PhTreeStructure, badge: true },
     { path: '/models', label: '模型', icon: PhStack },
+    { path: '/breaker', label: '熔断策略', icon: PhShieldWarning },
   ] },
   { label: '访问', items: [
     { path: '/keys', label: 'API Key', icon: PhKey },

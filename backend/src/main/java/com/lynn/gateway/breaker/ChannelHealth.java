@@ -3,6 +3,7 @@ package com.lynn.gateway.breaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Comparator;
@@ -27,6 +28,9 @@ import org.springframework.stereotype.Service;
  * </ul>
  * 熔断到期后进入半开状态，放少量请求试探，成功就恢复，失败就重新熔断。
  *
+ * <p>配置来自 {@link BreakerSettingsSource}，后台修改后不用重启：错误率相关的参数变了就整组重建熔断器
+ * （统计清零，正在熔断的渠道保持熔断到原定时间），规则的开关和时长每次判断时现读。
+ *
  * <p>状态只存在本实例内存里，多实例部署时各实例各自判断。
  */
 @Service
@@ -34,13 +38,17 @@ import org.springframework.stereotype.Service;
 public class ChannelHealth {
     private static final Logger log = LoggerFactory.getLogger(ChannelHealth.class);
 
-    private final CircuitBreakerRegistry registry;
     private final List<BreakerRule> rules;
     private final BreakerProperties properties;
+    private final BreakerSettingsSource settings;
+    private volatile Breakers breakers;
     private final Map<Long, History> histories = new ConcurrentHashMap<>();
     private final Map<Long, TripInfo> trips = new ConcurrentHashMap<>();
 
     private record TripInfo(String reason, Instant until) {}
+
+    /** 按某一份错误率配置建出来的熔断器，配置变了就整组换掉。 */
+    private record Breakers(BreakerSettings.ErrorRate config, CircuitBreakerRegistry registry) {}
 
     /** 交给 Resilience4j 记录失败用的异常，只携带描述，不需要堆栈。 */
     private static final class UpstreamFault extends RuntimeException {
@@ -49,18 +57,11 @@ public class ChannelHealth {
         }
     }
 
-    public ChannelHealth(BreakerProperties properties, List<BreakerRule> rules) {
+    public ChannelHealth(BreakerProperties properties, BreakerSettingsSource settings, List<BreakerRule> rules) {
         this.properties = properties;
+        this.settings = settings;
         this.rules = rules;
-        this.registry = CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
-                .slidingWindow(properties.windowSize(), properties.minimumCalls(),
-                        CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
-                .failureRateThreshold(properties.failureRateThreshold())
-                .waitDurationInOpenState(properties.openDuration())
-                .permittedNumberOfCallsInHalfOpenState(properties.halfOpenCalls())
-                // 不用后台线程转半开：到期后第一个请求来时再转
-                .automaticTransitionFromOpenToHalfOpenEnabled(false)
-                .build());
+        this.breakers = build(settings.current().errorRate());
         log.info("channel breaker rules: {}", rules.stream().map(BreakerRule::name).toList());
     }
 
@@ -108,9 +109,9 @@ public class ChannelHealth {
                 String reason = previous == null
                         ? String.format("最近 %d 次调用错误率 %.0f%%，超过阈值 %.0f%%",
                                 breaker.getMetrics().getNumberOfBufferedCalls(), breaker.getMetrics().getFailureRate(),
-                                properties.failureRateThreshold())
+                                breaker.getCircuitBreakerConfig().getFailureRateThreshold())
                         : "熔断到期后试探仍失败（" + describe(outcome) + "），继续熔断；上次原因：" + previous.reason();
-                trips.put(id, new TripInfo(reason, Instant.now().plus(properties.openDuration())));
+                trips.put(id, new TripInfo(reason, Instant.now().plus(breakers.config().openDuration())));
                 log.warn("channel {} opened: {}", id, reason);
             }
         } else if (breaker.getState() == CircuitBreaker.State.CLOSED) {
@@ -128,7 +129,7 @@ public class ChannelHealth {
 
     /** 渠道被删除时清理。 */
     public void forget(long channelId) {
-        registry.remove(name(channelId));
+        breakers().registry().remove(name(channelId));
         trips.remove(channelId);
         histories.remove(channelId);
     }
@@ -153,7 +154,42 @@ public class ChannelHealth {
     }
 
     private CircuitBreaker breaker(long channelId) {
-        return registry.circuitBreaker(name(channelId));
+        return breakers().registry().circuitBreaker(name(channelId));
+    }
+
+    /**
+     * 错误率配置变了就重建熔断器，没熔断完的渠道在新熔断器上接着熔断到原定时间。
+     * shortcut: 重建那一刻在途请求的许可记在旧熔断器上，结果会记到新熔断器，只影响一次统计；配置改动很少，不值得做交接。
+     */
+    private Breakers breakers() {
+        BreakerSettings.ErrorRate wanted = settings.current().errorRate();
+        Breakers current = breakers;
+        if (current.config().equals(wanted)) return current;
+        synchronized (this) {
+            if (breakers.config().equals(wanted)) return breakers;
+            Breakers rebuilt = build(wanted);
+            Instant now = Instant.now();
+            trips.forEach((id, trip) -> {
+                if (trip.until().isAfter(now)) {
+                    rebuilt.registry().circuitBreaker(name(id)).transitionToOpenStateFor(Duration.between(now, trip.until()));
+                }
+            });
+            log.info("breaker config changed to {}, breakers rebuilt", wanted);
+            breakers = rebuilt;
+            return rebuilt;
+        }
+    }
+
+    private static Breakers build(BreakerSettings.ErrorRate config) {
+        return new Breakers(config, CircuitBreakerRegistry.of(CircuitBreakerConfig.custom()
+                .slidingWindow(config.windowSize(), config.minimumCalls(),
+                        CircuitBreakerConfig.SlidingWindowType.COUNT_BASED)
+                .failureRateThreshold(config.failureRateThreshold())
+                .waitDurationInOpenState(config.openDuration())
+                .permittedNumberOfCallsInHalfOpenState(config.halfOpenCalls())
+                // 不用后台线程转半开：到期后第一个请求来时再转
+                .automaticTransitionFromOpenToHalfOpenEnabled(false)
+                .build()));
     }
 
     private static String name(long channelId) {

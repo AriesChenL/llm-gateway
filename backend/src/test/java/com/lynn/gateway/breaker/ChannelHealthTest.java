@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class ChannelHealthTest {
@@ -55,7 +56,7 @@ class ChannelHealthTest {
 
     @Test
     void errorRateAboveThresholdOpensTheChannel() {
-        ChannelHealth health = new ChannelHealth(props(), List.of());
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults, List.of());
         health.record(ok(1));
         health.record(ok(1));
         health.record(status(1, 500));
@@ -70,14 +71,14 @@ class ChannelHealthTest {
 
     @Test
     void clientErrorsDoNotCountAgainstTheChannel() {
-        ChannelHealth health = new ChannelHealth(props(), List.of());
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults, List.of());
         for (int i = 0; i < 4; i++) health.record(status(1, 400));
         assertThat(health.status(1).state()).isEqualTo("CLOSED");
     }
 
     @Test
     void customRuleOpensForItsOwnDurationThenHalfOpenProbeCloses() throws Exception {
-        ChannelHealth health = new ChannelHealth(props(), List.of(teapotRule(Duration.ofMillis(200))));
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults, List.of(teapotRule(Duration.ofMillis(200))));
         assertThat(health.record(status(1, 418))).isPresent();
         assertThat(health.tryAcquire(1)).isFalse();
         assertThat(health.status(1).reason()).isEqualTo("teapot");
@@ -93,7 +94,7 @@ class ChannelHealthTest {
 
     @Test
     void failedProbeOpensAgain() throws Exception {
-        ChannelHealth health = new ChannelHealth(props(), List.of(teapotRule(Duration.ofMillis(100))));
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults, List.of(teapotRule(Duration.ofMillis(100))));
         health.record(status(1, 418));
         Thread.sleep(150);
         assertThat(health.tryAcquire(1)).isTrue();
@@ -104,7 +105,7 @@ class ChannelHealthTest {
 
     @Test
     void releasedPermitCanBeUsedByTheNextRequest() throws Exception {
-        ChannelHealth health = new ChannelHealth(props(), List.of(teapotRule(Duration.ofMillis(100))));
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults, List.of(teapotRule(Duration.ofMillis(100))));
         health.record(status(1, 418));
         Thread.sleep(150);
         assertThat(health.tryAcquire(1)).isTrue();
@@ -115,14 +116,14 @@ class ChannelHealthTest {
 
     @Test
     void longestTripWinsWhenSeveralRulesMatch() {
-        ChannelHealth health = new ChannelHealth(props(),
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults,
                 List.of(teapotRule(Duration.ofSeconds(1)), teapotRule(Duration.ofMinutes(3))));
         assertThat(health.record(status(1, 418))).get().extracting(Trip::openFor).isEqualTo(Duration.ofMinutes(3));
     }
 
     @Test
     void rulesCanLookAtRecentHistory() {
-        ChannelHealth health = new ChannelHealth(props(), List.of(THREE_TIMEOUTS));
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults, List.of(THREE_TIMEOUTS));
         health.record(timeout(1));
         health.record(timeout(1));
         assertThat(health.status(1).state()).isEqualTo("CLOSED");
@@ -134,11 +135,34 @@ class ChannelHealthTest {
 
     @Test
     void resetClosesAndForgetsHistory() {
-        ChannelHealth health = new ChannelHealth(props(), List.of(THREE_TIMEOUTS));
+        ChannelHealth health = new ChannelHealth(props(), props()::defaults, List.of(THREE_TIMEOUTS));
         for (int i = 0; i < 3; i++) health.record(timeout(1));
         health.reset(1);
         assertThat(health.tryAcquire(1)).isTrue();
         // 历史也清空了，再来一次超时不会立刻凑够 3 次
         assertThat(health.record(timeout(1))).isEmpty();
+    }
+
+    /** 生产上是后台保存后 StoredBreakerSettings 换了快照，熔断器下一次调用时读到新配置。 */
+    @Test
+    void errorRateConfigChangedAtRuntimeAppliesAndKeepsOpenChannelsOpen() {
+        AtomicReference<BreakerSettings> current = new AtomicReference<>(props().defaults());
+        ChannelHealth health = new ChannelHealth(props(), current::get, List.of(teapotRule(Duration.ofSeconds(10))));
+        health.record(status(1, 418));
+        assertThat(health.tryAcquire(1)).isFalse();
+
+        // 后台把窗口改成 2 次、至少 2 次就判断
+        BreakerSettings s = current.get();
+        current.set(new BreakerSettings(new BreakerSettings.ErrorRate(2, 2, 50, OPEN, 1),
+                s.authFailure(), s.quotaExhausted(), s.retryAfter(), s.customRules()));
+
+        // 按原定时间继续熔断
+        assertThat(health.tryAcquire(1)).isFalse();
+        assertThat(health.status(1).reason()).isEqualTo("teapot");
+        // 新配置下 2 次里错 1 次就到 50%；旧配置要 4 次才开始判断
+        health.record(status(2, 500));
+        health.record(ok(2));
+        assertThat(health.status(2).state()).isEqualTo("OPEN");
+        assertThat(health.status(2).reason()).contains("最近 2 次");
     }
 }
