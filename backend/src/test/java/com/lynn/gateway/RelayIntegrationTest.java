@@ -50,7 +50,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"gateway.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-                "gateway.admin-token=" + RelayIntegrationTest.ADMIN})
+                "gateway.admin-token=" + RelayIntegrationTest.ADMIN,
+                "gateway.upstream.stream-response-timeout=500ms",
+                "gateway.upstream.non-stream-response-timeout=1s",
+                "gateway.upstream.idle-timeout=500ms"})
 @Import(RelayIntegrationTest.Containers.class)
 class RelayIntegrationTest {
 
@@ -72,10 +75,16 @@ class RelayIntegrationTest {
         volatile String contentType = "text/event-stream";
         volatile String response = "";
         final Map<String, String> responseHeaders = new ConcurrentHashMap<>();
+        /** 返回响应头之前等多久。 */
+        volatile long headerDelayMs;
+        /** 发完第一个 SSE 事件后停多久再发剩下的。 */
+        volatile long stallAfterFirstEventMs;
 
         Upstream() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/", this::handle);
+            // 假上游会 sleep，用虚拟线程处理，避免互相阻塞
+            server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
             server.start();
         }
 
@@ -88,9 +97,32 @@ class RelayIntegrationTest {
             byte[] out = response.getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", contentType);
             responseHeaders.forEach((k, v) -> ex.getResponseHeaders().set(k, v));
-            ex.sendResponseHeaders(status, out.length);
+            sleep(headerDelayMs);
+            if (stallAfterFirstEventMs == 0) {
+                ex.sendResponseHeaders(status, out.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(out);
+                }
+                return;
+            }
+            int split = response.indexOf("\n\n") + 2;
+            ex.sendResponseHeaders(status, 0);
             try (OutputStream os = ex.getResponseBody()) {
-                os.write(out);
+                os.write(response.substring(0, split).getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                sleep(stallAfterFirstEventMs);
+                os.write(response.substring(split).getBytes(StandardCharsets.UTF_8));
+            } catch (IOException ignored) {
+                // 网关已经因为超时断开了
+            }
+        }
+
+        private static void sleep(long ms) {
+            if (ms <= 0) return;
+            try {
+                Thread.sleep(ms);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
 
@@ -576,5 +608,53 @@ class RelayIntegrationTest {
         assertThat(r.statusCode()).isEqualTo(503);
         assertThat(r.body()).contains("upstream_unavailable");
         assertThat(broken.bodies).hasSize(1);
+    }
+
+    @Test
+    void slowResponseHeaders_timeOutAndFailOverToTheNextChannel() throws Exception {
+        Upstream slow = jsonUpstream(200, "{\"choices\":[]}");
+        slow.headerDelayMs = 3000;
+        Upstream fast = jsonUpstream(200, "{\"choices\":[]}");
+        long slowId = channel("openai", slow, "k1", "gpt-x", Map.of(), 10);
+        long fastId = channel("openai", fast, "k2", "gpt-x", Map.of(), 0);
+
+        long start = System.nanoTime();
+        HttpResponse<String> r = chat("hi");
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        assertThat(r.statusCode()).isEqualTo(200);
+        // 非流式等响应头的超时是 1s，不应该等满上游的 3s
+        assertThat(ms).isLessThan(2500);
+        RequestLog log = log(r);
+        assertThat(log.channelId()).isEqualTo(fastId);
+        assertThat(log.attempts().getFirst().channelId()).isEqualTo(slowId);
+        assertThat(log.attempts().getFirst().status()).isZero();
+        assertThat(log.attempts().getFirst().error()).contains("HttpTimeoutException");
+    }
+
+    @Test
+    void stalledStream_isCutAfterTheIdleTimeoutAndRecorded() throws Exception {
+        Upstream stalling = upstream();
+        stalling.response = """
+                data: {"choices":[{"delta":{"content":"hel"}}]}
+
+                data: {"choices":[{"delta":{"content":"lo"}}]}
+
+                data: [DONE]
+
+                """;
+        stalling.stallAfterFirstEventMs = 5000;
+        channel("openai", stalling, "k", "gpt-x", Map.of(), 0);
+
+        long start = System.nanoTime();
+        HttpResponse<String> r = post("/v1/chat/completions",
+                "{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "Authorization", "Bearer " + KEY);
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        // 调用方收到了第一段，之后连接在空闲超时（500ms）后被断开，而不是等满 5s
+        assertThat(r.body()).contains("hel").doesNotContain("[DONE]");
+        assertThat(ms).isLessThan(3000);
+        assertThat(log(r).error()).contains("no data from upstream");
     }
 }

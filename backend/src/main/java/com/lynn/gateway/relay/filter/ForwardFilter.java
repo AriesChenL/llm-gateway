@@ -19,9 +19,9 @@ import com.lynn.gateway.relay.UpstreamStreamException;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.routing.ChannelSelector;
 import com.lynn.gateway.upstream.UpstreamClient;
+import com.lynn.gateway.upstream.UpstreamResponse;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
@@ -96,9 +96,9 @@ public class ForwardFilter implements RelayFilter {
         String upstreamModel = channel.upstreamModel(ctx.model());
         ctx.body().put("model", upstreamModel);
 
-        HttpResponse<InputStream> res;
+        UpstreamResponse res;
         try {
-            res = upstream.send(channel, ctx.protocol(), json.writeValueAsBytes(ctx.body()), ctx.request());
+            res = upstream.send(channel, ctx.protocol(), json.writeValueAsBytes(ctx.body()), ctx.stream(), ctx.request());
         } catch (IOException e) {
             CallOutcome.Failure failure = e instanceof HttpTimeoutException
                     ? CallOutcome.Failure.TIMEOUT : CallOutcome.Failure.CONNECT;
@@ -114,7 +114,7 @@ public class ForwardFilter implements RelayFilter {
             throw e;
         }
 
-        int status = res.statusCode();
+        int status = res.status();
         if (status >= 400) return handleError(ctx, channel, res, upstreamModel, started);
 
         ctx.attempted(new Attempt(channel.id(), status, null, since(started).toMillis()));
@@ -123,7 +123,8 @@ public class ForwardFilter implements RelayFilter {
             streamer.relay(ctx, res);
             health.record(CallOutcome.response(channel.id(), status, null, null, since(started)));
         } catch (UpstreamStreamException e) {
-            health.record(CallOutcome.failed(channel.id(), CallOutcome.Failure.STREAM_BROKEN, e.getMessage(), since(started)));
+            // 已经开始给调用方转发了，没法再换渠道，只能断开并记为渠道故障
+            health.record(CallOutcome.failed(channel.id(), streamFailure(e), e.getMessage(), since(started)));
             throw e;
         } catch (ClientDisconnectedException | RuntimeException e) {
             health.release(channel.id());
@@ -133,27 +134,32 @@ public class ForwardFilter implements RelayFilter {
     }
 
     /** 上游返回 4xx/5xx：交给熔断器判断，渠道故障就换下一个渠道，否则原样返回给调用方。 */
-    private boolean handleError(RelayContext ctx, Channel channel, HttpResponse<InputStream> res,
+    private boolean handleError(RelayContext ctx, Channel channel, UpstreamResponse res,
                                 String upstreamModel, long started) throws IOException {
-        int status = res.statusCode();
+        int status = res.status();
         byte[] body;
         try (InputStream in = res.body()) {
             body = ResponseStreamer.readAll(in);
         } catch (UpstreamStreamException e) {
-            health.record(CallOutcome.failed(channel.id(), CallOutcome.Failure.STREAM_BROKEN, e.getMessage(), since(started)));
+            health.record(CallOutcome.failed(channel.id(), streamFailure(e), e.getMessage(), since(started)));
             ctx.attempted(new Attempt(channel.id(), status, e.getMessage(), since(started).toMillis()));
             return false;
         }
         String snippet = ResponseStreamer.snippet(body);
-        Duration retryAfter = RetryAfter.parse(res.headers().firstValue("retry-after").orElse(null), Instant.now());
+        Duration retryAfter = RetryAfter.parse(res.header("retry-after"), Instant.now());
         CallOutcome outcome = CallOutcome.response(channel.id(), status, snippet, retryAfter, since(started));
         Optional<Trip> trip = health.record(outcome);
         ctx.attempted(new Attempt(channel.id(), status, snippet, since(started).toMillis()));
         if (outcome.channelFault() || trip.isPresent()) return false;
 
         ctx.servedBy(channel.id(), upstreamModel, status);
-        streamer.relayError(ctx, status, res.headers().firstValue("content-type").orElse("application/json"), body);
+        String contentType = res.header("content-type");
+        streamer.relayError(ctx, status, contentType != null ? contentType : "application/json", body);
         return true;
+    }
+
+    private static CallOutcome.Failure streamFailure(UpstreamStreamException e) {
+        return e.timedOut() ? CallOutcome.Failure.TIMEOUT : CallOutcome.Failure.STREAM_BROKEN;
     }
 
     private static Duration since(long startNanos) {
