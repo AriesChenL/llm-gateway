@@ -1,6 +1,7 @@
 package com.lynn.gateway.breaker.rule;
 
-import com.lynn.gateway.breaker.BreakerProperties;
+import com.lynn.gateway.breaker.BreakerSettings;
+import com.lynn.gateway.breaker.BreakerSettingsSource;
 import com.lynn.gateway.breaker.BreakerRule;
 import com.lynn.gateway.breaker.CallHistory;
 import com.lynn.gateway.breaker.CallOutcome;
@@ -19,10 +20,10 @@ public class QuotaExhaustedRule implements BreakerRule {
             "insufficient_quota|credit balance is too low|exceeded your current quota|billing_hard_limit_reached",
             Pattern.CASE_INSENSITIVE);
 
-    private final BreakerProperties.QuotaExhausted config;
+    private final BreakerSettingsSource settings;
 
-    public QuotaExhaustedRule(BreakerProperties properties) {
-        this.config = properties.quotaExhausted();
+    public QuotaExhaustedRule(BreakerSettingsSource settings) {
+        this.settings = settings;
     }
 
     @Override
@@ -32,6 +33,8 @@ public class QuotaExhaustedRule implements BreakerRule {
 
     @Override
     public Optional<Trip> evaluate(CallOutcome outcome, CallHistory history) {
+        BreakerSettings.Toggle config = settings.current().quotaExhausted();
+        if (!config.enabled()) return Optional.empty();
         if (outcome.status() < 400 || outcome.errorBody() == null) return Optional.empty();
         if (!QUOTA_ERROR.matcher(outcome.errorBody()).find()) return Optional.empty();
         return Optional.of(new Trip(config.openDuration(), "上游账号额度已用完，请给渠道账号充值"));

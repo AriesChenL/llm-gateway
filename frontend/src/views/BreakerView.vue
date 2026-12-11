@@ -1,0 +1,315 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import type { FormInstance, FormRules } from 'element-plus'
+import { PhPlus, PhInfo, PhArrowCounterClockwise, PhFloppyDisk } from '@phosphor-icons/vue'
+import { api } from '../api'
+import { toast, confirmDanger } from '../notify'
+import DurationInput from '../components/DurationInput.vue'
+import StatusBadge from '../components/StatusBadge.vue'
+import TableSkeleton from '../components/TableSkeleton.vue'
+import EmptyState from '../components/EmptyState.vue'
+
+/** 时长都是秒，和后端 /admin/breaker 一致。 */
+interface Toggle { enabled: boolean; openSeconds: number }
+interface Settings {
+  windowSize: number; minimumCalls: number; failureRateThreshold: number; openSeconds: number; halfOpenCalls: number
+  authFailure: Toggle; quotaExhausted: Toggle; retryAfter: Toggle
+}
+interface Rule { id: number; name: string; statusCodes: number[]; keyword: string | null; openSeconds: number; enabled: boolean }
+
+const BUILT_IN = [
+  { key: 'authFailure', name: '上游鉴权失败', when: '上游返回 401 / 403，通常是渠道 Key 失效或没权限', verb: '熔断' },
+  { key: 'quotaExhausted', name: '上游账号额度用完', when: '按错误信息识别 OpenAI、Anthropic 的余额不足提示', verb: '熔断' },
+  { key: 'retryAfter', name: '上游要求稍后重试', when: '429 / 503 带 Retry-After 头时照上游要求冷却', verb: '最长冷却' },
+] as const
+const COMMON_CODES = [429, 500, 502, 503, 504, 529]
+
+const route = useRoute()
+const router = useRouter()
+const loading = ref(true)
+const saving = ref(false)
+const usingDefaults = ref(true)
+const saved = ref<Settings>()
+const form = ref<Settings>()
+const rules = ref<Rule[]>([])
+
+const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(saved.value))
+const minCallsTooMany = computed(() => !!form.value && form.value.minimumCalls > form.value.windowSize)
+
+function applyView(v: { settings: Settings; usingDefaults: boolean }) {
+  saved.value = v.settings
+  form.value = structuredClone(v.settings)
+  usingDefaults.value = v.usingDefaults
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const [view, list] = await Promise.all([
+      api<{ settings: Settings; usingDefaults: boolean }>('GET', '/breaker/settings'),
+      api<Rule[]>('GET', '/breaker/rules'),
+    ])
+    applyView(view)
+    rules.value = list
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(async () => {
+  await load()
+  // 命令面板「新增熔断规则」带过来的
+  if (route.query.action === 'new') {
+    router.replace({ query: {} })
+    openCreate()
+  }
+})
+
+async function save() {
+  if (!form.value || minCallsTooMany.value) return
+  saving.value = true
+  try {
+    applyView(await api('PUT', '/breaker/settings', form.value))
+    toast.success('熔断配置已保存，立即生效')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function restoreDefaults() {
+  await confirmDanger('恢复默认熔断配置？', '错误率阈值和三条内置规则会回到部署配置文件里的值；自定义规则不受影响。', '恢复默认')
+  applyView(await api('DELETE', '/breaker/settings'))
+  toast.success('已恢复默认配置')
+}
+
+/** 「10 分钟」「1 小时 30 分钟」这样的白话时长。 */
+function human(s: number) {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
+  return [h && `${h} 小时`, m && `${m} 分钟`, sec && `${sec} 秒`].filter(Boolean).join(' ') || '0 秒'
+}
+
+// ---------- 自定义规则 ----------
+
+const dialog = ref(false)
+const ruleSaving = ref(false)
+const editingId = ref<number | null>(null)
+const ruleFormRef = ref<FormInstance>()
+const ruleForm = ref(blankRule())
+
+function blankRule() {
+  return { name: '', statusCodes: [] as number[], keyword: '', openSeconds: 300, enabled: true }
+}
+
+const ruleRules: FormRules = {
+  name: [{ required: true, message: '请给规则起个名字，熔断原因里会显示它', trigger: 'blur' }],
+  statusCodes: [{ validator: (_: unknown, v: number[], cb: (e?: Error) => void) => {
+    if (v.some((c) => !Number.isInteger(c) || c < 400 || c > 599)) return cb(new Error('状态码要在 400 到 599 之间'))
+    if (!v.length && !ruleForm.value.keyword.trim()) return cb(new Error('状态码和错误关键词至少填一个'))
+    cb()
+  }, trigger: 'change' }],
+}
+
+function openCreate() {
+  editingId.value = null
+  ruleForm.value = blankRule()
+  dialog.value = true
+  ruleFormRef.value?.clearValidate()
+}
+
+function openEdit(r: Rule) {
+  editingId.value = r.id
+  ruleForm.value = { name: r.name, statusCodes: [...r.statusCodes], keyword: r.keyword ?? '', openSeconds: r.openSeconds, enabled: r.enabled }
+  dialog.value = true
+  ruleFormRef.value?.clearValidate()
+}
+
+/** 多选框里手敲的状态码是字符串，转成数字。 */
+function onCodesChange(v: (number | string)[]) {
+  ruleForm.value.statusCodes = [...new Set(v.map(Number))].sort((a, b) => a - b)
+}
+
+const ruleBody = (f: ReturnType<typeof blankRule>) =>
+  ({ name: f.name.trim(), statusCodes: f.statusCodes, keyword: f.keyword.trim() || null, openSeconds: f.openSeconds, enabled: f.enabled })
+
+async function saveRule() {
+  if (!(await ruleFormRef.value?.validate().catch(() => false))) return
+  ruleSaving.value = true
+  try {
+    if (editingId.value == null) await api('POST', '/breaker/rules', ruleBody(ruleForm.value))
+    else await api('PUT', `/breaker/rules/${editingId.value}`, ruleBody(ruleForm.value))
+    dialog.value = false
+    toast.success(`规则「${ruleForm.value.name.trim()}」已保存，立即生效`)
+    rules.value = await api<Rule[]>('GET', '/breaker/rules')
+  } finally {
+    ruleSaving.value = false
+  }
+}
+
+async function toggleRule(r: Rule, enabled: boolean) {
+  await api('PUT', `/breaker/rules/${r.id}`, ruleBody({ ...r, keyword: r.keyword ?? '', enabled }))
+  r.enabled = enabled
+  toast.success(`规则「${r.name}」已${enabled ? '启用' : '停用'}`)
+}
+
+async function removeRule(r: Rule) {
+  await confirmDanger(`确认删除规则「${r.name}」？`, '删除后立即不再按这条规则熔断；已经因为它熔断的渠道会熔断到原定时间。')
+  await api('DELETE', `/breaker/rules/${r.id}`)
+  toast.success(`规则「${r.name}」已删除`)
+  rules.value = await api<Rule[]>('GET', '/breaker/rules')
+}
+
+const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
+</script>
+
+<template>
+  <div class="breaker">
+    <Teleport to="#page-actions" defer>
+      <el-button v-if="!usingDefaults" @click="restoreDefaults"><PhArrowCounterClockwise :size="14" />恢复默认</el-button>
+      <el-button type="primary" :disabled="!dirty || minCallsTooMany" :loading="saving" @click="save">
+        <PhFloppyDisk :size="14" />保存配置
+      </el-button>
+    </Teleport>
+
+    <div class="info-strip glass-l2">
+      <PhInfo :size="14" />
+      <span>保存后立即生效，不用重启。改了错误率相关的参数，错误率统计会重新开始；正在熔断的渠道会熔断到原定时间。</span>
+      <StatusBadge v-if="usingDefaults" kind="info" label="当前为部署默认值" class="src" />
+    </div>
+
+    <TableSkeleton v-if="loading && !form" :cols="3" :rows="5" />
+    <template v-else-if="form">
+      <section class="panel">
+        <header class="panel-head">
+          <h2 class="section-title">按错误率熔断</h2>
+          <span class="hint">连不上、超时、断流、401 / 403 / 429 / 5xx 算渠道出错；400、404 这类调用方的问题不算</span>
+        </header>
+        <div class="rate-grid">
+          <label>统计最近<el-input-number v-model="form.windowSize" :min="1" :max="1000" controls-position="right" aria-label="统计窗口" />次调用</label>
+          <label :class="{ bad: minCallsTooMany }">至少有<el-input-number v-model="form.minimumCalls" :min="1" :max="1000" controls-position="right" aria-label="最少调用次数" />次调用才开始判断</label>
+          <label>错误率达到<el-input-number v-model="form.failureRateThreshold" :min="1" :max="100" :precision="0" controls-position="right" aria-label="错误率阈值" />% 就熔断</label>
+          <label>熔断<DurationInput v-model="form.openSeconds" aria-label="熔断时长" />后放请求试探</label>
+          <label>试探时放<el-input-number v-model="form.halfOpenCalls" :min="1" :max="100" controls-position="right" aria-label="试探请求数" />个请求，成功就恢复</label>
+        </div>
+        <p v-if="minCallsTooMany" class="err">「至少有几次调用」不能多于「统计最近几次」</p>
+        <p v-else class="summary">
+          效果：某个渠道最近 <b>{{ form.windowSize }}</b> 次调用里（至少 <b>{{ form.minimumCalls }}</b> 次时），出错比例达到
+          <b>{{ form.failureRateThreshold }}%</b> 就暂停使用 <b>{{ human(form.openSeconds) }}</b>，之后放
+          <b>{{ form.halfOpenCalls }}</b> 个请求试探。
+        </p>
+      </section>
+
+      <section class="panel">
+        <header class="panel-head">
+          <h2 class="section-title">内置规则</h2>
+          <span class="hint">命中后立刻熔断，不等错误率累积</span>
+        </header>
+        <ul class="builtins">
+          <li v-for="b in BUILT_IN" :key="b.key" :class="{ off: !form[b.key].enabled }">
+            <el-switch v-model="form[b.key].enabled" :aria-label="b.name" />
+            <div class="desc"><b>{{ b.name }}</b><span>{{ b.when }}</span></div>
+            <div class="dur"><span>{{ b.verb }}</span><DurationInput v-model="form[b.key].openSeconds" :disabled="!form[b.key].enabled" :aria-label="b.name + '时长'" /></div>
+          </li>
+        </ul>
+      </section>
+
+      <section class="panel">
+        <header class="panel-head">
+          <h2 class="section-title">自定义规则</h2>
+          <span class="hint">上游返回指定状态码、或错误内容包含关键词时熔断；改动立即生效，不用点上方的保存</span>
+          <el-button size="small" class="add" @click="openCreate"><PhPlus :size="13" />添加规则</el-button>
+        </header>
+        <EmptyState v-if="!rules.length" title="还没有自定义规则"
+          description="比如：上游返回 529，或错误里出现 overloaded 时熔断 5 分钟。上游出了新的错误格式时，在这里加一条就行。">
+          <el-button type="primary" @click="openCreate"><PhPlus :size="13" />添加规则</el-button>
+        </EmptyState>
+        <el-table v-else :data="rules" :row-class-name="rowClass">
+          <el-table-column label="启用" width="70">
+            <template #default="{ row }"><el-switch :model-value="row.enabled" :aria-label="'启用 ' + row.name" @change="(v: boolean) => toggleRule(row, v)" /></template>
+          </el-table-column>
+          <el-table-column label="名称" min-width="140"><template #default="{ row }"><b>{{ row.name }}</b></template></el-table-column>
+          <el-table-column label="条件" min-width="300">
+            <template #default="{ row }">
+              <div class="cond">
+                <template v-if="row.statusCodes.length">
+                  <span class="k">状态码</span><span v-for="c in row.statusCodes" :key="c" class="chip mono">{{ c }}</span>
+                </template>
+                <span v-if="row.statusCodes.length && row.keyword" class="and">且</span>
+                <template v-if="row.keyword"><span class="k">错误包含</span><span class="chip mono">{{ row.keyword }}</span></template>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="熔断时长" width="130" align="right">
+            <template #default="{ row }"><span class="num">{{ human(row.openSeconds) }}</span></template>
+          </el-table-column>
+          <el-table-column label="操作" width="120" align="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" @click="removeRule(row)">删除</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </section>
+    </template>
+
+    <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '添加熔断规则' : '编辑熔断规则'" width="500px">
+      <el-form ref="ruleFormRef" :model="ruleForm" :rules="ruleRules" label-width="88px" @submit.prevent>
+        <el-form-item label="规则名称" prop="name">
+          <el-input v-model="ruleForm.name" maxlength="100" placeholder="比如 上游过载" />
+        </el-form-item>
+        <el-form-item label="状态码" prop="statusCodes">
+          <el-select :model-value="ruleForm.statusCodes" multiple filterable allow-create default-first-option :reserve-keyword="false"
+            placeholder="选择或输入，回车添加" style="width: 100%" aria-label="状态码" @update:model-value="onCodesChange">
+            <el-option v-for="c in COMMON_CODES" :key="c" :value="c" :label="String(c)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="错误关键词">
+          <el-input v-model="ruleForm.keyword" maxlength="200" placeholder="比如 overloaded，不区分大小写" class="mono-input"
+            @blur="ruleFormRef?.validateField('statusCodes')" />
+          <div class="form-hint">状态码和关键词至少填一个；都填时要同时满足</div>
+        </el-form-item>
+        <el-form-item label="熔断时长">
+          <DurationInput v-model="ruleForm.openSeconds" aria-label="规则熔断时长" />
+        </el-form-item>
+        <el-form-item label="启用">
+          <el-switch v-model="ruleForm.enabled" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialog = false">取消</el-button>
+        <el-button type="primary" :loading="ruleSaving" @click="saveRule">保存规则</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.breaker { display: flex; flex-direction: column; gap: 14px; }
+.info-strip { border-radius: var(--r-panel); }
+.info-strip .src { margin-left: auto; flex: none; }
+.panel-head { display: flex; align-items: baseline; gap: 12px; padding: 14px 16px 10px; border-bottom: 1px solid var(--border-subtle); }
+.panel-head .section-title { margin: 0; }
+.panel-head .hint { font-size: 12px; color: var(--text-tertiary); }
+.panel-head .add { margin-left: auto; align-self: center; }
+.rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px 24px; padding: 16px; }
+.rate-grid label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+.rate-grid label.bad :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--err-solid) inset; }
+.rate-grid :deep(.el-input-number) { width: 104px; }
+.summary, .err { margin: 0; padding: 0 16px 16px; font-size: 12.5px; }
+.summary { color: var(--text-secondary); }
+.summary b { color: var(--text-primary); font-family: var(--font-mono); font-weight: 600; }
+.err { color: var(--err-text); }
+.builtins { list-style: none; margin: 0; padding: 4px 0; }
+.builtins li { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
+.builtins li + li { border-top: 1px solid var(--border-subtle); }
+.builtins .desc { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.builtins .desc span { font-size: 12px; color: var(--text-tertiary); }
+.builtins .dur { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-secondary); }
+.builtins li.off .desc { opacity: 0.55; }
+.cond { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cond .k { font-size: 12px; color: var(--text-tertiary); margin-right: 2px; }
+.cond .and { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0 4px; }
+.chip { font-size: 11.5px; padding: 2px 7px; border-radius: var(--r-sm); background: var(--surface-recessed); border: 1px solid var(--border-subtle); }
+.form-hint { font-size: 11.5px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
+.mono-input :deep(.el-input__inner) { font-family: var(--font-mono); }
+</style>

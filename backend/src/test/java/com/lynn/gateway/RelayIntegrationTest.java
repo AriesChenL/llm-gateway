@@ -150,6 +150,9 @@ class RelayIntegrationTest {
     @Autowired ChannelRepository channels;
     @Autowired ModelRepository models;
     @Autowired RequestLogRepository requestLogs;
+    @Autowired com.lynn.gateway.repository.BreakerRuleRepository breakerRules;
+    @Autowired com.lynn.gateway.repository.BreakerSettingsRepository breakerSettings;
+    @Autowired com.lynn.gateway.breaker.StoredBreakerSettings breakerSource;
     @Autowired org.springframework.cache.CacheManager caches;
     @Autowired JsonMapper json;
 
@@ -168,6 +171,9 @@ class RelayIntegrationTest {
         apiKeys.deleteAll();
         users.deleteAll();
         models.deleteAll();
+        breakerRules.deleteAll();
+        breakerSettings.deleteAll();
+        breakerSource.reload();
         userId = users.save(new UserEntity("u", BigDecimal.ONE)).getId();
         users.addBalance(userId, BigDecimal.TEN);
         price("gpt-x", "2", "8", "0.5", "2.5");
@@ -1046,5 +1052,77 @@ class RelayIntegrationTest {
         em.createNativeQuery(sql).executeUpdate();
         em.getTransaction().commit();
         em.close();
+    }
+
+    JsonNode channelHealth(long channelId) throws Exception {
+        return json.readTree(admin("GET", "/admin/channels/health", null).body()).valueStream()
+                .filter(h -> h.path("channelId").asLong() == channelId).findFirst().orElseThrow();
+    }
+
+    @Test
+    void breakerRuleAddedInAdmin_tripsOnKeywordAndFailsOver() throws Exception {
+        Upstream busy = jsonUpstream(400, "{\"error\":{\"message\":\"Engine is overloaded, try later\"}}");
+        Upstream healthy = jsonUpstream(200, "{\"choices\":[]}");
+        long busyId = channel("openai", busy, "k1", "gpt-x", Map.of(), 10);
+        long healthyId = channel("openai", healthy, "k2", "gpt-x", Map.of(), 0);
+
+        // 没有规则时 400 算调用方的问题，原样返回
+        assertThat(chat("before").statusCode()).isEqualTo(400);
+
+        admin("POST", "/admin/breaker/rules", "{\"name\":\"上游过载\",\"keyword\":\"OVERLOADED\",\"openSeconds\":300}");
+        assertThat(admin("GET", "/admin/breaker/rules", null).body()).contains("\"keyword\":\"OVERLOADED\"");
+
+        HttpResponse<String> r = chat("after");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(log(r).channelId()).isEqualTo(healthyId);
+        JsonNode h = channelHealth(busyId);
+        assertThat(h.path("state").asString()).isEqualTo("OPEN");
+        assertThat(h.path("reason").asString()).contains("上游过载");
+    }
+
+    @Test
+    void breakerSettingsSavedInAdmin_switchOffAuthRuleUntilRestoredToDefaults() throws Exception {
+        JsonNode defaults = json.readTree(admin("GET", "/admin/breaker/settings", null).body());
+        assertThat(defaults.path("usingDefaults").asBoolean()).isTrue();
+        assertThat(defaults.path("settings").path("windowSize").asInt()).isEqualTo(20);
+        assertThat(defaults.path("settings").path("authFailure").path("enabled").asBoolean()).isTrue();
+
+        JsonNode saved = json.readTree(admin("PUT", "/admin/breaker/settings", """
+                {"windowSize":50,"minimumCalls":30,"failureRateThreshold":60,"openSeconds":120,"halfOpenCalls":2,
+                 "authFailure":{"enabled":false,"openSeconds":600},
+                 "quotaExhausted":{"enabled":true,"openSeconds":3600},
+                 "retryAfter":{"enabled":true,"openSeconds":600}}""").body());
+        assertThat(saved.path("usingDefaults").asBoolean()).isFalse();
+        assertThat(saved.path("settings").path("windowSize").asInt()).isEqualTo(50);
+
+        Upstream broken = jsonUpstream(401, "{\"error\":{\"message\":\"invalid api key\"}}");
+        Upstream healthy = jsonUpstream(200, "{\"choices\":[]}");
+        long brokenId = channel("openai", broken, "bad", "gpt-x", Map.of(), 10);
+        channel("openai", healthy, "k", "gpt-x", Map.of(), 0);
+
+        // 鉴权规则关了：401 仍然换渠道，但不会立刻熔断
+        assertThat(chat("one").statusCode()).isEqualTo(200);
+        assertThat(channelHealth(brokenId).path("state").asString()).isEqualTo("CLOSED");
+
+        // 恢复默认后鉴权规则重新生效
+        assertThat(json.readTree(admin("DELETE", "/admin/breaker/settings", null).body())
+                .path("usingDefaults").asBoolean()).isTrue();
+        assertThat(chat("two").statusCode()).isEqualTo(200);
+        assertThat(broken.bodies).hasSize(2);
+        assertThat(channelHealth(brokenId).path("state").asString()).isEqualTo("OPEN");
+    }
+
+    @Test
+    void breakerAdmin_validatesInput() throws Exception {
+        assertThat(admin("POST", "/admin/breaker/rules", "{\"name\":\"空\",\"openSeconds\":60}", ADMIN).statusCode())
+                .isEqualTo(400);
+        assertThat(admin("POST", "/admin/breaker/rules", "{\"name\":\"200\",\"statusCodes\":[200],\"openSeconds\":60}", ADMIN)
+                .statusCode()).isEqualTo(400);
+        assertThat(admin("PUT", "/admin/breaker/settings", """
+                {"windowSize":10,"minimumCalls":20,"failureRateThreshold":50,"openSeconds":60,"halfOpenCalls":1,
+                 "authFailure":{"enabled":true,"openSeconds":600},
+                 "quotaExhausted":{"enabled":true,"openSeconds":3600},
+                 "retryAfter":{"enabled":true,"openSeconds":600}}""", ADMIN).statusCode()).isEqualTo(400);
+        assertThat(admin("DELETE", "/admin/breaker/rules/999999", null, ADMIN).statusCode()).isEqualTo(404);
     }
 }
