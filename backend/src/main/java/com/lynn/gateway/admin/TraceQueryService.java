@@ -3,6 +3,7 @@ package com.lynn.gateway.admin;
 import static com.lynn.gateway.repository.RequestLogFilters.channelId;
 import static com.lynn.gateway.repository.RequestLogFilters.createdBefore;
 import static com.lynn.gateway.repository.RequestLogFilters.model;
+import static com.lynn.gateway.repository.RequestLogFilters.traceId;
 import static com.lynn.gateway.repository.RequestLogFilters.userId;
 
 import com.lynn.gateway.domain.ChannelModelStats;
@@ -11,6 +12,7 @@ import com.lynn.gateway.entity.RequestLogEntity;
 import com.lynn.gateway.repository.RequestLogRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -30,9 +32,10 @@ public class TraceQueryService {
 
     /** 按时间倒序；把上一页最后一行的 createdAt 作为 {@code before} 传入即可取下一页。 */
     @Transactional(readOnly = true)
-    public List<RequestLog> find(Long user, Long channel, String modelName, OffsetDateTime before, int limit) {
+    public List<RequestLog> find(UUID trace, Long user, Long channel, String modelName, OffsetDateTime before,
+                                 int limit) {
         Specification<RequestLogEntity> spec = Specification.allOf(
-                userId(user), channelId(channel), model(modelName), createdBefore(before));
+                traceId(trace), userId(user), channelId(channel), model(modelName), createdBefore(before));
         return logs.findBy(spec, q -> q.sortBy(Sort.by(Sort.Direction.DESC, "createdAt"))
                         .limit(Math.clamp(limit, 1, MAX_PAGE)).all())
                 .stream().map(RequestLogEntity::toLog).toList();
