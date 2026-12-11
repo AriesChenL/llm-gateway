@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { PhHexagon, PhLock, PhArrowRight } from '@phosphor-icons/vue'
 import { adminToken, api } from '../api'
 
 const router = useRouter()
 const token = ref('')
 const loading = ref(false)
+const host = location.host
 
 async function login() {
   if (!token.value.trim()) return
@@ -24,54 +26,37 @@ async function login() {
 
 <template>
   <main class="login">
-    <section class="card glass">
-      <span class="mark" aria-hidden="true">G</span>
+    <section class="card glass-l3">
+      <span class="mark" aria-hidden="true"><PhHexagon :size="22" weight="bold" /></span>
       <h1>LLM Gateway</h1>
-      <p class="sub">用部署时设置的管理员 Token 登录</p>
+      <p class="sub">使用部署时配置的管理员 Token 登录控制台</p>
       <el-form @submit.prevent="login">
-        <el-form-item>
-          <el-input v-model="token" type="password" show-password size="large" placeholder="GATEWAY_ADMIN_TOKEN"
-            aria-label="管理员 Token" autofocus />
-        </el-form-item>
-        <el-button type="primary" native-type="submit" size="large" :loading="loading" class="submit">登录</el-button>
+        <div class="lbl"><label for="admin-token">管理员 Token</label><span class="mono">GATEWAY_ADMIN_TOKEN</span></div>
+        <el-input id="admin-token" v-model="token" type="password" show-password size="large" aria-label="管理员 Token" autofocus>
+          <template #prefix><PhLock :size="14" /></template>
+        </el-input>
+        <el-button type="primary" native-type="submit" size="large" :loading="loading" class="submit">
+          登录管理后台<PhArrowRight :size="14" />
+        </el-button>
       </el-form>
+      <footer><i class="dot" />{{ host }}</footer>
     </section>
   </main>
 </template>
 
 <style scoped>
-.login {
-  position: relative;
-  z-index: 2;
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  box-sizing: border-box;
-}
-
-.card {
-  width: min(400px, 100%);
-  border-radius: 28px;
-  padding: 36px 32px 30px;
-  box-sizing: border-box;
-}
-
-.mark {
-  width: 48px;
-  height: 48px;
-  border-radius: 15px;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-mono);
-  font-size: 22px;
-  font-weight: 600;
-  color: var(--accent-ink);
-  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 80%, white), var(--accent));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 10px 24px -10px color-mix(in srgb, var(--accent) 80%, transparent);
-}
-
-h1 { margin: 22px 0 6px; font-size: 26px; font-weight: 600; letter-spacing: -0.03em; }
-.sub { margin: 0 0 24px; color: var(--ink-3); font-size: 14px; }
-.submit { width: 100%; }
+.login { min-height: 100dvh; display: grid; place-items: center; padding: 24px; box-sizing: border-box;
+  background-image: linear-gradient(var(--border-subtle) 1px, transparent 1px), linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
+  background-size: 48px 48px; }
+.card { width: min(390px, 100%); border-radius: var(--r-modal); padding: 32px 30px 20px; box-sizing: border-box; }
+.mark { width: 42px; height: 42px; border-radius: var(--r-lg); display: grid; place-items: center; color: var(--accent-ink); background: var(--accent); }
+h1 { margin: 18px 0 6px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }
+.sub { margin: 0 0 22px; color: var(--text-secondary); font-size: 13px; }
+.lbl { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; font-size: 12.5px; font-weight: 600; }
+.lbl span { font-size: 11px; font-weight: 500; color: var(--text-tertiary); }
+.submit { width: 100%; margin-top: 18px; }
+.submit :deep(span) { display: inline-flex; align-items: center; gap: 6px; }
+footer { display: flex; align-items: center; gap: 7px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border-subtle);
+  font-size: 12px; color: var(--text-tertiary); }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok-solid); }
 </style>

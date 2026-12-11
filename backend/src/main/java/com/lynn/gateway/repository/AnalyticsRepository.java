@@ -2,6 +2,8 @@ package com.lynn.gateway.repository;
 
 import com.lynn.gateway.domain.ApiKeyOverview;
 import com.lynn.gateway.domain.BreakdownRow;
+import com.lynn.gateway.domain.PeriodTotals;
+import com.lynn.gateway.domain.StatsSummary;
 import com.lynn.gateway.domain.SeriesPoint;
 import com.lynn.gateway.domain.StatsGroup;
 import jakarta.persistence.EntityManager;
@@ -62,6 +64,29 @@ public class AnalyticsRepository {
             return new BreakdownRow((String) r[0], num(r[1]), num(r[2]), input, num(r[4]), cacheRead, cacheWrite,
                     (BigDecimal) r[7], hitRate, dbl(r[9]), dbl(r[10]));
         }).toList();
+    }
+
+    /** 一次扫描同时算出最近 {@code hours} 小时和它之前同样长的一段时间的汇总。 */
+    public StatsSummary summary(int hours) {
+        String window = "created_at > now() - make_interval(hours => :hours)";
+        String prev = "created_at <= now() - make_interval(hours => :hours) and created_at > now() - make_interval(hours => :hours * 2)";
+        StringBuilder sql = new StringBuilder("select ");
+        for (String w : new String[] {window, prev}) {
+            sql.append("count(*) filter (where ").append(w).append("), ")
+               .append("count(*) filter (where ").append(w).append(" and status_code is distinct from 200), ");
+            for (String col : new String[] {"input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost"}) {
+                sql.append("coalesce(sum(").append(col).append(") filter (where ").append(w).append("), 0), ");
+            }
+        }
+        sql.setLength(sql.length() - 2);
+        sql.append(" from request_logs where created_at > now() - make_interval(hours => :hours * 2)");
+        Object[] r = (Object[]) em.createNativeQuery(sql.toString()).setParameter("hours", hours).getSingleResult();
+        return new StatsSummary(totals(r, 0), totals(r, 7));
+    }
+
+    private static PeriodTotals totals(Object[] r, int i) {
+        return new PeriodTotals(num(r[i]), num(r[i + 1]), num(r[i + 2]), num(r[i + 3]), num(r[i + 4]), num(r[i + 5]),
+                (BigDecimal) r[i + 6]);
     }
 
     /** 全部 API Key，带所属用户、最近使用时间（走 api_key_id + created_at 索引）和近 24 小时用量。 */

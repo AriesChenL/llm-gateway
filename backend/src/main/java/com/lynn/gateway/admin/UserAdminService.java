@@ -93,11 +93,13 @@ public class UserAdminService {
         return new CreatedKeyResponse(saved.getId(), key);
     }
 
-    /** 修改备注和每分钟上限；提交后清掉 Key 缓存，新上限下一个请求就生效。 */
+    /** 修改备注、每分钟上限，以及启用 / 停用；提交后清掉 Key 缓存，下一个请求就按新配置。 */
     @Transactional
     public void updateKey(long keyId, ApiKeyRequest req) {
         ApiKeyEntity key = keys.findById(keyId).orElseThrow(() -> GatewayException.notFound("key " + keyId + " not found"));
         key.configure(req.name(), req.rpmLimit());
+        if (Boolean.TRUE.equals(req.enabled())) key.enable();
+        if (Boolean.FALSE.equals(req.enabled())) key.disable();
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
     }
 

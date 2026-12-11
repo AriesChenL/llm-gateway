@@ -1003,4 +1003,48 @@ class RelayIntegrationTest {
         return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("Authorization", "Bearer " + KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
+
+    @Test
+    void summaryComparesWithThePreviousPeriod() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":0}}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        log(chatWith(KEY, "gpt-x"));
+        log(chatWith(KEY, "gpt-x"));
+        log(chatWith(KEY, "nobody"));
+        // 把其中一条挪到 30 小时前：落在「上一个 24 小时」里
+        requestLogs.findAll().stream().filter(l -> "nobody".equals(l.toLog().model())).findFirst().ifPresent(l ->
+                jdbcTemplateUpdate("update request_logs set created_at = now() - interval '30 hours' where trace_id = '"
+                        + l.getId() + "'"));
+
+        JsonNode s = json.readTree(admin("GET", "/admin/stats/summary?hours=24", null).body());
+
+        assertThat(s.path("current").path("requests").asLong()).isEqualTo(2);
+        assertThat(s.path("current").path("cost").decimalValue()).isEqualByComparingTo("4");
+        assertThat(s.path("previous").path("requests").asLong()).isEqualTo(1);
+        assertThat(s.path("previous").path("errors").asLong()).isEqualTo(1);
+    }
+
+    @Test
+    void disabledKeyCanBeEnabledAgain() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[]}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        String key = newKey("toggle");
+        long id = json.readTree(admin("GET", "/admin/keys?q=toggle", null).body()).get(0).path("id").asLong();
+
+        admin("PUT", "/admin/keys/" + id, "{\"name\":\"toggle\",\"enabled\":false}");
+        assertThat(chatWith(key, "gpt-x").statusCode()).isEqualTo(401);
+        admin("PUT", "/admin/keys/" + id, "{\"name\":\"toggle\",\"enabled\":true}");
+        assertThat(chatWith(key, "gpt-x").statusCode()).isEqualTo(200);
+    }
+
+    @Autowired jakarta.persistence.EntityManagerFactory emf;
+
+    /** 测试里直接改库时间戳用，绕过实体只读字段。 */
+    void jdbcTemplateUpdate(String sql) {
+        var em = emf.createEntityManager();
+        em.getTransaction().begin();
+        em.createNativeQuery(sql).executeUpdate();
+        em.getTransaction().commit();
+        em.close();
+    }
 }

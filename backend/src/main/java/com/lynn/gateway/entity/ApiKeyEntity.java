@@ -43,6 +43,8 @@ public class ApiKeyEntity {
 
     public void disable() { this.enabled = false; }
 
+    public void enable() { this.enabled = true; }
+
     public void configure(String name, Integer rpmLimit) {
         this.name = name;
         this.rpmLimit = rpmLimit;
