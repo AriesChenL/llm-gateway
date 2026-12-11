@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { api, fmtInt, fmtTime, fmtUsd } from '../api'
 
 interface Attempt { channelId: number; status: number; error: string | null; ms: number }
@@ -11,13 +13,27 @@ interface Log {
 }
 
 const PAGE = 50
-const filter = reactive({ userId: '', channelId: '', model: '' })
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const route = useRoute()
+const router = useRouter()
+const filter = reactive({ traceId: '', userId: '', channelId: '', model: '' })
 const rows = ref<Log[]>([])
 const loading = ref(false)
 const hasMore = ref(false)
+/** 按 Trace ID 查到的那一条自动展开。 */
+const expanded = ref<string[]>([])
 
 async function load(more = false) {
+  const traceId = filter.traceId.trim()
+  if (traceId && !UUID.test(traceId)) {
+    ElMessage.error('Trace ID 格式不对，应该是响应头 x-trace-id 里的那串 UUID')
+    return
+  }
+  // 把 Trace ID 放进地址栏，链接可以直接发给别人打开
+  router.replace({ query: traceId ? { traceId } : {} })
   const q = new URLSearchParams({ limit: String(PAGE) })
+  if (traceId) q.set('traceId', traceId)
   if (filter.userId) q.set('userId', filter.userId)
   if (filter.channelId) q.set('channelId', filter.channelId)
   if (filter.model) q.set('model', filter.model)
@@ -27,24 +43,31 @@ async function load(more = false) {
     const page = await api<Log[]>('GET', `/logs?${q}`)
     rows.value = more ? [...rows.value, ...page] : page
     hasMore.value = page.length === PAGE
+    expanded.value = traceId ? page.map((l) => l.traceId) : []
   } finally {
     loading.value = false
   }
 }
-onMounted(() => load())
+onMounted(() => {
+  if (typeof route.query.traceId === 'string') filter.traceId = route.query.traceId
+  load()
+})
 
 const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s < 500 ? 'warning' : 'danger')
 </script>
 
 <template>
   <div class="toolbar">
+    <el-input v-model="filter.traceId" placeholder="Trace ID（响应头 x-trace-id）" clearable style="width: 330px"
+      @keyup.enter="load()" />
     <el-input v-model="filter.userId" placeholder="用户 ID" clearable style="width: 120px" />
     <el-input v-model="filter.channelId" placeholder="渠道 ID" clearable style="width: 120px" />
     <el-input v-model="filter.model" placeholder="模型" clearable style="width: 180px" />
     <el-button type="primary" @click="load()" :loading="loading">查询</el-button>
   </div>
 
-  <el-table :data="rows" v-loading="loading" border row-key="traceId" empty-text="没有请求记录">
+  <el-table :data="rows" v-loading="loading" border row-key="traceId" :expand-row-keys="expanded"
+    :empty-text="filter.traceId.trim() ? '没有找到这个 Trace ID 的记录' : '没有请求记录'">
     <el-table-column type="expand">
       <template #default="{ row }">
         <div class="detail">

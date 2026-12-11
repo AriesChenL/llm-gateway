@@ -724,4 +724,27 @@ class RelayIntegrationTest {
         assertThat(r.statusCode()).isEqualTo(400);
         assertThat(r.body()).contains("rpmLimit");
     }
+
+    @Test
+    void traceCanBeLookedUpByTheTraceIdHeaderTheClientGot() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[]}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        chat("first");
+        HttpResponse<String> target = chat("second");
+        chat("third");
+        String traceId = target.headers().firstValue("x-trace-id").orElseThrow();
+        log(target);
+
+        JsonNode found = json.readTree(admin("GET", "/admin/logs?traceId=" + traceId, null).body());
+
+        assertThat(found).hasSize(1);
+        assertThat(found.get(0).path("traceId").asString()).isEqualTo(traceId);
+    }
+
+    @Test
+    void malformedTraceIdIsA400WithAReadableMessage() throws Exception {
+        HttpResponse<String> r = admin("GET", "/admin/logs?traceId=not-a-uuid", null, ADMIN);
+        assertThat(r.statusCode()).isEqualTo(400);
+        assertThat(r.body()).contains("traceId has an invalid format");
+    }
 }
