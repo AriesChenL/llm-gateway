@@ -4,8 +4,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 
 interface Channel {
-  id: number; name: string; protocol: 'openai' | 'anthropic'; base_url: string
-  models: string[]; model_map: Record<string, string>; priority: number; weight: number; enabled: boolean
+  id: number; name: string; protocol: 'openai' | 'anthropic'; baseUrl: string
+  models: string[]; modelMap: Record<string, string>; priority: number; weight: number; enabled: boolean
 }
 
 const rows = ref<Channel[]>([])
@@ -38,13 +38,13 @@ function openCreate() {
 
 function openEdit(c: Channel) {
   editingId.value = c.id
-  form.value = { name: c.name, protocol: c.protocol, baseUrl: c.base_url, apiKey: '', models: [...c.models],
-    mapText: Object.entries(c.model_map).map(([k, v]) => `${k}=${v}`).join('\n'),
+  form.value = { name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, apiKey: '', models: [...c.models],
+    mapText: Object.entries(c.modelMap).map(([k, v]) => `${k}=${v}`).join('\n'),
     priority: c.priority, weight: c.weight, enabled: c.enabled }
   dialog.value = true
 }
 
-/** "client=upstream" per line -> object; returns null and warns on a bad line. */
+/** 把每行「对外模型名=上游模型名」解析成对象；有格式不对的行时提示并返回 null。 */
 function parseMap(text: string): Record<string, string> | null {
   const map: Record<string, string> = {}
   for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
@@ -79,8 +79,8 @@ async function save() {
 }
 
 async function toggle(c: Channel, enabled: boolean) {
-  await api('PUT', `/channels/${c.id}`, { name: c.name, protocol: c.protocol, baseUrl: c.base_url, models: c.models,
-    modelMap: c.model_map, priority: c.priority, weight: c.weight, enabled })
+  await api('PUT', `/channels/${c.id}`, { name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, models: c.models,
+    modelMap: c.modelMap, priority: c.priority, weight: c.weight, enabled })
   c.enabled = enabled
 }
 
@@ -103,11 +103,11 @@ async function remove(c: Channel) {
     <el-table-column label="协议" width="100">
       <template #default="{ row }"><el-tag>{{ row.protocol }}</el-tag></template>
     </el-table-column>
-    <el-table-column prop="base_url" label="Base URL" min-width="180" show-overflow-tooltip />
+    <el-table-column prop="baseUrl" label="Base URL" min-width="180" show-overflow-tooltip />
     <el-table-column label="模型" min-width="200">
       <template #default="{ row }">
         <el-tag v-for="m in row.models" :key="m" type="info" style="margin: 2px">
-          {{ m }}<template v-if="row.model_map[m]"> → {{ row.model_map[m] }}</template>
+          {{ m }}<template v-if="row.modelMap[m]"> → {{ row.modelMap[m] }}</template>
         </el-tag>
       </template>
     </el-table-column>

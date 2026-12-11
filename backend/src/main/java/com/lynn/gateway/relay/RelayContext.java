@@ -1,0 +1,95 @@
+package com.lynn.gateway.relay;
+
+import com.lynn.gateway.billing.Quote;
+import com.lynn.gateway.domain.ApiKey;
+import com.lynn.gateway.domain.Attempt;
+import com.lynn.gateway.domain.RequestLog;
+import com.lynn.gateway.domain.Usage;
+import com.lynn.gateway.protocol.ProtocolAdapter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import tools.jackson.databind.node.ObjectNode;
+
+/** 一次转发请求在 {@link RelayFilter} 链中流转时的状态，最终生成这次请求的 trace。 */
+public class RelayContext {
+    private final ProtocolAdapter protocol;
+    private final HttpServletRequest request;
+    private final HttpServletResponse response;
+    private final UUID traceId = UUID.randomUUID();
+    private final long startNanos = System.nanoTime();
+    private final List<Attempt> attempts = new ArrayList<>();
+    private final Usage usage = new Usage();
+
+    private ApiKey apiKey;
+    private ObjectNode body;
+    private String model;
+    private boolean stream;
+    private Quote quote;
+    private Long channelId;
+    private String upstreamModel;
+    private Integer statusCode;
+    private String error;
+    private Integer ttftMs;
+
+    public RelayContext(ProtocolAdapter protocol, HttpServletRequest request, HttpServletResponse response) {
+        this.protocol = protocol;
+        this.request = request;
+        this.response = response;
+    }
+
+    public ProtocolAdapter protocol() { return protocol; }
+    public HttpServletRequest request() { return request; }
+    public HttpServletResponse response() { return response; }
+    public UUID traceId() { return traceId; }
+    public Usage usage() { return usage; }
+    public ApiKey apiKey() { return apiKey; }
+    public ObjectNode body() { return body; }
+    public String model() { return model; }
+    public boolean stream() { return stream; }
+    public Quote quote() { return quote; }
+
+    public void authenticated(ApiKey apiKey) { this.apiKey = apiKey; }
+
+    /** 知道调用方和模型之后才开始记 trace。 */
+    public boolean traceable() { return apiKey != null && model != null; }
+
+    public void parsed(ObjectNode body, String model, boolean stream) {
+        this.body = body;
+        this.model = model;
+        this.stream = stream;
+    }
+
+    public void quoted(Quote quote) { this.quote = quote; }
+
+    public void attempted(Attempt attempt) { attempts.add(attempt); }
+
+    /** 记录最终把响应返回给调用方的渠道。 */
+    public void servedBy(long channelId, String upstreamModel, int statusCode) {
+        this.channelId = channelId;
+        this.upstreamModel = upstreamModel;
+        this.statusCode = statusCode;
+    }
+
+    public void failed(Integer statusCode, String error) {
+        if (statusCode != null) this.statusCode = statusCode;
+        this.error = error;
+    }
+
+    public void firstByte() {
+        if (ttftMs == null) ttftMs = elapsedMs();
+    }
+
+    public int elapsedMs() {
+        return (int) ((System.nanoTime() - startNanos) / 1_000_000);
+    }
+
+    public RequestLog toLog(BigDecimal cost) {
+        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), protocol.id(), model, stream, channelId,
+                upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, elapsedMs(),
+                usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost);
+    }
+}

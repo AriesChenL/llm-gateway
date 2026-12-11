@@ -9,7 +9,7 @@ export const adminToken = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 }
 
-/** Calls /admin{path}. Shows the server's error message and rethrows on failure. */
+/** 调用 /admin{path}。失败时弹出服务端返回的错误信息，并继续抛出异常。 */
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch('/admin' + path, {
     method,

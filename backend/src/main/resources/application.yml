@@ -6,9 +6,14 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/gateway}
     username: ${DB_USER:gateway}
     password: ${DB_PASSWORD:gateway}
+  jpa:
+    # 表结构由 Flyway 迁移脚本管理，Hibernate 不自动建表
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
 
 gateway:
-  # base64 of 32 random bytes, encrypts channel upstream keys; no default on purpose
+  # 32 字节随机数的 base64，用于加密渠道的上游 Key；故意不给默认值
   secret: ${GATEWAY_SECRET}
-  # bearer token for /admin/**; no default on purpose
+  # 访问 /admin/** 用的管理员 token；故意不给默认值
   admin-token: ${GATEWAY_ADMIN_TOKEN}

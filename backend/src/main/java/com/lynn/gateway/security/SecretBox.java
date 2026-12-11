@@ -1,4 +1,4 @@
-package com.lynn.gateway;
+package com.lynn.gateway.security;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -11,7 +11,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-/** AES-256-GCM for channel upstream keys at rest. Stored form: base64(iv || ciphertext). */
+/** 用 AES-256-GCM 加密存储渠道的上游 Key，存储格式为 base64(iv || 密文)。 */
 @Component
 public class SecretBox {
     private static final SecureRandom RANDOM = new SecureRandom();

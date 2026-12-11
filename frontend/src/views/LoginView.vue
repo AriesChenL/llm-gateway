@@ -15,7 +15,7 @@ async function login() {
     await api('GET', '/models')
     router.push('/stats')
   } catch {
-    // api() already cleared the token and showed the reason
+    // api() 已经清掉 token 并提示了原因
   } finally {
     loading.value = false
   }

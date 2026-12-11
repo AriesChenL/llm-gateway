@@ -1,28 +1,21 @@
-package com.lynn.gateway;
+package com.lynn.gateway.security;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
-import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/** Guards /admin/** with a single admin token (Authorization: Bearer ...). */
-@Configuration
-public class AdminAuth implements WebMvcConfigurer, HandlerInterceptor {
+/** 用管理员 token（Authorization: Bearer ...）保护 /admin/**，按常量时间比较防止时序攻击。 */
+@Component
+public class AdminAuthInterceptor implements HandlerInterceptor {
     private final byte[] token;
 
-    public AdminAuth(@Value("${gateway.admin-token}") String token) {
+    public AdminAuthInterceptor(@Value("${gateway.admin-token}") String token) {
         if (token.length() < 16) throw new IllegalArgumentException("gateway.admin-token must be at least 16 chars");
         this.token = token.getBytes(StandardCharsets.UTF_8);
-    }
-
-    @Override
-    public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(this).addPathPatterns("/admin/**");
     }
 
     @Override

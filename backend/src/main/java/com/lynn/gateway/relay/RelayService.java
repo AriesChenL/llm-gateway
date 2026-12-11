@@ -1,0 +1,65 @@
+package com.lynn.gateway.relay;
+
+import com.lynn.gateway.billing.BillingService;
+import com.lynn.gateway.common.GatewayException;
+import com.lynn.gateway.protocol.ProtocolAdapter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/**
+ * 负责一次转发请求的完整生命周期：执行过滤器链，把失败转成对应协议格式的错误，
+ * 并且无论中间发生什么，都会对可追踪的请求做结算（扣费 + 写 trace）。
+ */
+@Service
+public class RelayService {
+    private static final Logger log = LoggerFactory.getLogger(RelayService.class);
+
+    private final List<RelayFilter> filters;
+    private final BillingService billing;
+
+    /** Spring 注入的过滤器已按 {@code @Order} 排好序。 */
+    public RelayService(List<RelayFilter> filters, BillingService billing) {
+        this.filters = filters;
+        this.billing = billing;
+    }
+
+    public void handle(ProtocolAdapter protocol, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        RelayContext ctx = new RelayContext(protocol, req, res);
+        res.setHeader("x-trace-id", ctx.traceId().toString());
+        try {
+            new RelayChain(filters).next(ctx);
+        } catch (GatewayException e) {
+            ctx.failed(e.status(), e.getMessage());
+            writeError(ctx, e);
+        } catch (IOException e) {
+            // 调用方断开或上游中途出错；已经拿到的用量照样计费并记录
+            ctx.failed(null, e.toString());
+        } finally {
+            if (ctx.traceable()) settle(ctx);
+        }
+    }
+
+    private void settle(RelayContext ctx) {
+        BigDecimal cost = ctx.quote() == null ? BigDecimal.ZERO : billing.cost(ctx.quote(), ctx.usage());
+        try {
+            billing.settle(ctx.toLog(cost));
+        } catch (RuntimeException e) {
+            log.error("failed to settle trace {}, cost {} not charged", ctx.traceId(), cost, e);
+        }
+    }
+
+    private static void writeError(RelayContext ctx, GatewayException e) throws IOException {
+        HttpServletResponse res = ctx.response();
+        if (res.isCommitted()) return;
+        res.setStatus(e.status());
+        res.setContentType("application/json");
+        res.getOutputStream().write(ctx.protocol().errorBody(e.type(), e.getMessage()).getBytes(StandardCharsets.UTF_8));
+    }
+}

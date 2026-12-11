@@ -15,9 +15,20 @@
 ## 目录
 
 ```
-backend/    后端：Java 25 + Spring Boot 4（虚拟线程）+ PostgreSQL + Flyway
+backend/    后端：Java 25 + Spring Boot 4（虚拟线程）+ Spring Data JPA + PostgreSQL + Flyway
 frontend/   管理后台：Vue 3 + Vite + TypeScript + Element Plus
 ```
+
+后端分层（`backend/src/main/java/com/lynn/gateway`）：
+
+| 包 | 作用 | 扩展方式 |
+|---|---|---|
+| `relay` | 转发入口和处理链：鉴权 → 解析请求 → 余额检查 → 转发，结束后统一结算 | 新增环节（限流、内容审核等）加一个 `RelayFilter` |
+| `protocol` | 各协议的差异：鉴权头、用量解析、会话识别、错误格式 | 新协议加一个 `ProtocolAdapter` 实现 |
+| `routing` | 决定渠道的尝试顺序 | 换路由策略实现 `ChannelSelector` |
+| `billing` | 余额检查、计费、结算 | 换计价方式实现 `PricingPolicy` |
+| `admin` | 管理接口：controller → service → repository | |
+| `entity` / `repository` | JPA 实体和 Spring Data 仓库 | |
 
 ## 快速开始
 

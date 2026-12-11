@@ -9,7 +9,7 @@ create table users (
 create table api_keys (
     id         bigserial primary key,
     user_id    bigint      not null references users (id),
-    key_hash   text        not null unique, -- sha256 hex of the full key
+    key_hash   text        not null unique, -- 完整 Key 的 sha256 十六进制
     name       text,
     enabled    boolean     not null default true,
     created_at timestamptz not null default now()
@@ -20,10 +20,10 @@ create table channels (
     name       text    not null,
     protocol   text    not null check (protocol in ('openai', 'anthropic')),
     base_url   text    not null,
-    api_key    text    not null, -- AES-GCM encrypted, see SecretBox
-    models     text[]  not null, -- client-facing model names
-    model_map  jsonb   not null default '{}', -- client model -> upstream model
-    priority   int     not null default 0, -- higher is tried first
+    api_key    text    not null, -- AES-GCM 加密后的值，见 SecretBox
+    models     text[]  not null, -- 对外的模型名
+    model_map  jsonb   not null default '{}', -- 对外模型名 -> 上游模型名
+    priority   int     not null default 0, -- 数值越大越先尝试
     weight     int     not null default 1 check (weight > 0),
     enabled    boolean not null default true
 );
@@ -41,10 +41,10 @@ create table request_logs (
     upstream_model     text,
     status_code        int,
     error              text,
-    attempts           jsonb       not null default '[]', -- every channel tried, in order
+    attempts           jsonb       not null default '[]', -- 按顺序记录尝试过的每个渠道
     ttft_ms            int,
     duration_ms        int         not null,
-    input_tokens       bigint      not null default 0, -- excludes cache read/write
+    input_tokens       bigint      not null default 0, -- 不含缓存读写
     output_tokens      bigint      not null default 0,
     cache_read_tokens  bigint      not null default 0,
     cache_write_tokens bigint      not null default 0

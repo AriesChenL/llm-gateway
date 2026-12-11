@@ -1,0 +1,85 @@
+package com.lynn.gateway.admin;
+
+import com.lynn.gateway.admin.dto.CreatedKeyResponse;
+import com.lynn.gateway.admin.dto.UserRequest;
+import com.lynn.gateway.common.GatewayException;
+import com.lynn.gateway.common.Hashing;
+import com.lynn.gateway.domain.ApiKeySummary;
+import com.lynn.gateway.domain.UserSummary;
+import com.lynn.gateway.entity.ApiKeyEntity;
+import com.lynn.gateway.entity.UserEntity;
+import com.lynn.gateway.repository.ApiKeyRepository;
+import com.lynn.gateway.repository.UserRepository;
+import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.List;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/** 用户、余额和 API Key 的管理。 */
+@Service
+public class UserAdminService {
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int KEY_PREFIX_LENGTH = 8;
+
+    private final UserRepository users;
+    private final ApiKeyRepository keys;
+
+    public UserAdminService(UserRepository users, ApiKeyRepository keys) {
+        this.users = users;
+        this.keys = keys;
+    }
+
+    @Transactional(readOnly = true)
+    public List<UserSummary> list() {
+        return users.findAll(Sort.by("id")).stream().map(UserEntity::toSummary).toList();
+    }
+
+    @Transactional
+    public long create(UserRequest req) {
+        return users.save(new UserEntity(req.name().trim(), req.groupRatio() == null ? BigDecimal.ONE : req.groupRatio()))
+                .getId();
+    }
+
+    @Transactional
+    public void update(long id, UserRequest req) {
+        UserEntity user = find(id);
+        user.rename(req.name().trim());
+        if (req.groupRatio() != null) user.changeGroupRatio(req.groupRatio());
+    }
+
+    /** @return 充值后的余额 */
+    @Transactional
+    public BigDecimal topUp(long id, BigDecimal amount) {
+        if (amount.signum() == 0) throw GatewayException.badRequest("amount must be non-zero");
+        if (users.addBalance(id, amount) == 0) throw GatewayException.notFound("user " + id + " not found");
+        return find(id).toAccount().balance();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ApiKeySummary> keys(long userId) {
+        return keys.findByUserIdOrderById(userId).stream().map(ApiKeyEntity::toSummary).toList();
+    }
+
+    /** 生成 Key，只存哈希和前缀，明文只在这里返回一次。 */
+    @Transactional
+    public CreatedKeyResponse createKey(long userId, String name) {
+        find(userId);
+        byte[] raw = new byte[32];
+        RANDOM.nextBytes(raw);
+        String key = "sk-" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        ApiKeyEntity saved = keys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(key), key.substring(0, KEY_PREFIX_LENGTH), name));
+        return new CreatedKeyResponse(saved.getId(), key);
+    }
+
+    @Transactional
+    public void disableKey(long keyId) {
+        keys.findById(keyId).ifPresent(ApiKeyEntity::disable);
+    }
+
+    private UserEntity find(long id) {
+        return users.findById(id).orElseThrow(() -> GatewayException.notFound("user " + id + " not found"));
+    }
+}
