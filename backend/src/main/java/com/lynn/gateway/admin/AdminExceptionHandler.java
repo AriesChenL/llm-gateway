@@ -1,0 +1,27 @@
+package com.lynn.gateway.admin;
+
+import com.lynn.gateway.common.GatewayException;
+import java.util.Map;
+import java.util.stream.Collectors;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/** 管理接口的错误统一返回 {@code {"error": "..."}}，前端可以直接展示原因。 */
+@RestControllerAdvice(basePackageClasses = AdminExceptionHandler.class)
+public class AdminExceptionHandler {
+
+    @ExceptionHandler(GatewayException.class)
+    public ResponseEntity<Map<String, String>> onGateway(GatewayException e) {
+        return ResponseEntity.status(e.status()).body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, String>> onInvalid(MethodArgumentNotValidException e) {
+        String message = e.getBindingResult().getFieldErrors().stream()
+                .map(f -> f.getField() + " " + f.getDefaultMessage())
+                .collect(Collectors.joining("; "));
+        return ResponseEntity.badRequest().body(Map.of("error", message));
+    }
+}

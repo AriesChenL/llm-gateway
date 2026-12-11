@@ -3,10 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { api, fmtInt, fmtUsd } from '../api'
 
 interface Row {
-  channel_id: number | null; model: string; requests: number; errors: number
-  avg_ttft_ms: number | null; p95_duration_ms: number
-  input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number
-  cache_hit_rate: number | null; cost: number
+  channelId: number | null; model: string; requests: number; errors: number
+  avgTtftMs: number | null; p95DurationMs: number
+  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number
+  cacheHitRate: number | null; cost: number
 }
 
 const hours = ref(24)
@@ -32,8 +32,8 @@ onMounted(load)
 const sum = (k: keyof Row) => rows.value.reduce((s, r) => s + Number(r[k] ?? 0), 0)
 const totals = computed(() => {
   const requests = sum('requests')
-  const cacheRead = sum('cache_read_tokens')
-  const allInput = sum('input_tokens') + cacheRead + sum('cache_write_tokens')
+  const cacheRead = sum('cacheReadTokens')
+  const allInput = sum('inputTokens') + cacheRead + sum('cacheWriteTokens')
   return {
     requests,
     errorRate: requests ? sum('errors') / requests : 0,
@@ -65,7 +65,7 @@ const channelLabel = (id: number | null) => (id == null ? '（未路由）' : ch
 
   <el-table :data="rows" v-loading="loading" border empty-text="这段时间没有请求">
     <el-table-column label="渠道" min-width="110">
-      <template #default="{ row }">{{ channelLabel(row.channel_id) }}</template>
+      <template #default="{ row }">{{ channelLabel(row.channelId) }}</template>
     </el-table-column>
     <el-table-column prop="model" label="模型" min-width="120" />
     <el-table-column label="请求 / 错误" width="110">
@@ -74,19 +74,19 @@ const channelLabel = (id: number | null) => (id == null ? '（未路由）' : ch
       </template>
     </el-table-column>
     <el-table-column label="平均首字" width="100">
-      <template #default="{ row }">{{ row.avg_ttft_ms == null ? '-' : row.avg_ttft_ms + ' ms' }}</template>
+      <template #default="{ row }">{{ row.avgTtftMs == null ? '-' : row.avgTtftMs + ' ms' }}</template>
     </el-table-column>
     <el-table-column label="P95 耗时" width="100">
-      <template #default="{ row }">{{ Math.round(row.p95_duration_ms) }} ms</template>
+      <template #default="{ row }">{{ Math.round(row.p95DurationMs) }} ms</template>
     </el-table-column>
     <el-table-column label="输入 / 输出" min-width="120">
-      <template #default="{ row }">{{ fmtInt(row.input_tokens) }} / {{ fmtInt(row.output_tokens) }}</template>
+      <template #default="{ row }">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.outputTokens) }}</template>
     </el-table-column>
     <el-table-column label="缓存读 / 写" min-width="120">
-      <template #default="{ row }">{{ fmtInt(row.cache_read_tokens) }} / {{ fmtInt(row.cache_write_tokens) }}</template>
+      <template #default="{ row }">{{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.cacheWriteTokens) }}</template>
     </el-table-column>
     <el-table-column label="缓存命中率" width="110">
-      <template #default="{ row }">{{ pct(row.cache_hit_rate) }}</template>
+      <template #default="{ row }">{{ pct(row.cacheHitRate) }}</template>
     </el-table-column>
     <el-table-column label="费用" min-width="110">
       <template #default="{ row }">{{ fmtUsd(row.cost) }}</template>

@@ -3,8 +3,8 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, fmtTime, fmtUsd } from '../api'
 
-interface User { id: number; name: string; balance: number; group_ratio: number; created_at: string }
-interface Key { id: number; name: string | null; key_prefix: string; enabled: boolean; created_at: string }
+interface User { id: number; name: string; balance: number; groupRatio: number; createdAt: string }
+interface Key { id: number; name: string | null; keyPrefix: string; enabled: boolean; createdAt: string }
 
 const rows = ref<User[]>([])
 const loading = ref(false)
@@ -35,7 +35,7 @@ function openCreate() {
 
 function openEdit(u: User) {
   editingId.value = u.id
-  userForm.value = { name: u.name, groupRatio: Number(u.group_ratio) }
+  userForm.value = { name: u.name, groupRatio: Number(u.groupRatio) }
   userDialog.value = true
 }
 
@@ -71,7 +71,7 @@ async function createKey() {
 }
 
 async function disableKey(k: Key) {
-  await ElMessageBox.confirm(`停用密钥 ${k.key_prefix}…？停用后立即不能调用。`, '确认', { type: 'warning' })
+  await ElMessageBox.confirm(`停用密钥 ${k.keyPrefix}…？停用后立即不能调用。`, '确认', { type: 'warning' })
   await api('DELETE', `/keys/${k.id}`)
   await openKeys(keysUser.value!)
 }
@@ -95,8 +95,8 @@ async function copy(text: string) {
         <span :style="{ color: Number(row.balance) <= 0 ? 'var(--el-color-danger)' : '' }">{{ fmtUsd(row.balance) }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="倍率" width="80"><template #default="{ row }">{{ Number(row.group_ratio) }}</template></el-table-column>
-    <el-table-column label="创建时间" width="170"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>
+    <el-table-column label="倍率" width="80"><template #default="{ row }">{{ Number(row.groupRatio) }}</template></el-table-column>
+    <el-table-column label="创建时间" width="170"><template #default="{ row }">{{ fmtTime(row.createdAt) }}</template></el-table-column>
     <el-table-column label="操作" width="200">
       <template #default="{ row }">
         <el-button link type="primary" @click="topUp(row)">充值</el-button>
@@ -130,7 +130,7 @@ async function copy(text: string) {
     </el-alert>
     <el-button type="primary" @click="createKey" style="margin-bottom: 12px">新建密钥</el-button>
     <el-table :data="keys" border empty-text="还没有密钥">
-      <el-table-column label="密钥" width="130"><template #default="{ row }">{{ row.key_prefix }}…</template></el-table-column>
+      <el-table-column label="密钥" width="130"><template #default="{ row }">{{ row.keyPrefix }}…</template></el-table-column>
       <el-table-column prop="name" label="备注" />
       <el-table-column label="状态" width="80">
         <template #default="{ row }">

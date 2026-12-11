@@ -4,10 +4,10 @@ import { api, fmtInt, fmtTime, fmtUsd } from '../api'
 
 interface Attempt { channelId: number; status: number; error: string | null; ms: number }
 interface Log {
-  trace_id: string; created_at: string; user_id: number; model: string; upstream_model: string | null
-  stream: boolean; channel_id: number | null; status_code: number | null; error: string | null
-  attempts: Attempt[]; ttft_ms: number | null; duration_ms: number
-  input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens: number; cost: number
+  traceId: string; createdAt: string; userId: number; model: string; upstreamModel: string | null
+  stream: boolean; channelId: number | null; statusCode: number | null; error: string | null
+  attempts: Attempt[]; ttftMs: number | null; durationMs: number
+  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number
 }
 
 const PAGE = 50
@@ -21,7 +21,7 @@ async function load(more = false) {
   if (filter.userId) q.set('userId', filter.userId)
   if (filter.channelId) q.set('channelId', filter.channelId)
   if (filter.model) q.set('model', filter.model)
-  if (more && rows.value.length) q.set('before', rows.value[rows.value.length - 1].created_at)
+  if (more && rows.value.length) q.set('before', rows.value[rows.value.length - 1].createdAt)
   loading.value = true
   try {
     const page = await api<Log[]>('GET', `/logs?${q}`)
@@ -44,12 +44,12 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
     <el-button type="primary" @click="load()" :loading="loading">查询</el-button>
   </div>
 
-  <el-table :data="rows" v-loading="loading" border row-key="trace_id" empty-text="没有请求记录">
+  <el-table :data="rows" v-loading="loading" border row-key="traceId" empty-text="没有请求记录">
     <el-table-column type="expand">
       <template #default="{ row }">
         <div class="detail">
-          <p><b>Trace ID：</b>{{ row.trace_id }}</p>
-          <p><b>上游模型：</b>{{ row.upstream_model ?? '-' }}　<b>流式：</b>{{ row.stream ? '是' : '否' }}</p>
+          <p><b>Trace ID：</b>{{ row.traceId }}</p>
+          <p><b>上游模型：</b>{{ row.upstreamModel ?? '-' }}　<b>流式：</b>{{ row.stream ? '是' : '否' }}</p>
           <p v-if="row.error"><b>错误：</b><code>{{ row.error }}</code></p>
           <b>渠道尝试（按顺序）：</b>
           <el-table :data="row.attempts" size="small" border style="margin-top: 8px" empty-text="未发往上游">
@@ -64,26 +64,26 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
       </template>
     </el-table-column>
     <el-table-column label="时间" width="170">
-      <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
+      <template #default="{ row }">{{ fmtTime(row.createdAt) }}</template>
     </el-table-column>
-    <el-table-column prop="user_id" label="用户" width="70" />
+    <el-table-column prop="userId" label="用户" width="70" />
     <el-table-column prop="model" label="模型" min-width="130" />
     <el-table-column label="渠道" width="70">
-      <template #default="{ row }">{{ row.channel_id ?? '-' }}</template>
+      <template #default="{ row }">{{ row.channelId ?? '-' }}</template>
     </el-table-column>
     <el-table-column label="状态" width="90">
       <template #default="{ row }">
-        <el-tag :type="statusType(row.status_code)">{{ row.status_code ?? (row.error ? '中断' : '-') }}</el-tag>
+        <el-tag :type="statusType(row.statusCode)">{{ row.statusCode ?? (row.error ? '中断' : '-') }}</el-tag>
         <el-tag v-if="row.attempts.length > 1" type="info" size="small" style="margin-left: 4px">重试</el-tag>
       </template>
     </el-table-column>
     <el-table-column label="首字 / 总耗时" width="130">
-      <template #default="{ row }">{{ row.ttft_ms ?? '-' }} / {{ row.duration_ms }} ms</template>
+      <template #default="{ row }">{{ row.ttftMs ?? '-' }} / {{ row.durationMs }} ms</template>
     </el-table-column>
     <el-table-column label="输入 / 缓存读 / 缓存写 / 输出" min-width="220">
       <template #default="{ row }">
-        {{ fmtInt(row.input_tokens) }} / {{ fmtInt(row.cache_read_tokens) }} /
-        {{ fmtInt(row.cache_write_tokens) }} / {{ fmtInt(row.output_tokens) }}
+        {{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.cacheReadTokens) }} /
+        {{ fmtInt(row.cacheWriteTokens) }} / {{ fmtInt(row.outputTokens) }}
       </template>
     </el-table-column>
     <el-table-column label="费用" width="110">

@@ -30,7 +30,20 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import com.lynn.gateway.common.Hashing;
+import com.lynn.gateway.domain.RequestLog;
+import com.lynn.gateway.entity.ApiKeyEntity;
+import com.lynn.gateway.entity.ChannelEntity;
+import com.lynn.gateway.entity.ModelPriceEntity;
+import com.lynn.gateway.entity.UserEntity;
+import com.lynn.gateway.domain.ModelPrice;
+import com.lynn.gateway.relay.filter.RequestBodyFilter;
+import com.lynn.gateway.repository.ApiKeyRepository;
+import com.lynn.gateway.repository.ChannelRepository;
+import com.lynn.gateway.repository.ModelPriceRepository;
+import com.lynn.gateway.repository.RequestLogRepository;
+import com.lynn.gateway.repository.UserRepository;
+import java.util.UUID;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -50,7 +63,7 @@ class RelayIntegrationTest {
         }
     }
 
-    /** A fake upstream that records what it received and answers with a canned response. */
+    /** 假上游：记录收到的请求，并返回预设的响应。 */
     static class Upstream {
         final HttpServer server;
         final List<String> bodies = new CopyOnWriteArrayList<>();
@@ -85,8 +98,11 @@ class RelayIntegrationTest {
     }
 
     @LocalServerPort int port;
-    @Autowired JdbcClient jdbc;
-    @Autowired SecretBox secrets;
+    @Autowired UserRepository users;
+    @Autowired ApiKeyRepository apiKeys;
+    @Autowired ChannelRepository channels;
+    @Autowired ModelPriceRepository prices;
+    @Autowired RequestLogRepository requestLogs;
     @Autowired JsonMapper json;
 
     final HttpClient client = HttpClient.newHttpClient();
@@ -97,13 +113,17 @@ class RelayIntegrationTest {
 
     @BeforeEach
     void seed() {
-        jdbc.sql("truncate request_logs, channels, api_keys, users, models restart identity cascade").update();
-        userId = jdbc.sql("insert into users(name, balance) values ('u', 10) returning id").query(Long.class).single();
-        jdbc.sql("""
-                insert into models values ('gpt-x', 2, 8, 0.5, 2.5), ('claude-x', 3, 15, 0.3, 3.75), ('nobody', 1, 1, 1, 1)""")
-                .update();
-        jdbc.sql("insert into api_keys(user_id, key_hash) values (:u, :h)")
-                .param("u", userId).param("h", Store.sha256Hex(KEY)).update();
+        requestLogs.deleteAll();
+        channels.deleteAll();
+        apiKeys.deleteAll();
+        users.deleteAll();
+        prices.deleteAll();
+        userId = users.save(new UserEntity("u", BigDecimal.ONE)).getId();
+        users.addBalance(userId, BigDecimal.TEN);
+        price("gpt-x", "2", "8", "0.5", "2.5");
+        price("claude-x", "3", "15", "0.3", "3.75");
+        price("nobody", "1", "1", "1", "1");
+        apiKeys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(KEY), KEY.substring(0, 8), null));
     }
 
     @AfterEach
@@ -117,13 +137,15 @@ class RelayIntegrationTest {
         return u;
     }
 
-    long channel(String protocol, Upstream u, String upstreamKey, String models, String modelMap, int priority) {
-        return jdbc.sql("""
-                        insert into channels(name, protocol, base_url, api_key, models, model_map, priority)
-                        values ('c', :p, :url, :k, cast(:m as text[]), cast(:mm as jsonb), :prio) returning id""")
-                .param("p", protocol).param("url", u.url() + "/").param("k", secrets.encrypt(upstreamKey))
-                .param("m", models).param("mm", modelMap).param("prio", priority)
-                .query(Long.class).single();
+    void price(String model, String in, String out, String cacheRead, String cacheWrite) {
+        prices.save(ModelPriceEntity.of(new ModelPrice(model, new BigDecimal(in), new BigDecimal(out),
+                new BigDecimal(cacheRead), new BigDecimal(cacheWrite))));
+    }
+
+    long channel(String protocol, Upstream u, String upstreamKey, String model, Map<String, String> modelMap, int priority) {
+        ChannelEntity c = new ChannelEntity(upstreamKey);
+        c.configure("c", protocol, u.url(), List.of(model), modelMap, priority, 1, true);
+        return channels.save(c).getId();
     }
 
     HttpResponse<String> post(String path, String body, String... headers) throws Exception {
@@ -134,10 +156,9 @@ class RelayIntegrationTest {
         return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    Map<String, Object> log(HttpResponse<?> r) {
-        String traceId = r.headers().firstValue("x-trace-id").orElseThrow();
-        return jdbc.sql("select * from request_logs where trace_id = cast(:id as uuid)")
-                .param("id", traceId).query().singleRow();
+    RequestLog log(HttpResponse<?> r) {
+        UUID traceId = UUID.fromString(r.headers().firstValue("x-trace-id").orElseThrow());
+        return requestLogs.findById(traceId).orElseThrow().toLog();
     }
 
     @Test
@@ -152,7 +173,7 @@ class RelayIntegrationTest {
 
                 """;
         u.response = sse;
-        long ch = channel("openai", u, "up-key-1", "{gpt-x}", "{\"gpt-x\":\"gpt-real\"}", 0);
+        long ch = channel("openai", u, "up-key-1", "gpt-x", Map.of("gpt-x", "gpt-real"), 0);
 
         HttpResponse<String> r = post("/v1/chat/completions",
                 "{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
@@ -166,12 +187,14 @@ class RelayIntegrationTest {
         assertThat(u.headers.getFirst()).containsEntry("authorization", "Bearer up-key-1")
                 .containsEntry("path", "/v1/chat/completions");
 
-        Map<String, Object> log = log(r);
-        assertThat(log).containsEntry("channel_id", ch).containsEntry("status_code", 200)
-                .containsEntry("upstream_model", "gpt-real")
-                .containsEntry("input_tokens", 200L).containsEntry("cache_read_tokens", 800L)
-                .containsEntry("output_tokens", 20L);
-        assertThat(log.get("ttft_ms")).isNotNull();
+        RequestLog log = log(r);
+        assertThat(log.channelId()).isEqualTo(ch);
+        assertThat(log.statusCode()).isEqualTo(200);
+        assertThat(log.upstreamModel()).isEqualTo("gpt-real");
+        assertThat(log.inputTokens()).isEqualTo(200);
+        assertThat(log.cacheReadTokens()).isEqualTo(800);
+        assertThat(log.outputTokens()).isEqualTo(20);
+        assertThat(log.ttftMs()).isNotNull();
     }
 
     @Test
@@ -191,7 +214,7 @@ class RelayIntegrationTest {
                 data: {"type":"message_stop"}
 
                 """;
-        channel("anthropic", u, "up-key-a", "{claude-x}", "{}", 0);
+        channel("anthropic", u, "up-key-a", "claude-x", Map.of(), 0);
 
         HttpResponse<String> r = post("/v1/messages",
                 "{\"model\":\"claude-x\",\"stream\":true,\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
@@ -200,8 +223,11 @@ class RelayIntegrationTest {
         assertThat(r.statusCode()).isEqualTo(200);
         assertThat(r.body()).isEqualTo(u.response);
         assertThat(u.headers.getFirst()).containsEntry("x-api-key", "up-key-a").containsEntry("path", "/v1/messages");
-        assertThat(log(r)).containsEntry("input_tokens", 5L).containsEntry("cache_write_tokens", 100L)
-                .containsEntry("cache_read_tokens", 900L).containsEntry("output_tokens", 42L);
+        RequestLog log = log(r);
+        assertThat(log.inputTokens()).isEqualTo(5);
+        assertThat(log.cacheWriteTokens()).isEqualTo(100);
+        assertThat(log.cacheReadTokens()).isEqualTo(900);
+        assertThat(log.outputTokens()).isEqualTo(42);
     }
 
     @Test
@@ -213,8 +239,8 @@ class RelayIntegrationTest {
         Upstream good = upstream();
         good.contentType = "application/json";
         good.response = "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":3}}";
-        long badId = channel("openai", bad, "k1", "{gpt-x}", "{}", 10);
-        long goodId = channel("openai", good, "k2", "{gpt-x}", "{}", 0);
+        long badId = channel("openai", bad, "k1", "gpt-x", Map.of(), 10);
+        long goodId = channel("openai", good, "k2", "gpt-x", Map.of(), 0);
 
         HttpResponse<String> r = post("/v1/chat/completions",
                 "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
@@ -222,13 +248,13 @@ class RelayIntegrationTest {
 
         assertThat(r.statusCode()).isEqualTo(200);
         assertThat(r.body()).isEqualTo(good.response);
-        Map<String, Object> log = log(r);
-        assertThat(log).containsEntry("channel_id", goodId).containsEntry("input_tokens", 10L);
-        JsonNode attempts = json.readTree(log.get("attempts").toString());
-        assertThat(attempts).hasSize(2);
-        assertThat(attempts.get(0).path("channelId").asLong()).isEqualTo(badId);
-        assertThat(attempts.get(0).path("status").asInt()).isEqualTo(500);
-        assertThat(attempts.get(1).path("channelId").asLong()).isEqualTo(goodId);
+        RequestLog log = log(r);
+        assertThat(log.channelId()).isEqualTo(goodId);
+        assertThat(log.inputTokens()).isEqualTo(10);
+        assertThat(log.attempts()).hasSize(2);
+        assertThat(log.attempts().get(0).channelId()).isEqualTo(badId);
+        assertThat(log.attempts().get(0).status()).isEqualTo(500);
+        assertThat(log.attempts().get(1).channelId()).isEqualTo(goodId);
     }
 
     @Test
@@ -238,8 +264,8 @@ class RelayIntegrationTest {
         first.contentType = "application/json";
         first.response = "{\"error\":{\"message\":\"bad param\"}}";
         Upstream second = upstream();
-        channel("openai", first, "k1", "{gpt-x}", "{}", 10);
-        channel("openai", second, "k2", "{gpt-x}", "{}", 0);
+        channel("openai", first, "k1", "gpt-x", Map.of(), 10);
+        channel("openai", second, "k2", "gpt-x", Map.of(), 0);
 
         HttpResponse<String> r = post("/v1/chat/completions",
                 "{\"model\":\"gpt-x\",\"messages\":[]}", "Authorization", "Bearer " + KEY);
@@ -257,8 +283,8 @@ class RelayIntegrationTest {
             u.contentType = "application/json";
             u.response = "{\"choices\":[]}";
         }
-        channel("openai", a, "ka", "{gpt-x}", "{}", 0);
-        channel("openai", b, "kb", "{gpt-x}", "{}", 0);
+        channel("openai", a, "ka", "gpt-x", Map.of(), 0);
+        channel("openai", b, "kb", "gpt-x", Map.of(), 0);
 
         Set<Object> channelsForOneConversation = ConcurrentHashMap.newKeySet();
         String turn1 = "[{\"role\":\"user\",\"content\":\"conv-A\"}]";
@@ -266,7 +292,7 @@ class RelayIntegrationTest {
         for (String messages : List.of(turn1, turn2, turn2)) {
             var r = post("/v1/chat/completions", "{\"model\":\"gpt-x\",\"messages\":" + messages + "}",
                     "Authorization", "Bearer " + KEY);
-            channelsForOneConversation.add(log(r).get("channel_id"));
+            channelsForOneConversation.add(log(r).channelId());
         }
         assertThat(channelsForOneConversation).hasSize(1);
 
@@ -275,7 +301,7 @@ class RelayIntegrationTest {
                 var r = post("/v1/chat/completions",
                         "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"conv-" + i + "\"}]}",
                         "Authorization", "Bearer " + KEY);
-                return log(r).get("channel_id");
+                return log(r).channelId();
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
@@ -288,7 +314,7 @@ class RelayIntegrationTest {
         Upstream u = upstream();
         u.contentType = "application/json";
         u.response = "{\"choices\":[]}";
-        channel("openai", u, "k", "{gpt-x}", "{}", 0);
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
         String image = "A".repeat(8 * 1024 * 1024);
         String body = "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image_url\","
                 + "\"image_url\":{\"url\":\"data:image/png;base64," + image + "\"}}]}]}";
@@ -296,7 +322,7 @@ class RelayIntegrationTest {
         assertThat(post("/v1/chat/completions", body, "Authorization", "Bearer " + KEY).statusCode()).isEqualTo(200);
         assertThat(u.bodies.getFirst()).contains(image);
 
-        String huge = body.replace(image, "A".repeat(RelayController.MAX_BODY));
+        String huge = body.replace(image, "A".repeat(RequestBodyFilter.MAX_BODY));
         assertThat(post("/v1/chat/completions", huge, "Authorization", "Bearer " + KEY).statusCode()).isEqualTo(413);
     }
 
@@ -307,7 +333,7 @@ class RelayIntegrationTest {
         HttpResponse<String> r = post("/v1/messages", "{\"model\":\"nobody\",\"messages\":[]}", "x-api-key", KEY);
         assertThat(r.statusCode()).isEqualTo(503);
         assertThat(r.body()).contains("\"type\":\"error\"");
-        assertThat(log(r)).containsEntry("status_code", 503);
+        assertThat(log(r).statusCode()).isEqualTo(503);
     }
 
     HttpResponse<String> admin(String method, String path, String body, String token) throws Exception {
@@ -325,12 +351,14 @@ class RelayIntegrationTest {
     }
 
     BigDecimal balance(long id) {
-        return jdbc.sql("select balance from users where id = :id").param("id", id).query(BigDecimal.class).single();
+        return users.findById(id).orElseThrow().toAccount().balance();
     }
 
     @Test
     void billing_chargesUsageWithCachePricesTimesGroupRatio() throws Exception {
-        jdbc.sql("update users set group_ratio = 1.5").update();
+        UserEntity user = users.findById(userId).orElseThrow();
+        user.changeGroupRatio(new BigDecimal("1.5"));
+        users.save(user);
         Upstream u = upstream();
         u.response = """
                 data: {"type":"message_start","message":{"usage":{"input_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}}}
@@ -338,23 +366,23 @@ class RelayIntegrationTest {
                 data: {"type":"message_delta","delta":{},"usage":{"output_tokens":42}}
 
                 """;
-        channel("anthropic", u, "k", "{claude-x}", "{}", 0);
+        channel("anthropic", u, "k", "claude-x", Map.of(), 0);
 
         HttpResponse<String> r = post("/v1/messages",
                 "{\"model\":\"claude-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
                 "x-api-key", KEY);
 
-        // (5*3 + 42*15 + 900*0.3 + 100*3.75) per 1M tokens * 1.5 = 0.001935
+        // 期望费用：(5*3 + 42*15 + 900*0.3 + 100*3.75) / 1M * 1.5 = 0.001935
         assertThat(r.statusCode()).isEqualTo(200);
-        assertThat((BigDecimal) log(r).get("cost")).isEqualByComparingTo("0.001935");
+        assertThat(log(r).cost()).isEqualByComparingTo("0.001935");
         assertThat(balance(userId)).isEqualByComparingTo("9.998065");
     }
 
     @Test
     void noBalance_rejectedWith402BeforeReachingUpstream() throws Exception {
-        jdbc.sql("update users set balance = 0").update();
+        users.addBalance(userId, BigDecimal.TEN.negate());
         Upstream u = upstream();
-        channel("openai", u, "k", "{gpt-x}", "{}", 0);
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
 
         HttpResponse<String> r = post("/v1/chat/completions", "{\"model\":\"gpt-x\",\"messages\":[]}",
                 "Authorization", "Bearer " + KEY);
@@ -362,13 +390,13 @@ class RelayIntegrationTest {
         assertThat(r.statusCode()).isEqualTo(402);
         assertThat(r.body()).contains("insufficient_quota");
         assertThat(u.bodies).isEmpty();
-        assertThat(log(r)).containsEntry("status_code", 402);
+        assertThat(log(r).statusCode()).isEqualTo(402);
     }
 
     @Test
     void unpricedModel_rejectedBeforeReachingUpstream() throws Exception {
         Upstream u = upstream();
-        channel("openai", u, "k", "{gpt-free}", "{}", 0);
+        channel("openai", u, "k", "gpt-free", Map.of(), 0);
 
         HttpResponse<String> r = post("/v1/chat/completions", "{\"model\":\"gpt-free\",\"messages\":[]}",
                 "Authorization", "Bearer " + KEY);
@@ -389,7 +417,7 @@ class RelayIntegrationTest {
         HttpResponse<String> r = admin("POST", "/admin/channels",
                 "{\"name\":\"c\",\"protocol\":\"gemini\",\"baseUrl\":\"http://x\",\"apiKey\":\"k\",\"models\":[\"m\"]}", ADMIN);
         assertThat(r.statusCode()).isEqualTo(400);
-        assertThat(r.body()).contains("protocol must be openai or anthropic");
+        assertThat(r.body()).contains("protocol must be one of [anthropic, openai]");
     }
 
     @Test
@@ -420,17 +448,31 @@ class RelayIntegrationTest {
 
         JsonNode logs = json.readTree(admin("GET", "/admin/logs?userId=" + newUser, null).body());
         assertThat(logs).hasSize(1);
-        assertThat(logs.get(0).path("channel_id").asLong()).isEqualTo(ch);
+        assertThat(logs.get(0).path("channelId").asLong()).isEqualTo(ch);
         assertThat(logs.get(0).path("attempts").get(0).path("status").asInt()).isEqualTo(200);
-        // 400*1 + 10*4 + 600*0.1 = 500 per 1M
+        // 400*1 + 10*4 + 600*0.1 = 500，单位为每百万 token
         assertThat(logs.get(0).path("cost").decimalValue()).isEqualByComparingTo("0.0005");
 
         JsonNode stats = json.readTree(admin("GET", "/admin/stats?hours=1", null).body());
-        assertThat(stats.get(0).path("cache_hit_rate").decimalValue()).isEqualByComparingTo("0.6");
+        assertThat(stats.get(0).path("cacheHitRate").decimalValue()).isEqualByComparingTo("0.6");
 
         admin("DELETE", "/admin/keys/" + json.readTree(admin("GET", "/admin/users/" + newUser + "/keys", null).body())
                 .get(0).path("id").asLong(), null);
         assertThat(post("/v1/chat/completions", "{\"model\":\"team/gpt\",\"messages\":[]}", "Authorization", "Bearer " + key)
                 .statusCode()).isEqualTo(401);
+    }
+
+    /** 回归：trace 的主键由网关生成，isNew() 曾经恒为 true，导致 Spring Data 的删除被静默跳过。 */
+    @Test
+    void storedTracesCanBeDeleted() throws Exception {
+        Upstream u = upstream();
+        u.contentType = "application/json";
+        u.response = "{\"choices\":[]}";
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        log(post("/v1/chat/completions", "{\"model\":\"gpt-x\",\"messages\":[]}", "Authorization", "Bearer " + KEY));
+
+        requestLogs.deleteAll();
+
+        assertThat(requestLogs.count()).isZero();
     }
 }

@@ -4,7 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
 
 interface Price {
-  name: string; input_price: number; output_price: number; cache_read_price: number; cache_write_price: number
+  name: string; inputPrice: number; outputPrice: number; cacheReadPrice: number; cacheWritePrice: number
 }
 
 const rows = ref<Price[]>([])
@@ -35,8 +35,8 @@ function openCreate() {
 
 function openEdit(p: Price) {
   editing.value = true
-  form.value = { name: p.name, inputPrice: Number(p.input_price), outputPrice: Number(p.output_price),
-    cacheReadPrice: Number(p.cache_read_price), cacheWritePrice: Number(p.cache_write_price) }
+  form.value = { name: p.name, inputPrice: Number(p.inputPrice), outputPrice: Number(p.outputPrice),
+    cacheReadPrice: Number(p.cacheReadPrice), cacheWritePrice: Number(p.cacheWritePrice) }
   dialog.value = true
 }
 
@@ -65,10 +65,10 @@ const usd = (v: number) => '$' + Number(v)
 
   <el-table :data="rows" v-loading="loading" border empty-text="还没有配置价格">
     <el-table-column prop="name" label="模型" min-width="160" />
-    <el-table-column label="输入" width="110"><template #default="{ row }">{{ usd(row.input_price) }}</template></el-table-column>
-    <el-table-column label="输出" width="110"><template #default="{ row }">{{ usd(row.output_price) }}</template></el-table-column>
-    <el-table-column label="缓存读" width="110"><template #default="{ row }">{{ usd(row.cache_read_price) }}</template></el-table-column>
-    <el-table-column label="缓存写" width="110"><template #default="{ row }">{{ usd(row.cache_write_price) }}</template></el-table-column>
+    <el-table-column label="输入" width="110"><template #default="{ row }">{{ usd(row.inputPrice) }}</template></el-table-column>
+    <el-table-column label="输出" width="110"><template #default="{ row }">{{ usd(row.outputPrice) }}</template></el-table-column>
+    <el-table-column label="缓存读" width="110"><template #default="{ row }">{{ usd(row.cacheReadPrice) }}</template></el-table-column>
+    <el-table-column label="缓存写" width="110"><template #default="{ row }">{{ usd(row.cacheWritePrice) }}</template></el-table-column>
     <el-table-column label="操作" width="130">
       <template #default="{ row }">
         <el-button link type="primary" @click="openEdit(row)">编辑</el-button>

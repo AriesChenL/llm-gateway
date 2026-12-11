@@ -7,7 +7,7 @@ import router from './router'
 
 createApp(App).use(router).use(ElementPlus, { locale: zhCn }).mount('#app')
 
-// ElMessageBox rejects with 'cancel'/'close'; api() errors are already shown as a message
+// ElMessageBox 取消时会以 'cancel'/'close' reject；api() 的错误已经弹过提示，这里都不再报未处理异常
 window.addEventListener('unhandledrejection', (e) => {
   if (e.reason === 'cancel' || e.reason === 'close' || e.reason instanceof Error) e.preventDefault()
 })
