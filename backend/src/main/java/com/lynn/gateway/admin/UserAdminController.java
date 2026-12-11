@@ -54,8 +54,13 @@ public class UserAdminController {
     }
 
     @PostMapping("/users/{id}/keys")
-    public CreatedKeyResponse createKey(@PathVariable long id, @RequestBody ApiKeyRequest req) {
-        return service.createKey(id, req.name());
+    public CreatedKeyResponse createKey(@PathVariable long id, @Valid @RequestBody ApiKeyRequest req) {
+        return service.createKey(id, req);
+    }
+
+    @PutMapping("/keys/{id}")
+    public void updateKey(@PathVariable long id, @Valid @RequestBody ApiKeyRequest req) {
+        service.updateKey(id, req);
     }
 
     /** Key 只停用不删除，这样历史 trace 仍能对应上。 */

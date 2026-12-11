@@ -60,6 +60,11 @@ public class RelayService {
         if (res.isCommitted()) return;
         res.setStatus(e.status());
         res.setContentType("application/json");
+        if (e.retryAfter() != null) {
+            // Retry-After 只能写整秒，向上取整，至少 1 秒
+            long seconds = Math.max(1, (e.retryAfter().toMillis() + 999) / 1000);
+            res.setHeader("Retry-After", Long.toString(seconds));
+        }
         res.getOutputStream().write(ctx.protocol().errorBody(e.type(), e.getMessage()).getBytes(StandardCharsets.UTF_8));
     }
 }
