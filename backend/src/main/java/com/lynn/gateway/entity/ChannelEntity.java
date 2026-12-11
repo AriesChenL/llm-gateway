@@ -3,16 +3,20 @@ package com.lynn.gateway.entity;
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.ChannelSummary;
 import com.lynn.gateway.security.EncryptedStringConverter;
+import jakarta.persistence.CollectionTable;
+import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.Table;
-import java.util.List;
 import java.util.Map;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
+import java.util.TreeMap;
 
 @Entity
 @Table(name = "channels")
@@ -25,12 +29,12 @@ public class ChannelEntity {
     private String baseUrl;
     @Convert(converter = EncryptedStringConverter.class)
     private String apiKey;
-    /** 对外的模型名。 */
-    @JdbcTypeCode(SqlTypes.ARRAY)
-    private List<String> models;
-    /** 对外模型名到上游模型名的映射。 */
-    @JdbcTypeCode(SqlTypes.JSON)
-    private Map<String, String> modelMap;
+    /** 这个渠道提供的对外模型 → 它在该渠道上游的名字（存在 channel_models 表）。 */
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "channel_models", joinColumns = @JoinColumn(name = "channel_id"))
+    @MapKeyColumn(name = "model")
+    @Column(name = "upstream_model")
+    private Map<String, String> deployments = new TreeMap<>();
     private int priority;
     private int weight;
     private boolean enabled;
@@ -43,13 +47,20 @@ public class ChannelEntity {
 
     public Long getId() { return id; }
 
-    public void configure(String name, String protocol, String baseUrl, List<String> models,
-                          Map<String, String> modelMap, int priority, int weight, boolean enabled) {
+    public String getName() { return name; }
+
+    public boolean isEnabled() { return enabled; }
+
+    public Map<String, String> getDeployments() { return Map.copyOf(deployments); }
+
+    /** @param deployments 对外模型 → 上游模型名 */
+    public void configure(String name, String protocol, String baseUrl, Map<String, String> deployments,
+                          int priority, int weight, boolean enabled) {
         this.name = name;
         this.protocol = protocol;
         this.baseUrl = baseUrl;
-        this.models = models;
-        this.modelMap = modelMap;
+        this.deployments.clear();
+        this.deployments.putAll(deployments);
         this.priority = priority;
         this.weight = weight;
         this.enabled = enabled;
@@ -59,11 +70,10 @@ public class ChannelEntity {
 
     /** 路由用的视图，带解密后的上游 Key；不会返回给调用方或管理员。 */
     public Channel toChannel() {
-        return new Channel(id, name, protocol, baseUrl, apiKey, Map.copyOf(modelMap), priority, weight);
+        return new Channel(id, name, protocol, baseUrl, apiKey, Map.copyOf(deployments), priority, weight);
     }
 
     public ChannelSummary toSummary() {
-        return new ChannelSummary(id, name, protocol, baseUrl, List.copyOf(models), Map.copyOf(modelMap),
-                priority, weight, enabled);
+        return new ChannelSummary(id, name, protocol, baseUrl, new TreeMap<>(deployments), priority, weight, enabled);
     }
 }

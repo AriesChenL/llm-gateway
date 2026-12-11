@@ -6,6 +6,7 @@ public record CatalogChangedEvent(Part part) {
     public enum Part {
         API_KEYS,
         CHANNELS,
-        PRICES
+        /** 模型目录：价格、别名、新增或删除模型。 */
+        MODELS
     }
 }

@@ -16,7 +16,7 @@ const router = createRouter({
     { path: '/stats', component: () => import('./views/StatsView.vue'), meta: { title: '监控统计', subtitle: '按渠道和模型看请求量、错误、耗时和缓存命中' } },
     { path: '/logs', component: () => import('./views/LogsView.vue'), meta: { title: '请求 Trace', subtitle: '每个请求的渠道尝试、耗时、用量和费用' } },
     { path: '/channels', component: () => import('./views/ChannelsView.vue'), meta: { title: '渠道', subtitle: '上游账号、模型映射、路由优先级和熔断状态' } },
-    { path: '/models', component: () => import('./views/ModelsView.vue'), meta: { title: '模型价格', subtitle: '每百万 token 的价格，按对外模型名计费' } },
+    { path: '/models', component: () => import('./views/ModelsView.vue'), meta: { title: '模型', subtitle: '对外统一的模型名、别名、价格，以及各渠道上游的叫法' } },
     { path: '/keys', component: () => import('./views/KeysView.vue'), meta: { title: 'API Key', subtitle: '所有密钥的用户、上限、最近使用和近 24 小时用量' } },
     { path: '/users', component: () => import('./views/UsersView.vue'), meta: { title: '用户', subtitle: '余额、倍率和充值' } },
   ],

@@ -5,7 +5,8 @@
 ## 功能
 
 - **统一入口**：兼容 OpenAI `/v1/chat/completions` 和 Anthropic `/v1/messages`，支持流式和非流式，消息里可以带 base64 图片。
-- **渠道管理**：每个渠道是一个上游账号，可配置支持的模型、模型名映射、优先级、权重、启用状态。上游 Key 加密存储，后台不回显。
+- **统一模型名**：后台维护一份对外模型目录，调用方只用目录里的统一名（或它的别名）。各渠道对同一个模型叫法不同没关系，在渠道里给每个对外模型填上该渠道的上游名即可；同一个统一名下的所有渠道一起做负载均衡和失败切换。参照 LiteLLM 的 model_name / model_group_alias。
+- **渠道管理**：每个渠道是一个上游账号，配置它提供哪些对外模型（以及在上游叫什么，可以从上游拉取模型列表来选）、优先级、权重、启用状态。上游 Key 加密存储，后台不回显。
 - **缓存友好的路由**：同一个会话总是落到同一个渠道，上游的 prompt cache 才能命中；不同会话按权重分散到各渠道。
 - **自动切换与熔断**：上游连不上、超时、返回 401/403/429/5xx，或命中熔断规则时，自动换下一个渠道；其他 4xx 属于请求本身的问题，直接返回给调用方。出问题的渠道会被熔断一段时间，期间不再往它发请求，到期后放一个请求试探，成功就恢复。熔断规则可以扩展，见下文「熔断规则」。
 - **限流**：在后台给每个 API Key 设置每分钟最多请求多少次（不设就是不限），超过返回 429 并带 `Retry-After`，修改后立即生效。
@@ -71,8 +72,8 @@ npm run dev
 
 在后台依次操作：
 
-1. **模型价格**：给要开放的模型设价格（美元 / 百万 token）。
-2. **渠道**：填写上游地址（不带 `/v1`，比如 `https://api.openai.com`）、上游 Key 和支持的模型。
+1. **模型**：添加对外模型（统一名），设价格（美元 / 百万 token），需要的话加别名。
+2. **渠道**：填写上游地址（不带 `/v1`，比如 `https://api.openai.com`）和上游 Key，选它提供哪些对外模型；上游叫法不同时填上游模型名（可以点「从上游拉取模型列表」选）。
 3. **用户与密钥**：新建用户、充值、生成 API Key。Key 只显示一次。
 
 然后像调官方接口一样调用网关：
@@ -94,6 +95,7 @@ curl http://localhost:8080/v1/messages \
 ## 说明
 
 - **不做格式转换**：OpenAI 格式的请求只会发给 OpenAI 协议的渠道，Anthropic 格式同理。这样请求原样到达上游，缓存标记之类的字段不会丢。
+- **模型名解析**：请求里的 `model` 先按目录解析成统一名（是别名就换成统一名），目录和别名里都没有的直接返回 404 `model_not_found`。计费、限流、Trace、统计都按统一名；用了别名时 Trace 里会记下调用方实际发的名字。
 - **计费公式**：费用 =（输入 × 输入价 + 输出 × 输出价 + 缓存读 × 缓存读价 + 缓存写 × 缓存写价）÷ 1,000,000 × 用户倍率。用量以上游返回的为准。
 - **先用后扣**：请求结束后才扣费，并发请求可能把余额扣到略低于 0，之后的请求会被拒绝。
 - **请求体上限** 30MB。
@@ -175,7 +177,8 @@ public class ConsecutiveTimeoutRule implements BreakerRule {
 |---|---|
 | `GET/POST /admin/channels`，`PUT/DELETE /admin/channels/{id}` | 渠道 |
 | `GET /admin/channels/health`，`POST /admin/channels/{id}/reset-breaker` | 渠道熔断状态、手动恢复 |
-| `GET/PUT/DELETE /admin/models` | 模型价格 |
+| `POST /admin/channels/upstream-models` | 拉取上游可用的模型名（新建时传协议、地址、Key；编辑时传 `channelId` 可沿用已存的 Key） |
+| `GET/PUT/DELETE /admin/models` | 模型目录：统一名、价格（可不填）、别名，以及由哪些渠道提供；还有渠道在提供的模型不能删 |
 | `GET/POST /admin/users`，`PUT /admin/users/{id}` | 用户 |
 | `POST /admin/users/{id}/topup` | 充值，负数为冲正 |
 | `GET/POST /admin/users/{id}/keys`，`PUT/DELETE /admin/keys/{id}` | API Key：新建、改备注和每分钟上限（`rpmLimit`，为空表示不限）、停用 |

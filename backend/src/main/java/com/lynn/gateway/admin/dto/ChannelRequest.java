@@ -1,20 +1,30 @@
 package com.lynn.gateway.admin.dto;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import java.util.List;
-import java.util.Map;
 
-/** 新建或整体更新渠道。新建时 {@code apiKey} 必填；更新时留空表示保留原来的 Key。 */
+/**
+ * 新建或整体更新渠道。新建时 {@code apiKey} 必填；更新时留空表示保留原来的 Key。
+ *
+ * @param deployments 这个渠道提供哪些对外模型，以及它们在上游叫什么
+ */
 public record ChannelRequest(
         @NotBlank String name,
         @NotBlank String protocol,
         @NotBlank @Pattern(regexp = "https?://[^/\\s]+.*", message = "must be an http(s) URL") String baseUrl,
         String apiKey,
-        @NotEmpty List<@NotBlank String> models,
-        Map<String, String> modelMap,
+        @NotEmpty List<@Valid Deployment> deployments,
         Integer priority,
         @Positive Integer weight,
-        Boolean enabled) {}
+        Boolean enabled) {
+
+    /**
+     * @param model         目录里的对外模型名
+     * @param upstreamModel 它在这个渠道上游的名字，留空表示和对外名一样
+     */
+    public record Deployment(@NotBlank String model, String upstreamModel) {}
+}

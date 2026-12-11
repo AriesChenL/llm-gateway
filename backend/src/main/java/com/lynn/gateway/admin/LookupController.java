@@ -2,12 +2,10 @@ package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.Lookups;
 import com.lynn.gateway.entity.ChannelEntity;
-import com.lynn.gateway.entity.ModelPriceEntity;
 import com.lynn.gateway.repository.ApiKeyRepository;
 import com.lynn.gateway.repository.ChannelRepository;
-import com.lynn.gateway.repository.ModelPriceRepository;
+import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.repository.UserRepository;
-import java.util.TreeSet;
 import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,24 +18,21 @@ public class LookupController {
     private final UserRepository users;
     private final ChannelRepository channels;
     private final ApiKeyRepository keys;
-    private final ModelPriceRepository prices;
+    private final ModelRepository models;
 
     public LookupController(UserRepository users, ChannelRepository channels, ApiKeyRepository keys,
-                            ModelPriceRepository prices) {
+                            ModelRepository models) {
         this.users = users;
         this.channels = channels;
         this.keys = keys;
-        this.prices = prices;
+        this.models = models;
     }
 
-    /** 模型列表取「有价格的」和「渠道里配置的」的并集。 */
+    /** 模型列表就是模型目录里的统一名。 */
     @GetMapping("/lookups")
     @Transactional(readOnly = true)
     public Lookups lookups() {
-        TreeSet<String> models = new TreeSet<>();
-        prices.findAll().stream().map(ModelPriceEntity::toPrice).forEach(p -> models.add(p.name()));
         var channelList = channels.findAllByOrderByPriorityDescIdAsc().stream().map(ChannelEntity::toSummary).toList();
-        channelList.forEach(c -> models.addAll(c.models()));
         return new Lookups(
                 users.findAll(Sort.by("id")).stream().map(u -> u.toSummary())
                         .map(u -> new Lookups.Item(u.id(), u.name())).toList(),
@@ -46,6 +41,6 @@ public class LookupController {
                     var s = k.toSummary();
                     return new Lookups.KeyItem(s.id(), s.name(), s.keyPrefix(), k.getUserId());
                 }).toList(),
-                models.stream().toList());
+                models.findAllByOrderByNameAsc().stream().map(m -> m.getName()).toList());
     }
 }

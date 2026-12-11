@@ -6,10 +6,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, fmtTime } from '../api'
 import { useLookups } from '../lookups'
 
+/** deployments：对外模型 → 在这个渠道上游的名字。 */
 interface Channel {
   id: number; name: string; protocol: 'openai' | 'anthropic'; baseUrl: string
-  models: string[]; modelMap: Record<string, string>; priority: number; weight: number; enabled: boolean
+  deployments: Record<string, string>; priority: number; weight: number; enabled: boolean
 }
+/** 渠道弹窗里的一行：对外模型从目录里选，上游名留空表示和对外名相同。 */
+interface DeploymentRow { model: string; upstreamModel: string }
 
 /** 渠道的熔断状态，见后端 ChannelHealthStatus。 */
 interface Health {
@@ -26,7 +29,7 @@ const editingId = ref<number | null>(null)
 const form = ref(blank())
 
 function blank() {
-  return { name: '', protocol: 'openai', baseUrl: '', apiKey: '', models: [] as string[], mapText: '',
+  return { name: '', protocol: 'openai', baseUrl: '', apiKey: '', deployments: [{ model: '', upstreamModel: '' }] as DeploymentRow[],
     priority: 0, weight: 1, enabled: true }
 }
 
@@ -45,10 +48,10 @@ async function load() {
 }
 const route = useRoute()
 const router = useRouter()
-const { refresh: refreshLookups } = useLookups()
+const { lookups, ensure, refresh: refreshLookups } = useLookups()
 
 onMounted(async () => {
-  await load()
+  await Promise.all([load(), ensure()])
   // 命令面板「新增渠道」带过来的
   if (route.query.action === 'new') {
     router.replace({ query: {} })
@@ -66,7 +69,7 @@ const testResult = ref<TestResult | null>(null)
 
 function openTest(c: Channel) {
   testing.value = c
-  testModel.value = c.models[0]
+  testModel.value = Object.keys(c.deployments)[0]
   testResult.value = null
 }
 
@@ -87,43 +90,51 @@ async function resetAfterTest() {
 function openCreate() {
   editingId.value = null
   form.value = blank()
+  upstreamOptions.value = []
   dialog.value = true
 }
 
 function openEdit(c: Channel) {
   editingId.value = c.id
-  form.value = { name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, apiKey: '', models: [...c.models],
-    mapText: Object.entries(c.modelMap).map(([k, v]) => `${k}=${v}`).join('\n'),
+  form.value = { name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, apiKey: '',
+    deployments: Object.entries(c.deployments).map(([model, up]) => ({ model, upstreamModel: up === model ? '' : up })),
     priority: c.priority, weight: c.weight, enabled: c.enabled }
+  upstreamOptions.value = []
   dialog.value = true
 }
 
-/** 把每行「对外模型名=上游模型名」解析成对象；有格式不对的行时提示并返回 null。 */
-function parseMap(text: string): Record<string, string> | null {
-  const map: Record<string, string> = {}
-  for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
-    const i = line.indexOf('=')
-    if (i <= 0 || i === line.length - 1) {
-      ElMessage.error(`模型映射格式不对：${line}`)
-      return null
-    }
-    map[line.slice(0, i).trim()] = line.slice(i + 1).trim()
+// ---------- 上游模型列表：给「上游模型名」下拉框用 ----------
+
+const upstreamOptions = ref<string[]>([])
+const fetchingUpstream = ref(false)
+
+async function fetchUpstreamModels() {
+  fetchingUpstream.value = true
+  try {
+    const res = await api<{ models: string[] }>('POST', '/channels/upstream-models', {
+      protocol: form.value.protocol, baseUrl: form.value.baseUrl, apiKey: form.value.apiKey || null, channelId: editingId.value,
+    })
+    upstreamOptions.value = res.models
+    ElMessage.success(`拉到 ${res.models.length} 个上游模型，可以在「上游模型名」里直接选`)
+  } finally {
+    fetchingUpstream.value = false
   }
-  return map
 }
 
-function payload(f: ReturnType<typeof blank>, modelMap: Record<string, string>) {
-  return { name: f.name, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey || null, models: f.models,
-    modelMap, priority: f.priority, weight: f.weight, enabled: f.enabled }
+const usedModels = () => new Set(form.value.deployments.map((d) => d.model))
+
+function payload(f: ReturnType<typeof blank>) {
+  return { name: f.name, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey || null,
+    deployments: f.deployments.filter((d) => d.model).map((d) => ({ model: d.model, upstreamModel: d.upstreamModel || null })),
+    priority: f.priority, weight: f.weight, enabled: f.enabled }
 }
 
 async function save() {
-  const modelMap = parseMap(form.value.mapText)
-  if (!modelMap) return
+  if (!form.value.deployments.some((d) => d.model)) return ElMessage.error('至少选一个对外模型')
   saving.value = true
   try {
-    if (editingId.value == null) await api('POST', '/channels', payload(form.value, modelMap))
-    else await api('PUT', `/channels/${editingId.value}`, payload(form.value, modelMap))
+    if (editingId.value == null) await api('POST', '/channels', payload(form.value))
+    else await api('PUT', `/channels/${editingId.value}`, payload(form.value))
     dialog.value = false
     ElMessage.success('已保存')
     await Promise.all([load(), refreshLookups()])
@@ -133,8 +144,9 @@ async function save() {
 }
 
 async function toggle(c: Channel, enabled: boolean) {
-  await api('PUT', `/channels/${c.id}`, { name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, models: c.models,
-    modelMap: c.modelMap, priority: c.priority, weight: c.weight, enabled })
+  await api('PUT', `/channels/${c.id}`, { name: c.name, protocol: c.protocol, baseUrl: c.baseUrl,
+    deployments: Object.entries(c.deployments).map(([model, upstreamModel]) => ({ model, upstreamModel })),
+    priority: c.priority, weight: c.weight, enabled })
   c.enabled = enabled
 }
 
@@ -170,8 +182,8 @@ async function remove(c: Channel) {
     <el-table-column prop="baseUrl" label="Base URL" min-width="120" show-overflow-tooltip />
     <el-table-column label="模型" min-width="150">
       <template #default="{ row }">
-        <el-tag v-for="m in row.models" :key="m" type="info" class="model-tag">
-          {{ m }}<template v-if="row.modelMap[m]"> → {{ row.modelMap[m] }}</template>
+        <el-tag v-for="(up, m) in row.deployments" :key="m" type="info" class="model-tag">
+          {{ m }}<template v-if="up !== m"> → {{ up }}</template>
         </el-tag>
       </template>
     </el-table-column>
@@ -205,7 +217,7 @@ async function remove(c: Channel) {
     </el-table-column>
   </el-table>
 
-  <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新增渠道' : '编辑渠道'" width="560px">
+  <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新增渠道' : '编辑渠道'" width="720px">
     <el-form label-width="96px">
       <el-form-item label="名称" required><el-input v-model="form.name" /></el-form-item>
       <el-form-item label="协议" required>
@@ -221,13 +233,29 @@ async function remove(c: Channel) {
         <el-input v-model="form.apiKey" type="password" show-password
           :placeholder="editingId == null ? '' : '留空则不修改'" />
       </el-form-item>
-      <el-form-item label="模型" required>
-        <el-select v-model="form.models" multiple filterable allow-create default-first-option
-          placeholder="输入模型名后回车" style="width: 100%" />
-      </el-form-item>
-      <el-form-item label="模型映射">
-        <el-input v-model="form.mapText" type="textarea" :rows="3"
-          placeholder="每行一条：对外模型名=上游模型名，不需要映射就留空" />
+      <el-form-item label="提供的模型" required>
+        <div class="deployments">
+          <div class="deploy-head">
+            <span>对外模型（模型目录里的统一名）</span><span>在这个渠道上游叫什么</span><span />
+          </div>
+          <div v-for="(d, i) in form.deployments" :key="i" class="deploy-row">
+            <el-select v-model="d.model" filterable placeholder="选择对外模型" aria-label="对外模型">
+              <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m"
+                :disabled="m !== d.model && usedModels().has(m)" />
+            </el-select>
+            <el-select v-model="d.upstreamModel" filterable allow-create default-first-option clearable
+              :placeholder="d.model ? `和对外名相同（${d.model}）` : '先选对外模型'" aria-label="上游模型名">
+              <el-option v-for="m in upstreamOptions" :key="m" :value="m" :label="m" />
+            </el-select>
+            <el-button link type="danger" :disabled="form.deployments.length === 1"
+              @click="form.deployments.splice(i, 1)">移除</el-button>
+          </div>
+          <div class="deploy-actions">
+            <el-button size="small" @click="form.deployments.push({ model: '', upstreamModel: '' })">添加一行</el-button>
+            <el-button size="small" :loading="fetchingUpstream" @click="fetchUpstreamModels">从上游拉取模型列表</el-button>
+            <span class="hint">目录里没有的模型，先去「模型」页添加</span>
+          </div>
+        </div>
       </el-form-item>
       <el-form-item label="优先级"><el-input-number v-model="form.priority" /></el-form-item>
       <el-form-item label="权重"><el-input-number v-model="form.weight" :min="1" /></el-form-item>
@@ -243,7 +271,7 @@ async function remove(c: Channel) {
       <p class="hint">用这个渠道的配置发一句「ping」，验证 Key 和网络。不计费、不记 Trace、不影响熔断统计。</p>
       <div class="test-bar">
         <el-select v-model="testModel" style="width: 240px">
-          <el-option v-for="m in testing?.models ?? []" :key="m" :value="m" :label="m" />
+          <el-option v-for="m in Object.keys(testing?.deployments ?? {})" :key="m" :value="m" :label="m" />
         </el-select>
         <el-button type="primary" :loading="testRunning" @click="runTest"><PhFlask :size="15" />&nbsp;开始测试</el-button>
       </div>
@@ -265,6 +293,11 @@ async function remove(c: Channel) {
 <style scoped>
 .hint { color: var(--el-text-color-secondary); font-size: 13px; }
 .sub { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 2px; }
+.deployments { width: 100%; }
+.deploy-head, .deploy-row { display: grid; grid-template-columns: 1fr 1.3fr 44px; gap: 8px; align-items: center; }
+.deploy-head { font-size: 12px; color: var(--ink-3); margin-bottom: 4px; }
+.deploy-row { margin-bottom: 8px; }
+.deploy-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .test-bar { display: flex; gap: 10px; margin: 14px 0; }
 .test-result { border-radius: var(--radius-md); padding: 12px 14px; }
 .test-result.ok { background: color-mix(in srgb, var(--el-color-success) 9%, transparent); }

@@ -27,6 +27,7 @@ public class RelayContext {
     private ApiKey apiKey;
     private ObjectNode body;
     private String model;
+    private String requestedModel;
     private boolean stream;
     private Quote quote;
     private Long channelId;
@@ -65,6 +66,12 @@ public class RelayContext {
 
     public void quoted(Quote quote) { this.quote = quote; }
 
+    /** 把调用方发来的名字（可能是别名）换成统一的对外模型名。 */
+    public void resolvedModel(String canonical) {
+        if (!canonical.equals(model)) requestedModel = model;
+        this.model = canonical;
+    }
+
     public void attempted(Attempt attempt) { attempts.add(attempt); }
 
     /** 记录最终把响应返回给调用方的渠道。 */
@@ -88,7 +95,7 @@ public class RelayContext {
     }
 
     public RequestLog toLog(BigDecimal cost) {
-        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), protocol.id(), model, stream, channelId,
+        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), protocol.id(), model, requestedModel, stream, channelId,
                 upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, elapsedMs(),
                 usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost);
     }

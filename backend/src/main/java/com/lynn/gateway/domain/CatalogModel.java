@@ -1,0 +1,14 @@
+package com.lynn.gateway.domain;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+/**
+ * 模型目录里的一项，给管理员看：统一名、价格（未定价时全为 null）、别名，以及由哪些渠道提供。
+ */
+public record CatalogModel(String name, BigDecimal inputPrice, BigDecimal outputPrice, BigDecimal cacheReadPrice,
+                           BigDecimal cacheWritePrice, List<String> aliases, List<Deployment> deployments) {
+
+    /** 某个渠道提供这个模型，在该渠道上游叫 {@code upstreamModel}。 */
+    public record Deployment(long channelId, String channelName, String upstreamModel, boolean enabled) {}
+}
