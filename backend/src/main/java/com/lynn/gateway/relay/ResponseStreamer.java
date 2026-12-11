@@ -6,8 +6,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import com.lynn.gateway.upstream.UpstreamResponse;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -27,10 +27,11 @@ public class ResponseStreamer {
     }
 
     /** 转发成功的响应（流式或非流式）。 */
-    public void relay(RelayContext ctx, HttpResponse<InputStream> upstream) throws IOException {
+    public void relay(RelayContext ctx, UpstreamResponse upstream) throws IOException {
         HttpServletResponse res = ctx.response();
-        res.setStatus(upstream.statusCode());
-        res.setContentType(upstream.headers().firstValue("content-type").orElse("application/json"));
+        res.setStatus(upstream.status());
+        String contentType = upstream.header("content-type");
+        res.setContentType(contentType != null ? contentType : "application/json");
         try (InputStream in = upstream.body()) {
             if (ctx.stream()) streamEvents(ctx, in, res.getOutputStream());
             else writeBody(res.getOutputStream(), readUsage(ctx, readAll(in)));
