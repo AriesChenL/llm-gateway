@@ -2,12 +2,11 @@ package com.lynn.gateway.relay.filter;
 
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.common.Hashing;
-import com.lynn.gateway.entity.ApiKeyEntity;
 import com.lynn.gateway.relay.FilterOrder;
 import com.lynn.gateway.relay.RelayChain;
 import com.lynn.gateway.relay.RelayContext;
 import com.lynn.gateway.relay.RelayFilter;
-import com.lynn.gateway.repository.ApiKeyRepository;
+import com.lynn.gateway.catalog.RelayCatalog;
 import java.io.IOException;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -16,18 +15,17 @@ import org.springframework.stereotype.Component;
 @Component
 @Order(FilterOrder.AUTH)
 public class AuthFilter implements RelayFilter {
-    private final ApiKeyRepository keys;
+    private final RelayCatalog catalog;
 
-    public AuthFilter(ApiKeyRepository keys) {
-        this.keys = keys;
+    public AuthFilter(RelayCatalog catalog) {
+        this.catalog = catalog;
     }
 
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
         String key = ctx.protocol().clientKey(ctx.request());
         if (key == null || key.isBlank()) throw unauthorized();
-        ctx.authenticated(keys.findByKeyHashAndEnabledTrue(Hashing.sha256Hex(key))
-                .map(ApiKeyEntity::toApiKey).orElseThrow(AuthFilter::unauthorized));
+        ctx.authenticated(catalog.apiKey(Hashing.sha256Hex(key)).orElseThrow(AuthFilter::unauthorized));
         chain.next(ctx);
     }
 

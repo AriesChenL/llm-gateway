@@ -1,14 +1,13 @@
 package com.lynn.gateway.billing;
 
+import com.lynn.gateway.catalog.RelayCatalog;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.Account;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.domain.Usage;
-import com.lynn.gateway.entity.ModelPriceEntity;
 import com.lynn.gateway.entity.RequestLogEntity;
 import com.lynn.gateway.entity.UserEntity;
-import com.lynn.gateway.repository.ModelPriceRepository;
 import com.lynn.gateway.repository.RequestLogRepository;
 import com.lynn.gateway.repository.UserRepository;
 import java.math.BigDecimal;
@@ -22,21 +21,21 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class BillingService {
     private final UserRepository users;
-    private final ModelPriceRepository prices;
+    private final RelayCatalog catalog;
     private final RequestLogRepository logs;
     private final PricingPolicy pricing;
 
-    public BillingService(UserRepository users, ModelPriceRepository prices, RequestLogRepository logs,
+    public BillingService(UserRepository users, RelayCatalog catalog, RequestLogRepository logs,
                           PricingPolicy pricing) {
         this.users = users;
-        this.prices = prices;
+        this.catalog = catalog;
         this.logs = logs;
         this.pricing = pricing;
     }
 
     /** @throws GatewayException 模型没配价格时为 503，余额用完时为 402 */
     public Quote authorize(long userId, String model) {
-        ModelPrice price = prices.findById(model).map(ModelPriceEntity::toPrice).orElseThrow(() ->
+        ModelPrice price = catalog.price(model).orElseThrow(() ->
                 new GatewayException(503, "model_not_available", "model " + model + " has no price configured"));
         Account account = users.findById(userId).map(UserEntity::toAccount).orElseThrow(() ->
                 new GatewayException(401, "authentication_error", "user not found"));
