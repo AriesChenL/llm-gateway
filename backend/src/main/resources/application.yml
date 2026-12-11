@@ -10,3 +10,5 @@ spring:
 gateway:
   # base64 of 32 random bytes, encrypts channel upstream keys; no default on purpose
   secret: ${GATEWAY_SECRET}
+  # bearer token for /admin/**; no default on purpose
+  admin-token: ${GATEWAY_ADMIN_TOKEN}

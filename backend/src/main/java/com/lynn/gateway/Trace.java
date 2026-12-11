@@ -1,5 +1,6 @@
 package com.lynn.gateway;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -26,6 +27,7 @@ public class Trace {
     public Integer ttftMs;
     public int durationMs;
     public final Usage usage = new Usage();
+    public BigDecimal cost = BigDecimal.ZERO;
 
     public Trace(Protocol protocol) {
         this.protocol = protocol;

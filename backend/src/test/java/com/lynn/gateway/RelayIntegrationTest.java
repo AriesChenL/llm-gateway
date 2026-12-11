@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -35,7 +36,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = "gateway.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+        properties = {"gateway.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+                "gateway.admin-token=" + RelayIntegrationTest.ADMIN})
 @Import(RelayIntegrationTest.Containers.class)
 class RelayIntegrationTest {
 
@@ -90,11 +92,16 @@ class RelayIntegrationTest {
     final HttpClient client = HttpClient.newHttpClient();
     final List<Upstream> upstreams = new CopyOnWriteArrayList<>();
     static final String KEY = "sk-test-123";
+    static final String ADMIN = "admin-token-for-tests";
+    long userId;
 
     @BeforeEach
     void seed() {
-        jdbc.sql("truncate request_logs, channels, api_keys, users restart identity cascade").update();
-        long userId = jdbc.sql("insert into users(name) values ('u') returning id").query(Long.class).single();
+        jdbc.sql("truncate request_logs, channels, api_keys, users, models restart identity cascade").update();
+        userId = jdbc.sql("insert into users(name, balance) values ('u', 10) returning id").query(Long.class).single();
+        jdbc.sql("""
+                insert into models values ('gpt-x', 2, 8, 0.5, 2.5), ('claude-x', 3, 15, 0.3, 3.75), ('nobody', 1, 1, 1, 1)""")
+                .update();
         jdbc.sql("insert into api_keys(user_id, key_hash) values (:u, :h)")
                 .param("u", userId).param("h", Store.sha256Hex(KEY)).update();
     }
@@ -301,5 +308,129 @@ class RelayIntegrationTest {
         assertThat(r.statusCode()).isEqualTo(503);
         assertThat(r.body()).contains("\"type\":\"error\"");
         assertThat(log(r)).containsEntry("status_code", 503);
+    }
+
+    HttpResponse<String> admin(String method, String path, String body, String token) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Content-Type", "application/json")
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        if (token != null) b.header("Authorization", "Bearer " + token);
+        return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    HttpResponse<String> admin(String method, String path, String body) throws Exception {
+        HttpResponse<String> r = admin(method, path, body, ADMIN);
+        assertThat(r.statusCode()).as(method + " " + path + " -> " + r.body()).isLessThan(300);
+        return r;
+    }
+
+    BigDecimal balance(long id) {
+        return jdbc.sql("select balance from users where id = :id").param("id", id).query(BigDecimal.class).single();
+    }
+
+    @Test
+    void billing_chargesUsageWithCachePricesTimesGroupRatio() throws Exception {
+        jdbc.sql("update users set group_ratio = 1.5").update();
+        Upstream u = upstream();
+        u.response = """
+                data: {"type":"message_start","message":{"usage":{"input_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}}}
+
+                data: {"type":"message_delta","delta":{},"usage":{"output_tokens":42}}
+
+                """;
+        channel("anthropic", u, "k", "{claude-x}", "{}", 0);
+
+        HttpResponse<String> r = post("/v1/messages",
+                "{\"model\":\"claude-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "x-api-key", KEY);
+
+        // (5*3 + 42*15 + 900*0.3 + 100*3.75) per 1M tokens * 1.5 = 0.001935
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat((BigDecimal) log(r).get("cost")).isEqualByComparingTo("0.001935");
+        assertThat(balance(userId)).isEqualByComparingTo("9.998065");
+    }
+
+    @Test
+    void noBalance_rejectedWith402BeforeReachingUpstream() throws Exception {
+        jdbc.sql("update users set balance = 0").update();
+        Upstream u = upstream();
+        channel("openai", u, "k", "{gpt-x}", "{}", 0);
+
+        HttpResponse<String> r = post("/v1/chat/completions", "{\"model\":\"gpt-x\",\"messages\":[]}",
+                "Authorization", "Bearer " + KEY);
+
+        assertThat(r.statusCode()).isEqualTo(402);
+        assertThat(r.body()).contains("insufficient_quota");
+        assertThat(u.bodies).isEmpty();
+        assertThat(log(r)).containsEntry("status_code", 402);
+    }
+
+    @Test
+    void unpricedModel_rejectedBeforeReachingUpstream() throws Exception {
+        Upstream u = upstream();
+        channel("openai", u, "k", "{gpt-free}", "{}", 0);
+
+        HttpResponse<String> r = post("/v1/chat/completions", "{\"model\":\"gpt-free\",\"messages\":[]}",
+                "Authorization", "Bearer " + KEY);
+
+        assertThat(r.statusCode()).isEqualTo(503);
+        assertThat(r.body()).contains("no price");
+        assertThat(u.bodies).isEmpty();
+    }
+
+    @Test
+    void admin_rejectsMissingOrWrongToken() throws Exception {
+        assertThat(admin("GET", "/admin/channels", null, null).statusCode()).isEqualTo(401);
+        assertThat(admin("GET", "/admin/channels", null, "wrong-token-xxxxxxxx").statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void admin_validatesChannelInput() throws Exception {
+        HttpResponse<String> r = admin("POST", "/admin/channels",
+                "{\"name\":\"c\",\"protocol\":\"gemini\",\"baseUrl\":\"http://x\",\"apiKey\":\"k\",\"models\":[\"m\"]}", ADMIN);
+        assertThat(r.statusCode()).isEqualTo(400);
+        assertThat(r.body()).contains("protocol must be openai or anthropic");
+    }
+
+    @Test
+    void admin_setsUpEverythingAndTheNewKeyRelaysAndShowsInTraces() throws Exception {
+        Upstream u = upstream();
+        u.contentType = "application/json";
+        u.response = "{\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":600}}}";
+
+        long newUser = json.readTree(admin("POST", "/admin/users", "{\"name\":\"alice\"}").body()).path("id").asLong();
+        assertThat(json.readTree(admin("POST", "/admin/users/" + newUser + "/topup", "{\"amount\":5}").body())
+                .path("balance").decimalValue()).isEqualByComparingTo("5");
+        String key = json.readTree(admin("POST", "/admin/users/" + newUser + "/keys", "{\"name\":\"laptop\"}").body())
+                .path("key").asString();
+        admin("PUT", "/admin/models", "{\"name\":\"team/gpt\",\"inputPrice\":1,\"outputPrice\":4,\"cacheReadPrice\":0.1,\"cacheWritePrice\":1}");
+        long ch = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"main","protocol":"openai","baseUrl":"%s/","apiKey":"upstream-secret",
+                 "models":["team/gpt"],"modelMap":{"team/gpt":"gpt-real"}}""".formatted(u.url())).body()).path("id").asLong();
+
+        String channelList = admin("GET", "/admin/channels", null).body();
+        assertThat(channelList).doesNotContain("upstream-secret").contains("gpt-real");
+        assertThat(admin("GET", "/admin/users/" + newUser + "/keys", null).body())
+                .contains(key.substring(0, 8)).doesNotContain(key);
+
+        HttpResponse<String> r = post("/v1/chat/completions",
+                "{\"model\":\"team/gpt\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "Authorization", "Bearer " + key);
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(u.headers.getFirst()).containsEntry("authorization", "Bearer upstream-secret");
+
+        JsonNode logs = json.readTree(admin("GET", "/admin/logs?userId=" + newUser, null).body());
+        assertThat(logs).hasSize(1);
+        assertThat(logs.get(0).path("channel_id").asLong()).isEqualTo(ch);
+        assertThat(logs.get(0).path("attempts").get(0).path("status").asInt()).isEqualTo(200);
+        // 400*1 + 10*4 + 600*0.1 = 500 per 1M
+        assertThat(logs.get(0).path("cost").decimalValue()).isEqualByComparingTo("0.0005");
+
+        JsonNode stats = json.readTree(admin("GET", "/admin/stats?hours=1", null).body());
+        assertThat(stats.get(0).path("cache_hit_rate").decimalValue()).isEqualByComparingTo("0.6");
+
+        admin("DELETE", "/admin/keys/" + json.readTree(admin("GET", "/admin/users/" + newUser + "/keys", null).body())
+                .get(0).path("id").asLong(), null);
+        assertThat(post("/v1/chat/completions", "{\"model\":\"team/gpt\",\"messages\":[]}", "Authorization", "Bearer " + key)
+                .statusCode()).isEqualTo(401);
     }
 }

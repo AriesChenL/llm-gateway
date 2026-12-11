@@ -97,7 +97,18 @@ public class RelayController {
             return;
         }
 
+        Store.Billing billing = store.billing(t.userId, t.model);
         try {
+            if (!billing.priced()) {
+                t.statusCode = 503;
+                error(res, p, 503, "model_not_available", "model " + t.model + " has no price configured");
+                return;
+            }
+            if (billing.balance().signum() <= 0) {
+                t.statusCode = 402;
+                error(res, p, 402, "insufficient_quota", "insufficient balance");
+                return;
+            }
             List<Channel> channels = ChannelRouter.order(store.channels(p, t.model),
                     t.apiKeyId + "\n" + t.model + "\n" + p.affinitySource(body));
             if (channels.isEmpty()) {
@@ -113,14 +124,16 @@ public class RelayController {
             t.error = "all channels failed";
             error(res, p, 502, "upstream_error", "all upstream channels failed, trace " + t.traceId);
         } catch (IOException e) {
-            // client went away or upstream broke mid-stream; whatever usage we saw is still logged
+            // client went away or upstream broke mid-stream; whatever usage we saw is still billed and logged
             t.error = e.toString();
         } finally {
             t.durationMs = t.elapsedMs();
+            // post-paid: concurrent requests can push a balance slightly below zero; the next request is then refused
+            t.cost = billing.cost(t.usage);
             try {
-                store.insertLog(t);
+                store.finish(t);
             } catch (RuntimeException e) {
-                log.error("failed to write trace {}", t.traceId, e);
+                log.error("failed to charge and write trace {}, cost {} not charged", t.traceId, t.cost, e);
             }
         }
     }
