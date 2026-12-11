@@ -2,6 +2,7 @@ package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.ChannelRequest;
 import com.lynn.gateway.admin.dto.CreatedResponse;
+import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.domain.ChannelSummary;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -41,5 +42,16 @@ public class ChannelAdminController {
     @DeleteMapping("/{id}")
     public void delete(@PathVariable long id) {
         service.delete(id);
+    }
+
+    /** 所有渠道当前的熔断状态。 */
+    @GetMapping("/health")
+    public List<ChannelHealthStatus> health() {
+        return service.health();
+    }
+
+    @PostMapping("/{id}/reset-breaker")
+    public void resetBreaker(@PathVariable long id) {
+        service.resetBreaker(id);
     }
 }

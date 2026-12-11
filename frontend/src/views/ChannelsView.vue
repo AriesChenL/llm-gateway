@@ -1,14 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api } from '../api'
+import { api, fmtTime } from '../api'
 
 interface Channel {
   id: number; name: string; protocol: 'openai' | 'anthropic'; baseUrl: string
   models: string[]; modelMap: Record<string, string>; priority: number; weight: number; enabled: boolean
 }
 
+/** 渠道的熔断状态，见后端 ChannelHealthStatus。 */
+interface Health {
+  channelId: number; state: 'CLOSED' | 'OPEN' | 'HALF_OPEN'; failureRate: number; recentCalls: number
+  openUntil: string | null; reason: string | null
+}
+
 const rows = ref<Channel[]>([])
+const health = ref<Record<number, Health>>({})
 const loading = ref(false)
 const dialog = ref(false)
 const saving = ref(false)
@@ -23,7 +30,12 @@ function blank() {
 async function load() {
   loading.value = true
   try {
-    rows.value = await api<Channel[]>('GET', '/channels')
+    const [channels, statuses] = await Promise.all([
+      api<Channel[]>('GET', '/channels'),
+      api<Health[]>('GET', '/channels/health'),
+    ])
+    rows.value = channels
+    health.value = Object.fromEntries(statuses.map((h) => [h.channelId, h]))
   } finally {
     loading.value = false
   }
@@ -84,6 +96,15 @@ async function toggle(c: Channel, enabled: boolean) {
   c.enabled = enabled
 }
 
+async function resetBreaker(c: Channel) {
+  await api('POST', `/channels/${c.id}/reset-breaker`)
+  ElMessage.success(`已恢复「${c.name}」`)
+  await load()
+}
+
+const stateLabel = { CLOSED: '正常', OPEN: '熔断中', HALF_OPEN: '试探中' }
+const stateType = { CLOSED: 'success', OPEN: 'danger', HALF_OPEN: 'warning' } as const
+
 async function remove(c: Channel) {
   await ElMessageBox.confirm(`删除渠道「${c.name}」？`, '确认', { type: 'warning' })
   await api('DELETE', `/channels/${c.id}`)
@@ -99,27 +120,41 @@ async function remove(c: Channel) {
 
   <el-table :data="rows" v-loading="loading" border empty-text="还没有渠道">
     <el-table-column prop="id" label="ID" width="60" />
-    <el-table-column prop="name" label="名称" min-width="110" />
-    <el-table-column label="协议" width="100">
+    <el-table-column prop="name" label="名称" min-width="100" />
+    <el-table-column label="协议" width="90">
       <template #default="{ row }"><el-tag>{{ row.protocol }}</el-tag></template>
     </el-table-column>
-    <el-table-column prop="baseUrl" label="Base URL" min-width="180" show-overflow-tooltip />
-    <el-table-column label="模型" min-width="200">
+    <el-table-column prop="baseUrl" label="Base URL" min-width="150" show-overflow-tooltip />
+    <el-table-column label="模型" min-width="160">
       <template #default="{ row }">
         <el-tag v-for="m in row.models" :key="m" type="info" style="margin: 2px">
           {{ m }}<template v-if="row.modelMap[m]"> → {{ row.modelMap[m] }}</template>
         </el-tag>
       </template>
     </el-table-column>
-    <el-table-column prop="priority" label="优先级" width="80" />
-    <el-table-column prop="weight" label="权重" width="70" />
+    <el-table-column prop="priority" label="优先级" width="70" />
+    <el-table-column prop="weight" label="权重" width="60" />
+    <el-table-column label="熔断状态" width="110">
+      <template #default="{ row }">
+        <template v-if="health[row.id]">
+          <el-tooltip v-if="health[row.id].reason" placement="top"
+            :content="`${health[row.id].reason}；${health[row.id].openUntil ? '预计 ' + fmtTime(health[row.id].openUntil!) + ' 后试探恢复' : ''}`">
+            <el-tag :type="stateType[health[row.id].state]">{{ stateLabel[health[row.id].state] }}</el-tag>
+          </el-tooltip>
+          <el-tag v-else :type="stateType[health[row.id].state]">{{ stateLabel[health[row.id].state] }}</el-tag>
+          <div v-if="health[row.id].failureRate >= 0" class="sub">错误率 {{ health[row.id].failureRate.toFixed(0) }}%</div>
+        </template>
+      </template>
+    </el-table-column>
     <el-table-column label="启用" width="80">
       <template #default="{ row }">
         <el-switch :model-value="row.enabled" @change="(v: string | number | boolean) => toggle(row, Boolean(v))" />
       </template>
     </el-table-column>
-    <el-table-column label="操作" width="130">
+    <el-table-column label="操作" width="150">
       <template #default="{ row }">
+        <el-button v-if="health[row.id] && health[row.id].state !== 'CLOSED'" link type="warning"
+          @click="resetBreaker(row)">恢复</el-button>
         <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
         <el-button link type="danger" @click="remove(row)">删除</el-button>
       </template>
@@ -163,4 +198,5 @@ async function remove(c: Channel) {
 
 <style scoped>
 .hint { color: var(--el-text-color-secondary); font-size: 13px; }
+.sub { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 2px; }
 </style>

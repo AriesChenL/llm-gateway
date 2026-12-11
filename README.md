@@ -7,7 +7,7 @@
 - **统一入口**：兼容 OpenAI `/v1/chat/completions` 和 Anthropic `/v1/messages`，支持流式和非流式，消息里可以带 base64 图片。
 - **渠道管理**：每个渠道是一个上游账号，可配置支持的模型、模型名映射、优先级、权重、启用状态。上游 Key 加密存储，后台不回显。
 - **缓存友好的路由**：同一个会话总是落到同一个渠道，上游的 prompt cache 才能命中；不同会话按权重分散到各渠道。
-- **自动切换**：上游返回 429 或 5xx、或连不上时，自动换下一个渠道；4xx 属于请求本身的问题，直接返回给调用方。
+- **自动切换与熔断**：上游连不上、超时、返回 401/403/429/5xx，或命中熔断规则时，自动换下一个渠道；其他 4xx 属于请求本身的问题，直接返回给调用方。出问题的渠道会被熔断一段时间，期间不再往它发请求，到期后放一个请求试探，成功就恢复。熔断规则可以扩展，见下文「熔断规则」。
 - **计费**：每个模型分别设置输入、输出、缓存读、缓存写四种价格，再乘以用户倍率。余额不足或模型没配价格时，请求不会发往上游。
 - **Trace 监控**：每个请求记录用户、模型、实际渠道、每次尝试的结果、首字耗时、总耗时、各类 token 和费用。后台可以按渠道和模型看错误率、耗时和缓存命中率。
 - **管理后台**：Vue 页面，管理渠道、价格、用户、充值和 API Key，并查看监控和 Trace。
@@ -26,6 +26,7 @@ frontend/   管理后台：Vue 3 + Vite + TypeScript + Element Plus
 | `relay` | 转发入口和处理链：鉴权 → 解析请求 → 余额检查 → 转发，结束后统一结算 | 新增环节（限流、内容审核等）加一个 `RelayFilter` |
 | `protocol` | 各协议的差异：鉴权头、用量解析、会话识别、错误格式 | 新协议加一个 `ProtocolAdapter` 实现 |
 | `routing` | 决定渠道的尝试顺序 | 换路由策略实现 `ChannelSelector` |
+| `breaker` | 渠道熔断：每个渠道一个熔断器，加可插拔的熔断规则 | 新规则实现 `BreakerRule` |
 | `billing` | 余额检查、计费、结算 | 换计价方式实现 `PricingPolicy` |
 | `admin` | 管理接口：controller → service → repository | |
 | `entity` / `repository` | JPA 实体和 Spring Data 仓库 | |
@@ -90,6 +91,40 @@ curl http://localhost:8080/v1/messages \
 - **先用后扣**：请求结束后才扣费，并发请求可能把余额扣到略低于 0，之后的请求会被拒绝。
 - **请求体上限** 30MB。
 
+## 熔断规则
+
+每个渠道有一个熔断器（基于 Resilience4j），熔断有两条路径：
+
+- **错误率**（内置）：最近 20 次调用里，渠道故障占比达到 50% 就熔断 60 秒。
+- **熔断规则**（可扩展）：每次调用上游后，把这次的结果和这个渠道最近的调用记录交给所有规则判断，任一规则命中就立即熔断，熔断时长由规则决定；多条同时命中时取最长的。
+
+内置规则：
+
+| 规则 | 触发条件 | 默认熔断时长 |
+|---|---|---|
+| `upstream-auth` | 上游返回 401/403（渠道 Key 失效或没权限） | 10 分钟 |
+| `quota-exhausted` | 上游提示额度用完（OpenAI `insufficient_quota`、Anthropic `credit balance is too low` 等） | 1 小时 |
+| `retry-after` | 上游 429/503 带了 `Retry-After` | 按上游要求，最多 10 分钟 |
+
+新增规则只需要写一个 Spring 组件，其他代码都不用改：
+
+```java
+@Component
+public class ConsecutiveTimeoutRule implements BreakerRule {
+    public String name() { return "consecutive-timeouts"; }
+
+    public Optional<Trip> evaluate(CallOutcome outcome, CallHistory history) {
+        List<CallOutcome> recent = history.recent();   // 这个渠道最近的调用，从旧到新
+        if (recent.size() < 3) return Optional.empty();
+        boolean allTimeouts = recent.subList(recent.size() - 3, recent.size()).stream()
+                .allMatch(c -> c.failure() == CallOutcome.Failure.TIMEOUT);
+        return allTimeouts ? Optional.of(new Trip(Duration.ofMinutes(5), "连续 3 次超时")) : Optional.empty();
+    }
+}
+```
+
+所有阈值和时长都可以在 `gateway.breaker.*` 下配置（见 `BreakerProperties`）。熔断状态在后台「渠道」页可以看到，熔断中的渠道可以手动「恢复」；Trace 里会记录被熔断跳过的渠道。熔断状态存在实例内存里，多实例部署时各实例分别判断。
+
 ## 管理接口
 
 后台页面用的就是这些接口，都需要 `Authorization: Bearer <GATEWAY_ADMIN_TOKEN>`。
@@ -97,6 +132,7 @@ curl http://localhost:8080/v1/messages \
 | 接口 | 说明 |
 |---|---|
 | `GET/POST /admin/channels`，`PUT/DELETE /admin/channels/{id}` | 渠道 |
+| `GET /admin/channels/health`，`POST /admin/channels/{id}/reset-breaker` | 渠道熔断状态、手动恢复 |
 | `GET/PUT/DELETE /admin/models` | 模型价格 |
 | `GET/POST /admin/users`，`PUT /admin/users/{id}` | 用户 |
 | `POST /admin/users/{id}/topup` | 充值，负数为冲正 |
@@ -116,7 +152,6 @@ cd frontend && npm run build
 
 ## 还没做
 
-- 渠道自动熔断（目前靠手动停用）
 - 管理员多账号和操作日志
 - 前端生产部署方式（后端托管静态文件或单独用 nginx）
 - 请求超时控制：上游连上后迟迟不返回时，请求会一直等待
