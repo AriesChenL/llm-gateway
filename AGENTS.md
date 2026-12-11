@@ -15,6 +15,7 @@ Layout (`com.lynn.gateway`):
 - `billing/`: `PricingPolicy` (default `PerTokenPricing`), `BillingService` (authorize before, settle after; settle = charge + trace in one transaction).
 - `ratelimit/`: `KeyRateLimiter` (Resilience4j RateLimiter per api key, 1-minute fixed window). A changed `rpmLimit` replaces the limiter so it applies at once (`changeLimitForPeriod` waits for the next period). `RateLimitFilter` runs after PARSE so 429s are traced.
 - `catalog/`: `RelayCatalog` serves hot-path reads (api keys, channels, prices, model names) from Caffeine caches. Admin services publish `CatalogChangedEvent`; caches are cleared AFTER_COMMIT (not `@CacheEvict`, which would clear before commit and let stale rows back in). Tests that seed through repositories must clear caches first.
+- `repository/AnalyticsRepository`: native SQL via `EntityManager` for stats series / breakdown and the keys overview (date_trunc, percentile_cont, dynamic group column from the `StatsGroup` whitelist).
 - `admin/`: controllers -> services -> repositories, DTOs with Bean Validation, `AdminExceptionHandler`.
 - `entity/` JPA entities, `repository/` Spring Data interfaces, `domain/` records passed between layers, `security/` admin auth + key encryption (`EncryptedStringConverter`).
 - Entities with gateway-assigned ids (`RequestLogEntity`) must track `isNew` via `@PostLoad/@PostPersist`, otherwise Spring Data silently skips deletes.
@@ -34,4 +35,7 @@ Layout (`com.lynn.gateway`):
 - Every `el-dialog` / `el-drawer` needs `append-to-body`: `.panel` uses `backdrop-filter`, which makes it the containing block for fixed children, so in-place overlays get clipped inside the panel.
 - Element table colors are variables declared on `.el-table` itself; override them on `.el-table`, not `:root`.
 - Each routed view must have a single root element (page transition uses `mode="out-in"`).
+- Shared pieces: `lookups.ts` (id -> name tables for users / channels / keys / models; call `refresh()` after creating or renaming), `components/ChartPanel.vue` (ECharts, dataviz reference palette slots 1-6 validated for light and dark; more series fold into 其他), `components/TraceDrawer.vue` (peek panel), `components/CommandPalette.vue` (⌘K). Views open their create dialog when the URL has `?action=new` (used by the palette).
+- Trace page filters live in the URL query; the stats page drills down by pushing `/logs?from=&to=&model=...`. Stats buckets are cut in the browser time zone (`zone` param) on both sides.
+- Global class names in `App.vue` (`.nav`, `.brand`, ...) are unscoped; don't reuse them inside components.
 - Element Plus in browser automation: multi-select needs a click on `.el-select__wrapper` then type + Enter (filling the combobox creates no tag); switches need a click on `.el-switch` (the role=switch input is hidden); the keys drawer is itself a dialog titled "...的密钥", so match the key dialog by its exact title.

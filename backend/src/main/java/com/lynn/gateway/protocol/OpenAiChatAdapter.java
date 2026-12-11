@@ -36,6 +36,14 @@ public class OpenAiChatAdapter implements ProtocolAdapter {
         opts.put("include_usage", true);
     }
 
+    /** 不带 max_tokens：新模型只认 max_completion_tokens，兼容接口又不一定认它，回复一句话的开销可以忽略。 */
+    @Override
+    public ObjectNode probeBody(String upstreamModel) {
+        ObjectNode body = JsonNodeFactory.instance.objectNode().put("model", upstreamModel);
+        body.putArray("messages").addObject().put("role", "user").put("content", "ping");
+        return body;
+    }
+
     @Override
     public void applyUpstreamHeaders(HttpRequest.Builder upstream, String upstreamKey, HttpServletRequest client) {
         upstream.header("Authorization", "Bearer " + upstreamKey);

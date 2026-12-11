@@ -25,7 +25,10 @@ public interface ProtocolAdapter {
     /** 发往上游前调整请求体，比如要求流式响应返回用量。每个请求只调用一次。 */
     default void prepare(ObjectNode body, boolean stream) {}
 
-    /** 设置上游鉴权头，以及需要从调用方透传的请求头。 */
+    /** 后台「测试渠道」用的最小请求体：一句话、尽量少的输出。 */
+    ObjectNode probeBody(String upstreamModel);
+
+    /** 设置上游鉴权头，以及需要从调用方透传的请求头；{@code client} 为 null 表示后台发起的测试请求。 */
     void applyUpstreamHeaders(HttpRequest.Builder upstream, String upstreamKey, HttpServletRequest client);
 
     /**

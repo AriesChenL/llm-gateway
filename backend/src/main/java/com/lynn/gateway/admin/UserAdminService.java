@@ -6,10 +6,12 @@ import com.lynn.gateway.admin.dto.UserRequest;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.common.Hashing;
+import com.lynn.gateway.domain.ApiKeyOverview;
 import com.lynn.gateway.domain.ApiKeySummary;
 import com.lynn.gateway.domain.UserSummary;
 import com.lynn.gateway.entity.ApiKeyEntity;
 import com.lynn.gateway.entity.UserEntity;
+import com.lynn.gateway.repository.AnalyticsRepository;
 import com.lynn.gateway.repository.ApiKeyRepository;
 import com.lynn.gateway.repository.UserRepository;
 import java.math.BigDecimal;
@@ -30,11 +32,14 @@ public class UserAdminService {
     private final UserRepository users;
     private final ApiKeyRepository keys;
     private final ApplicationEventPublisher events;
+    private final AnalyticsRepository analytics;
 
-    public UserAdminService(UserRepository users, ApiKeyRepository keys, ApplicationEventPublisher events) {
+    public UserAdminService(UserRepository users, ApiKeyRepository keys, ApplicationEventPublisher events,
+                            AnalyticsRepository analytics) {
         this.users = users;
         this.keys = keys;
         this.events = events;
+        this.analytics = analytics;
     }
 
     @Transactional(readOnly = true)
@@ -61,6 +66,12 @@ public class UserAdminService {
         if (amount.signum() == 0) throw GatewayException.badRequest("amount must be non-zero");
         if (users.addBalance(id, amount) == 0) throw GatewayException.notFound("user " + id + " not found");
         return find(id).toAccount().balance();
+    }
+
+    /** 全部 Key（可按用户、关键字筛选），带最近使用时间和近 24 小时用量。 */
+    @Transactional(readOnly = true)
+    public List<ApiKeyOverview> keyOverview(Long userId, String search) {
+        return analytics.keys(userId, search);
     }
 
     @Transactional(readOnly = true)

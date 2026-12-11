@@ -6,6 +6,7 @@ import com.lynn.gateway.admin.dto.CreatedKeyResponse;
 import com.lynn.gateway.admin.dto.CreatedResponse;
 import com.lynn.gateway.admin.dto.TopUpRequest;
 import com.lynn.gateway.admin.dto.UserRequest;
+import com.lynn.gateway.domain.ApiKeyOverview;
 import com.lynn.gateway.domain.ApiKeySummary;
 import com.lynn.gateway.domain.UserSummary;
 import jakarta.validation.Valid;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -61,6 +63,12 @@ public class UserAdminController {
     @PutMapping("/keys/{id}")
     public void updateKey(@PathVariable long id, @Valid @RequestBody ApiKeyRequest req) {
         service.updateKey(id, req);
+    }
+
+    @GetMapping("/keys")
+    public List<ApiKeyOverview> allKeys(@RequestParam(required = false) Long userId,
+                                        @RequestParam(required = false) String q) {
+        return service.keyOverview(userId, q);
     }
 
     /** Key 只停用不删除，这样历史 trace 仍能对应上。 */

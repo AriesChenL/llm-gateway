@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api'
+import { useLookups } from '../lookups'
 
 interface Price {
   name: string; inputPrice: number; outputPrice: number; cacheReadPrice: number; cacheWritePrice: number
@@ -25,7 +27,18 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+const route = useRoute()
+const router = useRouter()
+const { refresh: refreshLookups } = useLookups()
+
+onMounted(async () => {
+  await load()
+  // 命令面板「新增模型价格」带过来的
+  if (route.query.action === 'new') {
+    router.replace({ query: {} })
+    openCreate()
+  }
+})
 
 function openCreate() {
   editing.value = false
@@ -45,7 +58,7 @@ async function save() {
   await api('PUT', '/models', { ...form.value, name: form.value.name.trim() })
   dialog.value = false
   ElMessage.success('已保存')
-  await load()
+  await Promise.all([load(), refreshLookups()])
 }
 
 async function remove(p: Price) {
