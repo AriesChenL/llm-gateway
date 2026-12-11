@@ -13,6 +13,7 @@ Layout (`com.lynn.gateway`):
 - `routing/`: `ChannelSelector` (default `AffinityChannelSelector`, weighted rendezvous hashing).
 - `breaker/`: `ChannelHealth` keeps one Resilience4j breaker per channel (built-in error-rate rule) and runs every `BreakerRule` bean after each upstream call; a hit opens the channel for the rule's duration. New rule = new bean. `ForwardFilter` must `record` or `release` once on every exit after `tryAcquire`, or half-open permits leak. Skipped channels appear in traces as attempt status -1.
 - `billing/`: `PricingPolicy` (default `PerTokenPricing`), `BillingService` (authorize before, settle after; settle = charge + trace in one transaction).
+- `catalog/`: `RelayCatalog` serves hot-path reads (api keys, channels, prices, model names) from Caffeine caches. Admin services publish `CatalogChangedEvent`; caches are cleared AFTER_COMMIT (not `@CacheEvict`, which would clear before commit and let stale rows back in). Tests that seed through repositories must clear caches first.
 - `admin/`: controllers -> services -> repositories, DTOs with Bean Validation, `AdminExceptionHandler`.
 - `entity/` JPA entities, `repository/` Spring Data interfaces, `domain/` records passed between layers, `security/` admin auth + key encryption (`EncryptedStringConverter`).
 - Entities with gateway-assigned ids (`RequestLogEntity`) must track `isNew` via `@PostLoad/@PostPersist`, otherwise Spring Data silently skips deletes.

@@ -3,6 +3,7 @@ package com.lynn.gateway.admin;
 import com.lynn.gateway.admin.dto.ChannelRequest;
 import com.lynn.gateway.breaker.ChannelHealth;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
+import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.ChannelSummary;
 import com.lynn.gateway.entity.ChannelEntity;
@@ -13,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,12 +22,15 @@ import org.springframework.transaction.annotation.Transactional;
 public class ChannelAdminService {
     private final ChannelRepository channels;
     private final ChannelHealth health;
+    private final ApplicationEventPublisher events;
     /** 有对应适配器 bean 的协议都可以用；新增协议时这里不用改。 */
     private final Set<String> protocols;
 
-    public ChannelAdminService(ChannelRepository channels, ChannelHealth health, List<ProtocolAdapter> adapters) {
+    public ChannelAdminService(ChannelRepository channels, ChannelHealth health, ApplicationEventPublisher events,
+                               List<ProtocolAdapter> adapters) {
         this.channels = channels;
         this.health = health;
+        this.events = events;
         this.protocols = adapters.stream().map(ProtocolAdapter::id).collect(Collectors.toCollection(TreeSet::new));
     }
 
@@ -39,7 +44,9 @@ public class ChannelAdminService {
         if (isBlank(req.apiKey())) throw GatewayException.badRequest("apiKey is required");
         ChannelEntity channel = new ChannelEntity(req.apiKey());
         configure(channel, req);
-        return channels.save(channel).getId();
+        long id = channels.save(channel).getId();
+        events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
+        return id;
     }
 
     /** apiKey 留空就保留原来的，管理员永远不需要看到它。改过配置的渠道从正常状态重新开始统计。 */
@@ -50,12 +57,14 @@ public class ChannelAdminService {
         configure(channel, req);
         if (!isBlank(req.apiKey())) channel.replaceKey(req.apiKey());
         health.reset(id);
+        events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
     }
 
     @Transactional
     public void delete(long id) {
         channels.deleteById(id);
         health.forget(id);
+        events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
     }
 
     @Transactional(readOnly = true)

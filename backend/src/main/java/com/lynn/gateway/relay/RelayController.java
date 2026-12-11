@@ -3,8 +3,7 @@ package com.lynn.gateway.relay;
 import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.protocol.AnthropicMessagesAdapter;
 import com.lynn.gateway.protocol.OpenAiChatAdapter;
-import com.lynn.gateway.repository.ApiKeyRepository;
-import com.lynn.gateway.repository.ChannelRepository;
+import com.lynn.gateway.catalog.RelayCatalog;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -20,16 +19,14 @@ public class RelayController {
     private final RelayService relay;
     private final OpenAiChatAdapter openai;
     private final AnthropicMessagesAdapter anthropic;
-    private final ApiKeyRepository keys;
-    private final ChannelRepository channels;
+    private final RelayCatalog catalog;
 
     public RelayController(RelayService relay, OpenAiChatAdapter openai, AnthropicMessagesAdapter anthropic,
-                           ApiKeyRepository keys, ChannelRepository channels) {
+                           RelayCatalog catalog) {
         this.relay = relay;
         this.openai = openai;
         this.anthropic = anthropic;
-        this.keys = keys;
-        this.channels = channels;
+        this.catalog = catalog;
     }
 
     @PostMapping("/v1/chat/completions")
@@ -45,11 +42,11 @@ public class RelayController {
     @GetMapping("/v1/models")
     public ResponseEntity<Object> models(HttpServletRequest req) {
         String key = openai.clientKey(req);
-        if (key == null || keys.findByKeyHashAndEnabledTrue(Hashing.sha256Hex(key)).isEmpty()) {
+        if (key == null || catalog.apiKey(Hashing.sha256Hex(key)).isEmpty()) {
             return ResponseEntity.status(401).body(Map.of("error",
                     Map.of("type", "authentication_error", "message", "invalid api key")));
         }
-        return ResponseEntity.ok(Map.of("object", "list", "data", channels.findEnabledModelNames().stream()
+        return ResponseEntity.ok(Map.of("object", "list", "data", catalog.enabledModelNames().stream()
                 .map(m -> Map.of("id", m, "object", "model", "owned_by", "gateway")).toList()));
     }
 }

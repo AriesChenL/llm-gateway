@@ -2,6 +2,7 @@ package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.CreatedKeyResponse;
 import com.lynn.gateway.admin.dto.UserRequest;
+import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.domain.ApiKeySummary;
@@ -14,6 +15,7 @@ import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,10 +28,12 @@ public class UserAdminService {
 
     private final UserRepository users;
     private final ApiKeyRepository keys;
+    private final ApplicationEventPublisher events;
 
-    public UserAdminService(UserRepository users, ApiKeyRepository keys) {
+    public UserAdminService(UserRepository users, ApiKeyRepository keys, ApplicationEventPublisher events) {
         this.users = users;
         this.keys = keys;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -71,12 +75,15 @@ public class UserAdminService {
         RANDOM.nextBytes(raw);
         String key = "sk-" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
         ApiKeyEntity saved = keys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(key), key.substring(0, KEY_PREFIX_LENGTH), name));
+        // 新 Key 之前不可能被查过，但「查不到」也会缓存，保险起见一起清
+        events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
         return new CreatedKeyResponse(saved.getId(), key);
     }
 
     @Transactional
     public void disableKey(long keyId) {
         keys.findById(keyId).ifPresent(ApiKeyEntity::disable);
+        events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
     }
 
     private UserEntity find(long id) {

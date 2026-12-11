@@ -5,10 +5,10 @@ import com.lynn.gateway.breaker.ChannelHealth;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.breaker.RetryAfter;
 import com.lynn.gateway.breaker.Trip;
+import com.lynn.gateway.catalog.RelayCatalog;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.Attempt;
 import com.lynn.gateway.domain.Channel;
-import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.relay.ClientDisconnectedException;
 import com.lynn.gateway.relay.FilterOrder;
 import com.lynn.gateway.relay.RelayChain;
@@ -16,7 +16,6 @@ import com.lynn.gateway.relay.RelayContext;
 import com.lynn.gateway.relay.RelayFilter;
 import com.lynn.gateway.relay.ResponseStreamer;
 import com.lynn.gateway.relay.UpstreamStreamException;
-import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.routing.ChannelSelector;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamResponse;
@@ -42,16 +41,16 @@ public class ForwardFilter implements RelayFilter {
     /** trace 里表示「渠道熔断中，被跳过」的状态码。 */
     public static final int SKIPPED_BY_BREAKER = -1;
 
-    private final ChannelRepository channels;
+    private final RelayCatalog catalog;
     private final ChannelSelector selector;
     private final ChannelHealth health;
     private final UpstreamClient upstream;
     private final ResponseStreamer streamer;
     private final JsonMapper json;
 
-    public ForwardFilter(ChannelRepository channels, ChannelSelector selector, ChannelHealth health,
+    public ForwardFilter(RelayCatalog catalog, ChannelSelector selector, ChannelHealth health,
                          UpstreamClient upstream, ResponseStreamer streamer, JsonMapper json) {
-        this.channels = channels;
+        this.catalog = catalog;
         this.selector = selector;
         this.health = health;
         this.upstream = upstream;
@@ -62,9 +61,7 @@ public class ForwardFilter implements RelayFilter {
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
         String affinityKey = ctx.apiKey().id() + "\n" + ctx.model() + "\n" + ctx.protocol().conversationPrefix(ctx.body());
-        List<Channel> candidates = channels.findServing(ctx.protocol().id(), ctx.model()).stream()
-                .map(ChannelEntity::toChannel).toList();
-        List<Channel> ordered = selector.order(candidates, affinityKey);
+        List<Channel> ordered = selector.order(catalog.servingChannels(ctx.protocol().id(), ctx.model()), affinityKey);
         if (ordered.isEmpty()) {
             throw new GatewayException(503, "model_not_available", "no channel serves model " + ctx.model());
         }

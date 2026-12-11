@@ -137,6 +137,7 @@ class RelayIntegrationTest {
     @Autowired ChannelRepository channels;
     @Autowired ModelPriceRepository prices;
     @Autowired RequestLogRepository requestLogs;
+    @Autowired org.springframework.cache.CacheManager caches;
     @Autowired JsonMapper json;
 
     final HttpClient client = HttpClient.newHttpClient();
@@ -147,6 +148,8 @@ class RelayIntegrationTest {
 
     @BeforeEach
     void seed() {
+        // 测试直接写库准备数据，不经过后台接口，所以先清掉上一个测试留下的缓存
+        caches.getCacheNames().forEach(name -> caches.getCache(name).clear());
         requestLogs.deleteAll();
         channels.deleteAll();
         apiKeys.deleteAll();
@@ -656,5 +659,34 @@ class RelayIntegrationTest {
         assertThat(r.body()).contains("hel").doesNotContain("[DONE]");
         assertThat(ms).isLessThan(3000);
         assertThat(log(r).error()).contains("no data from upstream");
+    }
+
+    @Test
+    void pricesAreCached_directDbChangesWaitForEviction_adminChangesApplyAtOnce() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":0}}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        // gpt-x 输入价 2 美元 / 百万 token
+        assertThat(log(chat("a")).cost()).isEqualByComparingTo("2");
+
+        // 绕过后台直接改库：缓存还在，继续按旧价格计费
+        price("gpt-x", "5", "8", "0.5", "2.5");
+        assertThat(log(chat("b")).cost()).isEqualByComparingTo("2");
+
+        // 通过后台改价：提交后清缓存，下一次就按新价格
+        admin("PUT", "/admin/models", "{\"name\":\"gpt-x\",\"inputPrice\":7,\"outputPrice\":8,\"cacheReadPrice\":0.5,\"cacheWritePrice\":2.5}");
+        assertThat(log(chat("c")).cost()).isEqualByComparingTo("7");
+    }
+
+    @Test
+    void disablingAChannelInAdminTakesEffectOnTheNextRequest() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[]}");
+        long id = channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        assertThat(chat("a").statusCode()).isEqualTo(200);
+
+        admin("PUT", "/admin/channels/" + id, """
+                {"name":"c","protocol":"openai","baseUrl":"%s","models":["gpt-x"],"enabled":false}""".formatted(u.url()));
+
+        assertThat(chat("b").statusCode()).isEqualTo(503);
+        assertThat(u.bodies).hasSize(1);
     }
 }

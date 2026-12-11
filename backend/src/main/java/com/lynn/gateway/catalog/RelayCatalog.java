@@ -1,0 +1,88 @@
+package com.lynn.gateway.catalog;
+
+import com.lynn.gateway.domain.ApiKey;
+import com.lynn.gateway.domain.Channel;
+import com.lynn.gateway.domain.ModelPrice;
+import com.lynn.gateway.entity.ApiKeyEntity;
+import com.lynn.gateway.entity.ChannelEntity;
+import com.lynn.gateway.entity.ModelPriceEntity;
+import com.lynn.gateway.repository.ApiKeyRepository;
+import com.lynn.gateway.repository.ChannelRepository;
+import com.lynn.gateway.repository.ModelPriceRepository;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.EnableCaching;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
+
+/**
+ * 转发链路每个请求都要读的数据（API Key、渠道、模型价格），带本地缓存。
+ *
+ * <p>后台修改这些数据时发布 {@link CatalogChangedEvent}，这里在事务提交后清掉对应缓存，修改立即生效。
+ * 不能在修改方法上直接用 {@code @CacheEvict}：它会在事务提交前清缓存，并发请求可能把旧数据重新读进缓存。
+ * 用户余额每个请求都在变，不缓存。
+ */
+@Service
+@EnableCaching
+public class RelayCatalog {
+    static final String API_KEYS = "apiKeys";
+    static final String CHANNELS = "channels";
+    static final String PRICES = "prices";
+    static final String MODEL_NAMES = "modelNames";
+
+    private final ApiKeyRepository keys;
+    private final ChannelRepository channels;
+    private final ModelPriceRepository prices;
+    private final CacheManager caches;
+
+    public RelayCatalog(ApiKeyRepository keys, ChannelRepository channels, ModelPriceRepository prices,
+                        CacheManager caches) {
+        this.keys = keys;
+        this.channels = channels;
+        this.prices = prices;
+        this.caches = caches;
+    }
+
+    /** 按 Key 的哈希查找启用中的 API Key；查不到的结果也会缓存，避免无效 Key 反复打数据库。 */
+    @Cacheable(API_KEYS)
+    public Optional<ApiKey> apiKey(String keyHash) {
+        return keys.findByKeyHashAndEnabledTrue(keyHash).map(ApiKeyEntity::toApiKey);
+    }
+
+    /** 某协议下支持某模型的已启用渠道（上游 Key 已解密）。 */
+    @Cacheable(CHANNELS)
+    public List<Channel> servingChannels(String protocol, String model) {
+        return channels.findServing(protocol, model).stream().map(ChannelEntity::toChannel).toList();
+    }
+
+    @Cacheable(PRICES)
+    public Optional<ModelPrice> price(String model) {
+        return prices.findById(model).map(ModelPriceEntity::toPrice);
+    }
+
+    @Cacheable(MODEL_NAMES)
+    public List<String> enabledModelNames() {
+        return channels.findEnabledModelNames();
+    }
+
+    /** 没有事务时（fallbackExecution）也照样清，保证修改一定生效。 */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
+    void onChanged(CatalogChangedEvent event) {
+        switch (event.part()) {
+            case API_KEYS -> clear(API_KEYS);
+            case CHANNELS -> {
+                clear(CHANNELS);
+                clear(MODEL_NAMES);
+            }
+            case PRICES -> clear(PRICES);
+        }
+    }
+
+    private void clear(String name) {
+        var cache = caches.getCache(name);
+        if (cache != null) cache.clear();
+    }
+}

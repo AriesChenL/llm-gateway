@@ -28,6 +28,7 @@ frontend/   管理后台：Vue 3 + Vite + TypeScript + Element Plus
 | `routing` | 决定渠道的尝试顺序 | 换路由策略实现 `ChannelSelector` |
 | `breaker` | 渠道熔断：每个渠道一个熔断器，加可插拔的熔断规则 | 新规则实现 `BreakerRule` |
 | `billing` | 余额检查、计费、结算 | 换计价方式实现 `PricingPolicy` |
+| `catalog` | 转发链路要读的 API Key、渠道、价格，带本地缓存 | |
 | `admin` | 管理接口：controller → service → repository | |
 | `entity` / `repository` | JPA 实体和 Spring Data 仓库 | |
 
@@ -90,6 +91,7 @@ curl http://localhost:8080/v1/messages \
 - **计费公式**：费用 =（输入 × 输入价 + 输出 × 输出价 + 缓存读 × 缓存读价 + 缓存写 × 缓存写价）÷ 1,000,000 × 用户倍率。用量以上游返回的为准。
 - **先用后扣**：请求结束后才扣费，并发请求可能把余额扣到略低于 0，之后的请求会被拒绝。
 - **请求体上限** 30MB。
+- **缓存**：API Key、渠道、模型价格缓存在本机内存里（Caffeine），后台修改后立即生效。用户余额不缓存。多实例部署时，其他实例最多 30 秒后才看到修改。
 - **上游超时**（`gateway.upstream.*` 可配）：连接 10 秒；流式请求等响应头 60 秒，非流式 600 秒（上游要生成完才返回）；读响应体时等下一段数据最多 120 秒。等响应头超时会切到下一个渠道；读响应体中途超时则断开这次响应。两种超时都计入渠道熔断。
 
 ## 熔断规则
