@@ -108,11 +108,12 @@ async function copy(text: string) {
 </script>
 
 <template>
+  <section class="panel">
   <div class="toolbar">
     <el-button type="primary" @click="openCreate">新增用户</el-button>
   </div>
 
-  <el-table :data="rows" v-loading="loading" border empty-text="还没有用户">
+  <el-table :data="rows" v-loading="loading" empty-text="还没有用户">
     <el-table-column prop="id" label="ID" width="60" />
     <el-table-column prop="name" label="名称" min-width="140" />
     <el-table-column label="余额" width="150">
@@ -131,7 +132,7 @@ async function copy(text: string) {
     </el-table-column>
   </el-table>
 
-  <el-dialog v-model="userDialog" :title="editingId == null ? '新增用户' : '编辑用户'" width="420px">
+  <el-dialog append-to-body v-model="userDialog" :title="editingId == null ? '新增用户' : '编辑用户'" width="420px">
     <el-form label-width="80px">
       <el-form-item label="名称" required><el-input v-model="userForm.name" /></el-form-item>
       <el-form-item label="倍率">
@@ -144,7 +145,7 @@ async function copy(text: string) {
     </template>
   </el-dialog>
 
-  <el-drawer :model-value="keysUser != null" @close="keysUser = null; newKey = ''"
+  <el-drawer append-to-body :model-value="keysUser != null" @close="keysUser = null; newKey = ''"
     :title="`「${keysUser?.name}」的密钥`" size="560px">
     <el-alert v-if="newKey" type="success" :closable="false" style="margin-bottom: 16px"
       title="新密钥只显示这一次，请现在复制保存">
@@ -154,7 +155,7 @@ async function copy(text: string) {
       </div>
     </el-alert>
     <el-button type="primary" @click="openCreateKey" style="margin-bottom: 12px">新建密钥</el-button>
-    <el-table :data="keys" border empty-text="还没有密钥">
+    <el-table :data="keys" empty-text="还没有密钥">
       <el-table-column label="密钥" width="130"><template #default="{ row }">{{ row.keyPrefix }}…</template></el-table-column>
       <el-table-column prop="name" label="备注" />
       <el-table-column label="每分钟上限" width="100">
@@ -194,6 +195,7 @@ async function copy(text: string) {
       <el-button type="primary" @click="saveKey">保存</el-button>
     </template>
   </el-dialog>
+  </section>
 </template>
 
 <style scoped>

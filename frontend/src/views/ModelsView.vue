@@ -58,12 +58,13 @@ const usd = (v: number) => '$' + Number(v)
 </script>
 
 <template>
+  <section class="panel">
   <div class="toolbar">
     <el-button type="primary" @click="openCreate">新增模型价格</el-button>
     <span class="hint">单位：美元 / 百万 token，按对外模型名计价，再乘以用户倍率。没有价格的模型不能调用。</span>
   </div>
 
-  <el-table :data="rows" v-loading="loading" border empty-text="还没有配置价格">
+  <el-table :data="rows" v-loading="loading" empty-text="还没有配置价格">
     <el-table-column prop="name" label="模型" min-width="160" />
     <el-table-column label="输入" width="110"><template #default="{ row }">{{ usd(row.inputPrice) }}</template></el-table-column>
     <el-table-column label="输出" width="110"><template #default="{ row }">{{ usd(row.outputPrice) }}</template></el-table-column>
@@ -77,7 +78,7 @@ const usd = (v: number) => '$' + Number(v)
     </el-table-column>
   </el-table>
 
-  <el-dialog v-model="dialog" :title="editing ? '编辑价格' : '新增模型价格'" width="460px">
+  <el-dialog append-to-body v-model="dialog" :title="editing ? '编辑价格' : '新增模型价格'" width="460px">
     <el-form label-width="96px">
       <el-form-item label="模型名" required><el-input v-model="form.name" :disabled="editing" /></el-form-item>
       <el-form-item label="输入"><el-input-number v-model="form.inputPrice" :min="0" :precision="4" :step="0.1" /></el-form-item>
@@ -90,6 +91,7 @@ const usd = (v: number) => '$' + Number(v)
       <el-button type="primary" @click="save">保存</el-button>
     </template>
   </el-dialog>
+  </section>
 </template>
 
 <style scoped>
