@@ -55,7 +55,7 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
           <el-table :data="row.attempts" size="small" border style="margin-top: 8px" empty-text="未发往上游">
             <el-table-column prop="channelId" label="渠道 ID" width="90" />
             <el-table-column prop="status" label="状态码" width="90">
-              <template #default="{ row: a }">{{ a.status || '连接失败' }}</template>
+              <template #default="{ row: a }">{{ a.status === -1 ? '熔断跳过' : a.status || '连接失败' }}</template>
             </el-table-column>
             <el-table-column prop="ms" label="耗时 ms" width="100" />
             <el-table-column prop="error" label="错误" show-overflow-tooltip />
@@ -74,7 +74,7 @@ const statusType = (s: number | null) => (s === 200 ? 'success' : s != null && s
     <el-table-column label="状态" width="90">
       <template #default="{ row }">
         <el-tag :type="statusType(row.statusCode)">{{ row.statusCode ?? (row.error ? '中断' : '-') }}</el-tag>
-        <el-tag v-if="row.attempts.length > 1" type="info" size="small" style="margin-left: 4px">重试</el-tag>
+        <el-tag v-if="row.attempts.length > 1" type="info" size="small" style="margin-left: 4px">换渠道</el-tag>
       </template>
     </el-table-column>
     <el-table-column label="首字 / 总耗时" width="130">

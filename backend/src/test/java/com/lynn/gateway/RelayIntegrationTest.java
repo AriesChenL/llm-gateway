@@ -71,6 +71,7 @@ class RelayIntegrationTest {
         volatile int status = 200;
         volatile String contentType = "text/event-stream";
         volatile String response = "";
+        final Map<String, String> responseHeaders = new ConcurrentHashMap<>();
 
         Upstream() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -86,6 +87,7 @@ class RelayIntegrationTest {
                     "x-api-key", String.valueOf(ex.getRequestHeaders().getFirst("x-api-key"))));
             byte[] out = response.getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", contentType);
+            responseHeaders.forEach((k, v) -> ex.getResponseHeaders().set(k, v));
             ex.sendResponseHeaders(status, out.length);
             try (OutputStream os = ex.getResponseBody()) {
                 os.write(out);
@@ -474,5 +476,105 @@ class RelayIntegrationTest {
         requestLogs.deleteAll();
 
         assertThat(requestLogs.count()).isZero();
+    }
+
+    HttpResponse<String> chat(String content) throws Exception {
+        return post("/v1/chat/completions",
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"" + content + "\"}]}",
+                "Authorization", "Bearer " + KEY);
+    }
+
+    Upstream jsonUpstream(int status, String body) throws IOException {
+        Upstream u = upstream();
+        u.status = status;
+        u.contentType = "application/json";
+        u.response = body;
+        return u;
+    }
+
+    @Test
+    void upstreamAuthFailure_failsOverAndSkipsTheChannelUntilAdminResetsIt() throws Exception {
+        Upstream broken = jsonUpstream(401, "{\"error\":{\"message\":\"invalid api key\"}}");
+        Upstream healthy = jsonUpstream(200, "{\"choices\":[]}");
+        long brokenId = channel("openai", broken, "bad-key", "gpt-x", Map.of(), 10);
+        long healthyId = channel("openai", healthy, "k", "gpt-x", Map.of(), 0);
+
+        // 第一次：401 不再原样返回给调用方，而是切到下一个渠道
+        HttpResponse<String> first = chat("hi");
+        assertThat(first.statusCode()).isEqualTo(200);
+        assertThat(log(first).channelId()).isEqualTo(healthyId);
+        assertThat(broken.bodies).hasSize(1);
+
+        // 第二次：坏渠道熔断中，直接跳过，不再请求它
+        HttpResponse<String> second = chat("hi again");
+        assertThat(second.statusCode()).isEqualTo(200);
+        assertThat(broken.bodies).hasSize(1);
+        RequestLog log = log(second);
+        assertThat(log.attempts().getFirst().channelId()).isEqualTo(brokenId);
+        assertThat(log.attempts().getFirst().status()).isEqualTo(-1);
+        assertThat(log.attempts().getFirst().error()).contains("上游鉴权失败");
+
+        JsonNode health = json.readTree(admin("GET", "/admin/channels/health", null).body());
+        JsonNode brokenHealth = health.valueStream().filter(h -> h.path("channelId").asLong() == brokenId).findFirst().orElseThrow();
+        assertThat(brokenHealth.path("state").asString()).isEqualTo("OPEN");
+        assertThat(brokenHealth.path("reason").asString()).contains("401");
+
+        // 管理员修好后手动恢复，下一次请求又会先试它
+        admin("POST", "/admin/channels/" + brokenId + "/reset-breaker", null);
+        chat("after reset");
+        assertThat(broken.bodies).hasSize(2);
+    }
+
+    @Test
+    void quotaExhaustedOn400_failsOverInsteadOfReturningTheError() throws Exception {
+        Upstream empty = upstream();
+        empty.status = 400;
+        empty.contentType = "application/json";
+        empty.response = "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\","
+                + "\"message\":\"Your credit balance is too low to access the Anthropic API.\"}}";
+        Upstream healthy = upstream();
+        healthy.contentType = "application/json";
+        healthy.response = "{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}";
+        channel("anthropic", empty, "k1", "claude-x", Map.of(), 10);
+        long healthyId = channel("anthropic", healthy, "k2", "claude-x", Map.of(), 0);
+
+        HttpResponse<String> r = post("/v1/messages",
+                "{\"model\":\"claude-x\",\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "x-api-key", KEY);
+
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(log(r).channelId()).isEqualTo(healthyId);
+    }
+
+    @Test
+    void retryAfter_coolsTheChannelDownForThatLong() throws Exception {
+        Upstream limited = jsonUpstream(429, "{\"error\":{\"message\":\"rate limited\"}}");
+        limited.responseHeaders.put("Retry-After", "1");
+        Upstream healthy = jsonUpstream(200, "{\"choices\":[]}");
+        channel("openai", limited, "k1", "gpt-x", Map.of(), 10);
+        channel("openai", healthy, "k2", "gpt-x", Map.of(), 0);
+
+        chat("a");
+        chat("b");
+        assertThat(limited.bodies).hasSize(1);
+
+        Thread.sleep(1200);
+        limited.status = 200;
+        limited.response = "{\"choices\":[]}";
+        chat("c");
+        assertThat(limited.bodies).hasSize(2);
+    }
+
+    @Test
+    void allChannelsOpen_returns503WithoutCallingUpstream() throws Exception {
+        Upstream broken = jsonUpstream(401, "{}");
+        channel("openai", broken, "bad", "gpt-x", Map.of(), 0);
+
+        assertThat(chat("a").statusCode()).isEqualTo(502);
+        HttpResponse<String> r = chat("b");
+
+        assertThat(r.statusCode()).isEqualTo(503);
+        assertThat(r.body()).contains("upstream_unavailable");
+        assertThat(broken.bodies).hasSize(1);
     }
 }
