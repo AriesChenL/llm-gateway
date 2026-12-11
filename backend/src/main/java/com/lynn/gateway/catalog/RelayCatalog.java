@@ -5,10 +5,10 @@ import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.entity.ApiKeyEntity;
 import com.lynn.gateway.entity.ChannelEntity;
-import com.lynn.gateway.entity.ModelPriceEntity;
+import com.lynn.gateway.entity.ModelEntity;
 import com.lynn.gateway.repository.ApiKeyRepository;
 import com.lynn.gateway.repository.ChannelRepository;
-import com.lynn.gateway.repository.ModelPriceRepository;
+import com.lynn.gateway.repository.ModelRepository;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.cache.CacheManager;
@@ -19,7 +19,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
- * 转发链路每个请求都要读的数据（API Key、渠道、模型价格），带本地缓存。
+ * 转发链路每个请求都要读的数据（API Key、渠道、模型价格、模型名解析），带本地缓存。
  *
  * <p>后台修改这些数据时发布 {@link CatalogChangedEvent}，这里在事务提交后清掉对应缓存，修改立即生效。
  * 不能在修改方法上直接用 {@code @CacheEvict}：它会在事务提交前清缓存，并发请求可能把旧数据重新读进缓存。
@@ -31,18 +31,19 @@ public class RelayCatalog {
     static final String API_KEYS = "apiKeys";
     static final String CHANNELS = "channels";
     static final String PRICES = "prices";
+    static final String MODEL_RESOLUTION = "modelResolution";
     static final String MODEL_NAMES = "modelNames";
 
     private final ApiKeyRepository keys;
     private final ChannelRepository channels;
-    private final ModelPriceRepository prices;
+    private final ModelRepository models;
     private final CacheManager caches;
 
-    public RelayCatalog(ApiKeyRepository keys, ChannelRepository channels, ModelPriceRepository prices,
+    public RelayCatalog(ApiKeyRepository keys, ChannelRepository channels, ModelRepository models,
                         CacheManager caches) {
         this.keys = keys;
         this.channels = channels;
-        this.prices = prices;
+        this.models = models;
         this.caches = caches;
     }
 
@@ -58,9 +59,16 @@ public class RelayCatalog {
         return channels.findServing(protocol, model).stream().map(ChannelEntity::toChannel).toList();
     }
 
+    /** 未定价或不在目录里时为 empty。 */
     @Cacheable(PRICES)
     public Optional<ModelPrice> price(String model) {
-        return prices.findById(model).map(ModelPriceEntity::toPrice);
+        return models.findById(model).map(ModelEntity::toPrice);
+    }
+
+    /** 调用方发来的名字对应哪个统一对外模型：本身就是目录里的名字，或者是某个模型的别名；都不是时为 empty。 */
+    @Cacheable(MODEL_RESOLUTION)
+    public Optional<String> resolveModel(String requested) {
+        return models.existsById(requested) ? Optional.of(requested) : models.findModelByAlias(requested);
     }
 
     @Cacheable(MODEL_NAMES)
@@ -77,7 +85,11 @@ public class RelayCatalog {
                 clear(CHANNELS);
                 clear(MODEL_NAMES);
             }
-            case PRICES -> clear(PRICES);
+            case MODELS -> {
+                clear(PRICES);
+                clear(MODEL_RESOLUTION);
+                clear(MODEL_NAMES);
+            }
         }
     }
 

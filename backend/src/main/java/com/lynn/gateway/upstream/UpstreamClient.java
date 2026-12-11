@@ -48,6 +48,17 @@ public class UpstreamClient {
                 new IdleTimeoutInputStream(res.body(), properties.idleTimeout(), watchdogs));
     }
 
+    /** 不带请求体的 GET，比如拉取上游模型列表；响应体一次读完，不需要空闲超时。 */
+    public UpstreamResponse get(Channel channel, ProtocolAdapter protocol, String path)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(channel.baseUrl() + path))
+                .timeout(properties.streamResponseTimeout())
+                .GET();
+        protocol.applyUpstreamHeaders(b, channel.apiKey(), null);
+        HttpResponse<InputStream> res = http.send(b.build(), HttpResponse.BodyHandlers.ofInputStream());
+        return new UpstreamResponse(res.statusCode(), res.headers(), res.body());
+    }
+
     @PreDestroy
     void shutdown() {
         watchdogs.shutdownNow();

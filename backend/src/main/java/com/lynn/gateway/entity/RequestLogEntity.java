@@ -32,6 +32,7 @@ public class RequestLogEntity implements Persistable<UUID> {
     private long apiKeyId;
     private String protocol;
     private String model;
+    private String requestedModel;
     private boolean stream;
     private Long channelId;
     private String upstreamModel;
@@ -58,6 +59,7 @@ public class RequestLogEntity implements Persistable<UUID> {
         e.apiKeyId = l.apiKeyId();
         e.protocol = l.protocol();
         e.model = l.model();
+        e.requestedModel = l.requestedModel();
         e.stream = l.stream();
         e.channelId = l.channelId();
         e.upstreamModel = l.upstreamModel();
@@ -75,7 +77,7 @@ public class RequestLogEntity implements Persistable<UUID> {
     }
 
     public RequestLog toLog() {
-        return new RequestLog(traceId, createdAt, userId, apiKeyId, protocol, model, stream, channelId, upstreamModel,
+        return new RequestLog(traceId, createdAt, userId, apiKeyId, protocol, model, requestedModel, stream, channelId, upstreamModel,
                 statusCode, error, attempts, ttftMs, durationMs, inputTokens, outputTokens, cacheReadTokens,
                 cacheWriteTokens, cost);
     }

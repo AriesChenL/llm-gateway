@@ -3,6 +3,8 @@ package com.lynn.gateway.protocol;
 import com.lynn.gateway.domain.Usage;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.http.HttpRequest;
+import java.util.ArrayList;
+import java.util.List;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -39,6 +41,21 @@ public interface ProtocolAdapter {
 
     /** 从完整响应或一个流式事件里读取用量写入 {@code usage}；没有用量的节点直接忽略。 */
     void readUsage(JsonNode node, Usage usage);
+
+    /** 上游「列出可用模型」的路径；OpenAI 和 Anthropic 都是 GET /v1/models。 */
+    default String modelsPath() {
+        return "/v1/models";
+    }
+
+    /** 从「列出可用模型」的响应里取模型名；两家都是 {"data":[{"id":"..."}]}。 */
+    default List<String> parseModelIds(JsonNode body) {
+        List<String> ids = new ArrayList<>();
+        for (JsonNode m : body.path("data")) {
+            String id = m.path("id").asString("");
+            if (!id.isEmpty()) ids.add(id);
+        }
+        return ids;
+    }
 
     /** 按本协议格式生成的错误响应体。 */
     String errorBody(String type, String message);

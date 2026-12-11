@@ -4,6 +4,8 @@ import com.lynn.gateway.admin.dto.ChannelRequest;
 import com.lynn.gateway.admin.dto.ChannelTestRequest;
 import com.lynn.gateway.admin.dto.ChannelTestResult;
 import com.lynn.gateway.admin.dto.CreatedResponse;
+import com.lynn.gateway.admin.dto.UpstreamModels;
+import com.lynn.gateway.admin.dto.UpstreamModelsRequest;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.domain.ChannelSummary;
 import jakarta.validation.Valid;
@@ -63,5 +65,11 @@ public class ChannelAdminController {
     @PostMapping("/{id}/test")
     public ChannelTestResult test(@PathVariable long id, @RequestBody(required = false) ChannelTestRequest req) {
         return tester.test(id, req == null ? null : req.model());
+    }
+
+    /** 拉取上游可用的模型名，给渠道配置里的「上游模型名」下拉框用。 */
+    @PostMapping("/upstream-models")
+    public UpstreamModels upstreamModels(@RequestBody UpstreamModelsRequest req) {
+        return tester.upstreamModels(req);
     }
 }

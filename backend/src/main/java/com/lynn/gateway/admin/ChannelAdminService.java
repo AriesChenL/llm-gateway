@@ -9,7 +9,9 @@ import com.lynn.gateway.domain.ChannelSummary;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.repository.ChannelRepository;
+import com.lynn.gateway.repository.ModelRepository;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -21,14 +23,16 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ChannelAdminService {
     private final ChannelRepository channels;
+    private final ModelRepository models;
     private final ChannelHealth health;
     private final ApplicationEventPublisher events;
     /** 有对应适配器 bean 的协议都可以用；新增协议时这里不用改。 */
     private final Set<String> protocols;
 
-    public ChannelAdminService(ChannelRepository channels, ChannelHealth health, ApplicationEventPublisher events,
-                               List<ProtocolAdapter> adapters) {
+    public ChannelAdminService(ChannelRepository channels, ModelRepository models, ChannelHealth health,
+                               ApplicationEventPublisher events, List<ProtocolAdapter> adapters) {
         this.channels = channels;
+        this.models = models;
         this.health = health;
         this.events = events;
         this.protocols = adapters.stream().map(ProtocolAdapter::id).collect(Collectors.toCollection(TreeSet::new));
@@ -83,11 +87,24 @@ public class ChannelAdminService {
             throw GatewayException.badRequest("protocol must be one of " + protocols);
         }
         channel.configure(req.name().trim(), req.protocol(), req.baseUrl().replaceAll("/+$", ""),
-                req.models().stream().map(String::trim).toList(),
-                req.modelMap() == null ? Map.of() : req.modelMap(),
+                deployments(req.deployments()),
                 req.priority() == null ? 0 : req.priority(),
                 req.weight() == null ? 1 : req.weight(),
                 req.enabled() == null || req.enabled());
+    }
+
+    /** 渠道只能提供目录里有的对外模型，同一个模型只能出现一次；上游名留空就用对外名。 */
+    private Map<String, String> deployments(List<ChannelRequest.Deployment> requested) {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (ChannelRequest.Deployment d : requested) {
+            String model = d.model().trim();
+            if (!models.existsById(model)) {
+                throw GatewayException.badRequest("model " + model + " is not in the model catalog, add it on the models page first");
+            }
+            if (result.containsKey(model)) throw GatewayException.badRequest("model " + model + " is listed twice");
+            result.put(model, isBlank(d.upstreamModel()) ? model : d.upstreamModel().trim());
+        }
+        return result;
     }
 
     private static boolean isBlank(String s) {

@@ -214,7 +214,11 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
           <div class="two-line"><span>{{ userName(row.userId) }}</span><small>{{ keyLabel(row.apiKeyId) }}</small></div>
         </template>
       </el-table-column>
-      <el-table-column prop="model" label="模型" min-width="120" />
+      <el-table-column label="模型" min-width="120">
+        <template #default="{ row }">
+          <div class="two-line"><span>{{ row.model }}</span><small v-if="row.requestedModel">请求名 {{ row.requestedModel }}</small></div>
+        </template>
+      </el-table-column>
       <el-table-column label="渠道" min-width="110">
         <template #default="{ row }">{{ row.channelId == null ? '-' : channelName(row.channelId) }}</template>
       </el-table-column>

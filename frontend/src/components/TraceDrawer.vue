@@ -6,7 +6,8 @@ import { useLookups } from '../lookups'
 
 export interface Attempt { channelId: number; status: number; error: string | null; ms: number }
 export interface Log {
-  traceId: string; createdAt: string; userId: number; apiKeyId: number; model: string; upstreamModel: string | null
+  traceId: string; createdAt: string; userId: number; apiKeyId: number; model: string; requestedModel: string | null
+  upstreamModel: string | null
   stream: boolean; channelId: number | null; statusCode: number | null; error: string | null
   attempts: Attempt[]; ttftMs: number | null; durationMs: number
   inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number
@@ -78,6 +79,7 @@ const link = computed(() => props.log ? `${location.origin}/logs?traceId=${props
         <div>
           <dt>模型</dt>
           <dd>{{ log.model }}<span v-if="log.upstreamModel && log.upstreamModel !== log.model" class="sub"> → {{ log.upstreamModel }}</span>
+            <span v-if="log.requestedModel" class="sub">（请求名 {{ log.requestedModel }}）</span>
             <button class="pin" title="加为筛选" @click="emit('filter', 'model', log.model)"><PhFunnel :size="13" /></button></dd>
         </div>
         <div>

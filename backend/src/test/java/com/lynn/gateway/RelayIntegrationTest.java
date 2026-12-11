@@ -34,13 +34,13 @@ import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.entity.ApiKeyEntity;
 import com.lynn.gateway.entity.ChannelEntity;
-import com.lynn.gateway.entity.ModelPriceEntity;
+import com.lynn.gateway.entity.ModelEntity;
 import com.lynn.gateway.entity.UserEntity;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.relay.filter.RequestBodyFilter;
 import com.lynn.gateway.repository.ApiKeyRepository;
 import com.lynn.gateway.repository.ChannelRepository;
-import com.lynn.gateway.repository.ModelPriceRepository;
+import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.repository.RequestLogRepository;
 import com.lynn.gateway.repository.UserRepository;
 import java.util.UUID;
@@ -75,6 +75,8 @@ class RelayIntegrationTest {
         volatile String contentType = "text/event-stream";
         volatile String response = "";
         final Map<String, String> responseHeaders = new ConcurrentHashMap<>();
+        /** GET /v1/models 返回的模型名。 */
+        volatile List<String> listedModels = List.of();
         /** 返回响应头之前等多久。 */
         volatile long headerDelayMs;
         /** 发完第一个 SSE 事件后停多久再发剩下的。 */
@@ -94,6 +96,17 @@ class RelayIntegrationTest {
                     "path", ex.getRequestURI().getPath(),
                     "authorization", String.valueOf(ex.getRequestHeaders().getFirst("Authorization")),
                     "x-api-key", String.valueOf(ex.getRequestHeaders().getFirst("x-api-key"))));
+            if (ex.getRequestMethod().equals("GET")) {
+                String list = listedModels.stream().map(m -> "{\"id\":\"" + m + "\",\"object\":\"model\"}")
+                        .collect(java.util.stream.Collectors.joining(",", "{\"object\":\"list\",\"data\":[", "]}"));
+                byte[] body = (status == 200 ? list : response).getBytes(StandardCharsets.UTF_8);
+                ex.getResponseHeaders().set("Content-Type", "application/json");
+                ex.sendResponseHeaders(status, body.length);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.write(body);
+                }
+                return;
+            }
             byte[] out = response.getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", contentType);
             responseHeaders.forEach((k, v) -> ex.getResponseHeaders().set(k, v));
@@ -135,7 +148,7 @@ class RelayIntegrationTest {
     @Autowired UserRepository users;
     @Autowired ApiKeyRepository apiKeys;
     @Autowired ChannelRepository channels;
-    @Autowired ModelPriceRepository prices;
+    @Autowired ModelRepository models;
     @Autowired RequestLogRepository requestLogs;
     @Autowired org.springframework.cache.CacheManager caches;
     @Autowired JsonMapper json;
@@ -154,7 +167,7 @@ class RelayIntegrationTest {
         channels.deleteAll();
         apiKeys.deleteAll();
         users.deleteAll();
-        prices.deleteAll();
+        models.deleteAll();
         userId = users.save(new UserEntity("u", BigDecimal.ONE)).getId();
         users.addBalance(userId, BigDecimal.TEN);
         price("gpt-x", "2", "8", "0.5", "2.5");
@@ -175,13 +188,20 @@ class RelayIntegrationTest {
     }
 
     void price(String model, String in, String out, String cacheRead, String cacheWrite) {
-        prices.save(ModelPriceEntity.of(new ModelPrice(model, new BigDecimal(in), new BigDecimal(out),
-                new BigDecimal(cacheRead), new BigDecimal(cacheWrite))));
+        ModelEntity m = models.findById(model).orElseGet(() -> new ModelEntity(model));
+        m.price(new ModelPrice(model, new BigDecimal(in), new BigDecimal(out), new BigDecimal(cacheRead), new BigDecimal(cacheWrite)));
+        models.save(m);
+    }
+
+    /** 渠道只能挂目录里的模型；测试直接写库时，目录里没有就先以「未定价」加进去。 */
+    void ensureCatalog(String model) {
+        if (!models.existsById(model)) models.save(new ModelEntity(model));
     }
 
     long channel(String protocol, Upstream u, String upstreamKey, String model, Map<String, String> modelMap, int priority) {
+        ensureCatalog(model);
         ChannelEntity c = new ChannelEntity(upstreamKey);
-        c.configure("c", protocol, u.url(), List.of(model), modelMap, priority, 1, true);
+        c.configure("c", protocol, u.url(), Map.of(model, modelMap.getOrDefault(model, model)), priority, 1, true);
         return channels.save(c).getId();
     }
 
@@ -452,7 +472,7 @@ class RelayIntegrationTest {
     @Test
     void admin_validatesChannelInput() throws Exception {
         HttpResponse<String> r = admin("POST", "/admin/channels",
-                "{\"name\":\"c\",\"protocol\":\"gemini\",\"baseUrl\":\"http://x\",\"apiKey\":\"k\",\"models\":[\"m\"]}", ADMIN);
+                "{\"name\":\"c\",\"protocol\":\"gemini\",\"baseUrl\":\"http://x\",\"apiKey\":\"k\",\"deployments\":[{\"model\":\"gpt-x\"}]}", ADMIN);
         assertThat(r.statusCode()).isEqualTo(400);
         assertThat(r.body()).contains("protocol must be one of [anthropic, openai]");
     }
@@ -471,7 +491,7 @@ class RelayIntegrationTest {
         admin("PUT", "/admin/models", "{\"name\":\"team/gpt\",\"inputPrice\":1,\"outputPrice\":4,\"cacheReadPrice\":0.1,\"cacheWritePrice\":1}");
         long ch = json.readTree(admin("POST", "/admin/channels", """
                 {"name":"main","protocol":"openai","baseUrl":"%s/","apiKey":"upstream-secret",
-                 "models":["team/gpt"],"modelMap":{"team/gpt":"gpt-real"}}""".formatted(u.url())).body()).path("id").asLong();
+                 "deployments":[{"model":"team/gpt","upstreamModel":"gpt-real"}]}""".formatted(u.url())).body()).path("id").asLong();
 
         String channelList = admin("GET", "/admin/channels", null).body();
         assertThat(channelList).doesNotContain("upstream-secret").contains("gpt-real");
@@ -684,7 +704,7 @@ class RelayIntegrationTest {
         assertThat(chat("a").statusCode()).isEqualTo(200);
 
         admin("PUT", "/admin/channels/" + id, """
-                {"name":"c","protocol":"openai","baseUrl":"%s","models":["gpt-x"],"enabled":false}""".formatted(u.url()));
+                {"name":"c","protocol":"openai","baseUrl":"%s","deployments":[{"model":"gpt-x"}],"enabled":false}""".formatted(u.url()));
 
         assertThat(chat("b").statusCode()).isEqualTo(503);
         assertThat(u.bodies).hasSize(1);
@@ -871,5 +891,116 @@ class RelayIntegrationTest {
         assertThat(requestLogs.count()).isZero();
         assertThat(admin("GET", "/admin/channels/health", null).body()).doesNotContain("OPEN");
         assertThat(admin("POST", "/admin/channels/" + goodId + "/test", "{\"model\":\"not-served\"}", ADMIN).statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void aliasesResolveToTheUnifiedModelForRoutingBillingAndTraces() throws Exception {
+        admin("PUT", "/admin/models", """
+                {"name":"claude-x","inputPrice":3,"outputPrice":15,"cacheReadPrice":0.3,"cacheWritePrice":3.75,
+                 "aliases":["claude-x-latest","cx"]}""");
+        Upstream u = jsonUpstream(200, "{\"usage\":{\"input_tokens\":1000000,\"output_tokens\":0}}");
+        channel("anthropic", u, "k", "claude-x", Map.of("claude-x", "claude-real-2026"), 0);
+
+        HttpResponse<String> r = post("/v1/messages", "{\"model\":\"cx\",\"max_tokens\":5,\"messages\":[]}", "x-api-key", KEY);
+
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(u.bodies.getFirst()).path("model").asString()).isEqualTo("claude-real-2026");
+        RequestLog log = log(r);
+        assertThat(log.model()).isEqualTo("claude-x");
+        assertThat(log.requestedModel()).isEqualTo("cx");
+        // 按统一名 claude-x 的价格计费：1M 输入 × 3 美元
+        assertThat(log.cost()).isEqualByComparingTo("3");
+        // 直接用统一名请求时不记录 requestedModel
+        assertThat(log(post("/v1/messages", "{\"model\":\"claude-x\",\"max_tokens\":5,\"messages\":[]}", "x-api-key", KEY))
+                .requestedModel()).isNull();
+
+        // 对外模型列表只列统一名
+        String listed = get("/v1/models").body();
+        assertThat(listed).contains("\"claude-x\"").doesNotContain("cx\"").doesNotContain("claude-real");
+    }
+
+    @Test
+    void unknownModelIsA404WithoutCallingAnyUpstream() throws Exception {
+        Upstream u = jsonUpstream(200, "{}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+
+        HttpResponse<String> r = chatWith(KEY, "gpt-typo");
+
+        assertThat(r.statusCode()).isEqualTo(404);
+        assertThat(r.body()).contains("model_not_found");
+        assertThat(u.bodies).isEmpty();
+        assertThat(log(r).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void aliasesMustBeUniqueAndNotClashWithModelNames() throws Exception {
+        admin("PUT", "/admin/models", "{\"name\":\"m-one\",\"aliases\":[\"one\"]}");
+        assertThat(admin("PUT", "/admin/models", "{\"name\":\"m-two\",\"aliases\":[\"one\"]}", ADMIN).body())
+                .contains("already belongs to model m-one");
+        assertThat(admin("PUT", "/admin/models", "{\"name\":\"m-two\",\"aliases\":[\"gpt-x\"]}", ADMIN).body())
+                .contains("already a model name");
+        assertThat(admin("PUT", "/admin/models", "{\"name\":\"m-two\",\"inputPrice\":1}", ADMIN).body())
+                .contains("all four prices");
+        // 别名可以从一个模型挪到另一个：先从原模型上去掉
+        admin("PUT", "/admin/models", "{\"name\":\"m-one\",\"aliases\":[]}");
+        admin("PUT", "/admin/models", "{\"name\":\"m-two\",\"aliases\":[\"one\"]}");
+    }
+
+    @Test
+    void channelsCanOnlyServeCatalogModels_andServedModelsCannotBeDeleted() throws Exception {
+        Upstream u = jsonUpstream(200, "{}");
+        HttpResponse<String> notInCatalog = admin("POST", "/admin/channels", """
+                {"name":"c","protocol":"openai","baseUrl":"%s","apiKey":"k","deployments":[{"model":"made-up"}]}"""
+                .formatted(u.url()), ADMIN);
+        assertThat(notInCatalog.statusCode()).isEqualTo(400);
+        assertThat(notInCatalog.body()).contains("not in the model catalog");
+
+        long ch = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"main","protocol":"openai","baseUrl":"%s","apiKey":"k",
+                 "deployments":[{"model":"gpt-x","upstreamModel":"gpt-x-2026-01"},{"model":"nobody"}]}""".formatted(u.url())).body())
+                .path("id").asLong();
+
+        JsonNode catalog = json.readTree(admin("GET", "/admin/models", null).body());
+        JsonNode gptX = catalog.valueStream().filter(m -> "gpt-x".equals(m.path("name").asString())).findFirst().orElseThrow();
+        assertThat(gptX.path("deployments").get(0).path("channelName").asString()).isEqualTo("main");
+        assertThat(gptX.path("deployments").get(0).path("upstreamModel").asString()).isEqualTo("gpt-x-2026-01");
+        JsonNode nobody = catalog.valueStream().filter(m -> "nobody".equals(m.path("name").asString())).findFirst().orElseThrow();
+        assertThat(nobody.path("deployments").get(0).path("upstreamModel").asString()).isEqualTo("nobody");
+
+        HttpResponse<String> blocked = admin("DELETE", "/admin/models?name=gpt-x", null, ADMIN);
+        assertThat(blocked.statusCode()).isEqualTo(409);
+        assertThat(blocked.body()).contains("main");
+
+        admin("PUT", "/admin/channels/" + ch, """
+                {"name":"main","protocol":"openai","baseUrl":"%s","deployments":[{"model":"nobody"}]}""".formatted(u.url()));
+        admin("DELETE", "/admin/models?name=gpt-x", null);
+        assertThat(models.existsById("gpt-x")).isFalse();
+    }
+
+    @Test
+    void upstreamModelListCanBeFetchedForNewAndExistingChannels() throws Exception {
+        Upstream u = jsonUpstream(200, "{}");
+        u.listedModels = List.of("gpt-b", "gpt-a", "gpt-a");
+
+        JsonNode fresh = json.readTree(admin("POST", "/admin/channels/upstream-models",
+                "{\"protocol\":\"openai\",\"baseUrl\":\"%s/\",\"apiKey\":\"new-key\"}".formatted(u.url())).body());
+        assertThat(fresh.path("models").toString()).isEqualTo("[\"gpt-a\",\"gpt-b\"]");
+        assertThat(u.headers.getFirst()).containsEntry("authorization", "Bearer new-key").containsEntry("path", "/v1/models");
+
+        // 编辑已有渠道时不用再填 Key，用库里存的
+        long ch = channel("anthropic", u, "stored-key", "claude-x", Map.of(), 0);
+        admin("POST", "/admin/channels/upstream-models", "{\"channelId\":" + ch + "}");
+        assertThat(u.headers.getLast()).containsEntry("x-api-key", "stored-key");
+
+        u.status = 401;
+        u.response = "{\"error\":\"bad key\"}";
+        HttpResponse<String> failed = admin("POST", "/admin/channels/upstream-models", "{\"channelId\":" + ch + "}", ADMIN);
+        assertThat(failed.statusCode()).isEqualTo(502);
+        assertThat(failed.body()).contains("HTTP 401").contains("bad key");
+    }
+
+    HttpResponse<String> get(String path) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Authorization", "Bearer " + KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 }

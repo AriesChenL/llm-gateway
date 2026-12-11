@@ -14,7 +14,7 @@ const menu = [
   { path: '/stats', label: '监控统计', icon: PhChartLineUp },
   { path: '/logs', label: '请求 Trace', icon: PhListMagnifyingGlass },
   { path: '/channels', label: '渠道', icon: PhPlugs },
-  { path: '/models', label: '模型价格', icon: PhCurrencyDollar },
+  { path: '/models', label: '模型', icon: PhCurrencyDollar },
   { path: '/keys', label: 'API Key', icon: PhKey },
   { path: '/users', label: '用户', icon: PhUsers },
 ]
