@@ -39,6 +39,8 @@ public class ApiKeyEntity {
 
     public Long getId() { return id; }
 
+    public long getUserId() { return userId; }
+
     public void disable() { this.enabled = false; }
 
     public void configure(String name, Integer rpmLimit) {

@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { PhFlask } from '@phosphor-icons/vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, fmtTime } from '../api'
+import { useLookups } from '../lookups'
 
 interface Channel {
   id: number; name: string; protocol: 'openai' | 'anthropic'; baseUrl: string
@@ -40,7 +43,46 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+const route = useRoute()
+const router = useRouter()
+const { refresh: refreshLookups } = useLookups()
+
+onMounted(async () => {
+  await load()
+  // 命令面板「新增渠道」带过来的
+  if (route.query.action === 'new') {
+    router.replace({ query: {} })
+    openCreate()
+  }
+})
+
+// ---------- 测试渠道 ----------
+
+interface TestResult { ok: boolean; status: number; latencyMs: number; model: string; upstreamModel: string; message: string }
+const testing = ref<Channel | null>(null)
+const testModel = ref('')
+const testRunning = ref(false)
+const testResult = ref<TestResult | null>(null)
+
+function openTest(c: Channel) {
+  testing.value = c
+  testModel.value = c.models[0]
+  testResult.value = null
+}
+
+async function runTest() {
+  testRunning.value = true
+  try {
+    testResult.value = await api<TestResult>('POST', `/channels/${testing.value!.id}/test`, { model: testModel.value })
+  } finally {
+    testRunning.value = false
+  }
+}
+
+async function resetAfterTest() {
+  await resetBreaker(testing.value!)
+  testing.value = null
+}
 
 function openCreate() {
   editingId.value = null
@@ -84,7 +126,7 @@ async function save() {
     else await api('PUT', `/channels/${editingId.value}`, payload(form.value, modelMap))
     dialog.value = false
     ElMessage.success('已保存')
-    await load()
+    await Promise.all([load(), refreshLookups()])
   } finally {
     saving.value = false
   }
@@ -121,12 +163,12 @@ async function remove(c: Channel) {
 
   <el-table :data="rows" v-loading="loading" empty-text="还没有渠道">
     <el-table-column prop="id" label="ID" width="60" />
-    <el-table-column prop="name" label="名称" min-width="130" />
+    <el-table-column prop="name" label="名称" min-width="118" />
     <el-table-column label="协议" width="110">
       <template #default="{ row }"><el-tag>{{ row.protocol }}</el-tag></template>
     </el-table-column>
     <el-table-column prop="baseUrl" label="Base URL" min-width="120" show-overflow-tooltip />
-    <el-table-column label="模型" min-width="190">
+    <el-table-column label="模型" min-width="150">
       <template #default="{ row }">
         <el-tag v-for="m in row.models" :key="m" type="info" class="model-tag">
           {{ m }}<template v-if="row.modelMap[m]"> → {{ row.modelMap[m] }}</template>
@@ -152,10 +194,11 @@ async function remove(c: Channel) {
         <el-switch :model-value="row.enabled" @change="(v: string | number | boolean) => toggle(row, Boolean(v))" />
       </template>
     </el-table-column>
-    <el-table-column label="操作" width="150">
+    <el-table-column label="操作" width="216">
       <template #default="{ row }">
         <el-button v-if="health[row.id] && health[row.id].state !== 'CLOSED'" link type="warning"
           @click="resetBreaker(row)">恢复</el-button>
+        <el-button link type="primary" @click="openTest(row)">测试</el-button>
         <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
         <el-button link type="danger" @click="remove(row)">删除</el-button>
       </template>
@@ -195,12 +238,41 @@ async function remove(c: Channel) {
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
   </el-dialog>
+    <el-dialog append-to-body :model-value="testing != null" :title="`测试渠道「${testing?.name}」`" width="520px"
+      @close="testing = null">
+      <p class="hint">用这个渠道的配置发一句「ping」，验证 Key 和网络。不计费、不记 Trace、不影响熔断统计。</p>
+      <div class="test-bar">
+        <el-select v-model="testModel" style="width: 240px">
+          <el-option v-for="m in testing?.models ?? []" :key="m" :value="m" :label="m" />
+        </el-select>
+        <el-button type="primary" :loading="testRunning" @click="runTest"><PhFlask :size="15" />&nbsp;开始测试</el-button>
+      </div>
+      <div v-if="testResult" class="test-result" :class="testResult.ok ? 'ok' : 'bad'">
+        <div class="test-head">
+          <b>{{ testResult.ok ? '连接正常' : testResult.status === 0 ? '连不上上游' : testResult.status === 401 || testResult.status === 403 ? 'Key 无效或没有权限' : '上游返回错误' }}</b>
+          <span class="num">HTTP {{ testResult.status || '-' }} · {{ testResult.latencyMs }} ms</span>
+        </div>
+        <div class="test-meta">发送的上游模型：<span class="mono">{{ testResult.upstreamModel }}</span></div>
+        <pre class="mono">{{ testResult.message || '（空响应）' }}</pre>
+        <el-button v-if="testResult.ok && health[testing!.id]?.state !== 'CLOSED'" type="warning" plain @click="resetAfterTest">
+          渠道还在熔断中，现在恢复
+        </el-button>
+      </div>
+    </el-dialog>
   </section>
 </template>
 
 <style scoped>
 .hint { color: var(--el-text-color-secondary); font-size: 13px; }
 .sub { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 2px; }
+.test-bar { display: flex; gap: 10px; margin: 14px 0; }
+.test-result { border-radius: var(--radius-md); padding: 12px 14px; }
+.test-result.ok { background: color-mix(in srgb, var(--el-color-success) 9%, transparent); }
+.test-result.bad { background: color-mix(in srgb, var(--el-color-danger) 9%, transparent); }
+.test-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.test-head .num { color: var(--ink-3); font-size: 12px; }
+.test-meta { font-size: 12.5px; color: var(--ink-2); margin-bottom: 8px; }
+.test-result pre { margin: 0 0 10px; white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 160px; overflow: auto; }
 /* 模型映射可能很长，允许标签内换行而不是被截断 */
 .model-tag { margin: 2px; height: auto; min-height: 24px; white-space: normal; line-height: 1.4; padding: 2px 8px; }
 </style>

@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PhChartLineUp, PhListMagnifyingGlass, PhPlugs, PhCurrencyDollar, PhUsers, PhSignOut } from '@phosphor-icons/vue'
+import { PhChartLineUp, PhListMagnifyingGlass, PhPlugs, PhCurrencyDollar, PhUsers, PhKey, PhSignOut } from '@phosphor-icons/vue'
 import { adminToken } from './api'
+import CommandPalette from './components/CommandPalette.vue'
 
 const route = useRoute()
+const paletteOpen = ref(false)
+const isMac = navigator.platform.toLowerCase().includes('mac')
 const router = useRouter()
 
 const menu = [
@@ -11,7 +15,8 @@ const menu = [
   { path: '/logs', label: '请求 Trace', icon: PhListMagnifyingGlass },
   { path: '/channels', label: '渠道', icon: PhPlugs },
   { path: '/models', label: '模型价格', icon: PhCurrencyDollar },
-  { path: '/users', label: '用户与密钥', icon: PhUsers },
+  { path: '/keys', label: 'API Key', icon: PhKey },
+  { path: '/users', label: '用户', icon: PhUsers },
 ]
 
 function logout() {
@@ -37,6 +42,9 @@ function logout() {
           <div class="brand-sub">管理后台</div>
         </div>
       </div>
+      <button type="button" class="palette-trigger" @click="paletteOpen = true">
+        <span>搜索或跳转…</span><kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd>
+      </button>
       <nav class="nav" aria-label="主导航">
         <router-link v-for="m in menu" :key="m.path" :to="m.path" class="nav-item"
           :class="{ active: route.path === m.path }">
@@ -61,6 +69,7 @@ function logout() {
         </transition>
       </router-view>
     </main>
+    <CommandPalette v-model="paletteOpen" />
   </div>
 </template>
 
@@ -104,6 +113,17 @@ function logout() {
 .brand-sub { font-size: 12px; color: var(--ink-3); margin-top: 1px; }
 
 .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+
+.palette-trigger {
+  display: flex; align-items: center; justify-content: space-between; margin: 0 2px 14px; padding: 8px 10px;
+  border-radius: 11px; border: 1px solid var(--glass-hairline); background: var(--field-bg); color: var(--ink-3);
+  font: inherit; font-size: 13px; cursor: pointer; transition: border-color 0.2s ease;
+}
+.palette-trigger:hover { border-color: color-mix(in srgb, var(--ink) 18%, transparent); }
+.palette-trigger kbd {
+  font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 6px;
+  border: 1px solid var(--glass-hairline); background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
 
 .nav-item {
   display: flex;

@@ -11,7 +11,12 @@
 - **限流**：在后台给每个 API Key 设置每分钟最多请求多少次（不设就是不限），超过返回 429 并带 `Retry-After`，修改后立即生效。
 - **计费**：每个模型分别设置输入、输出、缓存读、缓存写四种价格，再乘以用户倍率。余额不足或模型没配价格时，请求不会发往上游。
 - **Trace 监控**：每个请求记录用户、模型、实际渠道、每次尝试的结果、首字耗时、总耗时、各类 token 和费用。后台可以按渠道和模型看错误率、耗时和缓存命中率。
-- **管理后台**：Vue 页面，管理渠道、价格、用户、充值和 API Key，并查看监控和 Trace。
+- **管理后台**：Vue 页面，交互参照 Langfuse、OpenRouter、Helicone 这类主流控制台：
+  - 监控看板：请求量（按模型）、费用、耗时 p50/p95、缓存命中率的趋势图，Top Key / 模型 / 用户排行；点图表或排行直接跳到筛选好的 Trace。
+  - 请求 Trace：按时间段、模型、用户、Key、渠道、状态筛选（条件写在链接里，可以分享）；点一行从右侧滑出详情，有渠道尝试时间轴、一键复制、字段一键加为筛选，↑↓ 或 j/k 切换上下条；可开「实时」自动刷新。
+  - API Key：所有 Key 一页看完，带所属用户、最近使用时间、近 24 小时用量和每分钟上限。
+  - 渠道：熔断状态、手动恢复、一键测试连通性。
+  - ⌘K / Ctrl+K 命令面板：跳转页面、快速新建、粘贴 Trace ID 直接打开。
 
 ## 目录
 
@@ -174,7 +179,12 @@ public class ConsecutiveTimeoutRule implements BreakerRule {
 | `GET/POST /admin/users`，`PUT /admin/users/{id}` | 用户 |
 | `POST /admin/users/{id}/topup` | 充值，负数为冲正 |
 | `GET/POST /admin/users/{id}/keys`，`PUT/DELETE /admin/keys/{id}` | API Key：新建、改备注和每分钟上限（`rpmLimit`，为空表示不限）、停用 |
-| `GET /admin/logs` | 请求 Trace，可按 `traceId`、`userId`、`channelId`、`model`、`before` 筛选 |
+| `GET /admin/logs` | 请求 Trace，可按 `traceId`、`userId`、`apiKeyId`、`channelId`、`model`、`status`（`ok` / `error` / 状态码）、`from` / `to`、`before` 筛选 |
+| `GET /admin/stats/series` | 趋势：`hours`、`bucket`（hour / day）、`zone`（时区）、`groupBy`（none / model / channel / apiKey / user） |
+| `GET /admin/stats/breakdown` | 排行：`hours`、`groupBy`、`limit`，按费用排序 |
+| `GET /admin/keys` | 全部 API Key，带最近使用时间和近 24 小时用量，可按 `userId`、`q` 筛选 |
+| `GET /admin/lookups` | 用户、渠道、Key、模型的名称表 |
+| `POST /admin/channels/{id}/test` | 用渠道配置发一个最小请求测试连通性，不计费、不记 Trace、不影响熔断 |
 | `GET /admin/stats?hours=24` | 按渠道和模型汇总的监控数据 |
 
 ## 开发

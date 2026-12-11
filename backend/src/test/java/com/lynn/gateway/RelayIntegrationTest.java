@@ -747,4 +747,129 @@ class RelayIntegrationTest {
         assertThat(r.statusCode()).isEqualTo(400);
         assertThat(r.body()).contains("traceId has an invalid format");
     }
+
+    String newKey(String name) throws Exception {
+        return json.readTree(admin("POST", "/admin/users/" + userId + "/keys", "{\"name\":\"" + name + "\"}").body())
+                .path("key").asString();
+    }
+
+    HttpResponse<String> chatWith(String key, String model) throws Exception {
+        return post("/v1/chat/completions", "{\"model\":\"" + model + "\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}",
+                "Authorization", "Bearer " + key);
+    }
+
+    @Test
+    void logsCanBeFilteredByKeyStatusAndTimeRange() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[]}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        String a = newKey("a");
+        String b = newKey("b");
+        log(chatWith(a, "gpt-x"));
+        log(chatWith(a, "gpt-x"));
+        log(chatWith(b, "nobody"));
+        long keyA = log(chatWith(a, "gpt-x")).apiKeyId();
+
+        assertThat(json.readTree(admin("GET", "/admin/logs?apiKeyId=" + keyA, null).body())).hasSize(3);
+        JsonNode errors = json.readTree(admin("GET", "/admin/logs?status=error", null).body());
+        assertThat(errors).hasSize(1);
+        assertThat(errors.get(0).path("statusCode").asInt()).isEqualTo(503);
+        assertThat(json.readTree(admin("GET", "/admin/logs?status=503", null).body())).hasSize(1);
+        assertThat(json.readTree(admin("GET", "/admin/logs?status=ok&apiKeyId=" + keyA, null).body())).hasSize(3);
+        String future = java.time.OffsetDateTime.now().plusHours(1).toString().replace("+", "%2B");
+        assertThat(json.readTree(admin("GET", "/admin/logs?from=" + future, null).body())).isEmpty();
+        assertThat(json.readTree(admin("GET", "/admin/logs?to=" + future, null).body())).hasSize(4);
+        assertThat(admin("GET", "/admin/logs?status=bad", null, ADMIN).statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void lookupsListNamesForDropdowns() throws Exception {
+        Upstream u = jsonUpstream(200, "{}");
+        long ch = channel("openai", u, "k", "only-in-channel", Map.of(), 0);
+        newKey("laptop");
+
+        JsonNode l = json.readTree(admin("GET", "/admin/lookups", null).body());
+
+        assertThat(l.path("users").get(0).path("name").asString()).isEqualTo("u");
+        assertThat(l.path("channels").get(0).path("id").asLong()).isEqualTo(ch);
+        assertThat(l.path("keys").valueStream().filter(k -> "laptop".equals(k.path("name").asString())).findFirst()
+                .orElseThrow().path("userId").asLong()).isEqualTo(userId);
+        // 有价格的模型和渠道里配置的模型都在
+        assertThat(l.path("models").toString()).contains("gpt-x", "claude-x", "only-in-channel");
+    }
+
+    @Test
+    void seriesAndBreakdownAggregateByModelInTheRequestedTimeZone() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":60}}}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        channel("openai", u, "k", "gpt-y", Map.of(), 0);
+        price("gpt-y", "1", "1", "1", "1");
+        for (int i = 0; i < 3; i++) log(chatWith(KEY, "gpt-x"));
+        log(chatWith(KEY, "gpt-y"));
+
+        JsonNode series = json.readTree(admin("GET", "/admin/stats/series?hours=24&bucket=hour&zone=Asia/Shanghai&groupBy=model", null).body());
+        long total = series.valueStream().mapToLong(p -> p.path("requests").asLong()).sum();
+        assertThat(total).isEqualTo(4);
+        assertThat(series.valueStream().map(p -> p.path("group").asString()).distinct().toList())
+                .containsExactlyInAnyOrder("gpt-x", "gpt-y");
+        // 桶按上海时间切分：桶的小时数等于上海当前的小时（或上一小时，跨整点时）
+        int shanghaiHour = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).getHour();
+        int bucketHour = Integer.parseInt(series.get(0).path("bucket").asString().substring(11, 13));
+        assertThat(bucketHour).isIn(shanghaiHour, (shanghaiHour + 23) % 24);
+
+        JsonNode breakdown = json.readTree(admin("GET", "/admin/stats/breakdown?hours=24&groupBy=model", null).body());
+        // 花费高的在前：gpt-x 3 次比 gpt-y 1 次贵
+        assertThat(breakdown.get(0).path("group").asString()).isEqualTo("gpt-x");
+        assertThat(breakdown.get(0).path("requests").asLong()).isEqualTo(3);
+        assertThat(breakdown.get(0).path("cacheHitRate").decimalValue()).isEqualByComparingTo("0.6");
+
+        assertThat(admin("GET", "/admin/stats/series?groupBy=drop%20table", null, ADMIN).statusCode()).isEqualTo(400);
+        assertThat(admin("GET", "/admin/stats/series?zone=Mars/Base", null, ADMIN).statusCode()).isEqualTo(400);
+        assertThat(admin("GET", "/admin/stats/breakdown?groupBy=none", null, ADMIN).statusCode()).isEqualTo(400);
+    }
+
+    @Test
+    void keysOverviewShowsOwnerLastUseAndDailyUsage() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":0}}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        String used = newKey("used-key");
+        newKey("idle-key");
+        log(chatWith(used, "gpt-x"));
+        log(chatWith(used, "gpt-x"));
+
+        JsonNode keys = json.readTree(admin("GET", "/admin/keys", null).body());
+        JsonNode usedRow = keys.valueStream().filter(k -> "used-key".equals(k.path("name").asString())).findFirst().orElseThrow();
+        JsonNode idleRow = keys.valueStream().filter(k -> "idle-key".equals(k.path("name").asString())).findFirst().orElseThrow();
+        assertThat(usedRow.path("userName").asString()).isEqualTo("u");
+        assertThat(usedRow.path("requests24h").asLong()).isEqualTo(2);
+        assertThat(usedRow.path("cost24h").decimalValue()).isEqualByComparingTo("4");
+        assertThat(usedRow.path("lastUsedAt").isNull()).isFalse();
+        assertThat(idleRow.path("lastUsedAt").isNull()).isTrue();
+
+        assertThat(json.readTree(admin("GET", "/admin/keys?q=IDLE", null).body())).hasSize(1);
+        assertThat(json.readTree(admin("GET", "/admin/keys?userId=" + userId, null).body())).hasSize(3);
+    }
+
+    @Test
+    void channelTestSendsAProbeAndLeavesNoTraceOrBreakerState() throws Exception {
+        Upstream good = jsonUpstream(200, "{\"choices\":[{\"message\":{\"content\":\"pong\"}}]}");
+        Upstream bad = jsonUpstream(401, "{\"error\":{\"message\":\"invalid key\"}}");
+        long goodId = channel("openai", good, "k1", "gpt-x", Map.of("gpt-x", "gpt-real"), 0);
+        long badId = channel("anthropic", bad, "k2", "claude-x", Map.of(), 0);
+
+        JsonNode ok = json.readTree(admin("POST", "/admin/channels/" + goodId + "/test", "{}").body());
+        assertThat(ok.path("ok").asBoolean()).isTrue();
+        assertThat(ok.path("upstreamModel").asString()).isEqualTo("gpt-real");
+        assertThat(ok.path("message").asString()).contains("pong");
+        assertThat(json.readTree(good.bodies.getFirst()).path("model").asString()).isEqualTo("gpt-real");
+        assertThat(good.headers.getFirst()).containsEntry("authorization", "Bearer k1");
+
+        JsonNode fail = json.readTree(admin("POST", "/admin/channels/" + badId + "/test", "{\"model\":\"claude-x\"}").body());
+        assertThat(fail.path("ok").asBoolean()).isFalse();
+        assertThat(fail.path("status").asInt()).isEqualTo(401);
+        assertThat(json.readTree(bad.bodies.getFirst()).path("max_tokens").asInt()).isEqualTo(1);
+
+        assertThat(requestLogs.count()).isZero();
+        assertThat(admin("GET", "/admin/channels/health", null).body()).doesNotContain("OPEN");
+        assertThat(admin("POST", "/admin/channels/" + goodId + "/test", "{\"model\":\"not-served\"}", ADMIN).statusCode()).isEqualTo(400);
+    }
 }

@@ -35,3 +35,19 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
 export const fmtTime = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false })
 export const fmtUsd = (v: number | string) => '$' + Number(v).toFixed(6).replace(/\.?0+$/, '')
 export const fmtInt = (v: number | string | null) => (v == null ? '-' : Number(v).toLocaleString('en-US'))
+
+/** 「3 分钟前」这样的相对时间，超过一周显示日期。 */
+export function fmtAgo(iso: string | null) {
+  if (!iso) return '从未使用'
+  const s = (Date.now() - new Date(iso).getTime()) / 1000
+  if (s < 60) return '刚刚'
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
+  if (s < 7 * 86400) return `${Math.floor(s / 86400)} 天前`
+  return new Date(iso).toLocaleDateString('zh-CN')
+}
+
+export async function copyText(text: string, what = '已复制') {
+  await navigator.clipboard.writeText(text)
+  ElMessage.success(what)
+}

@@ -1,6 +1,8 @@
 package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.ChannelRequest;
+import com.lynn.gateway.admin.dto.ChannelTestRequest;
+import com.lynn.gateway.admin.dto.ChannelTestResult;
 import com.lynn.gateway.admin.dto.CreatedResponse;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.domain.ChannelSummary;
@@ -19,9 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/admin/channels")
 public class ChannelAdminController {
     private final ChannelAdminService service;
+    private final ChannelTester tester;
 
-    public ChannelAdminController(ChannelAdminService service) {
+    public ChannelAdminController(ChannelAdminService service, ChannelTester tester) {
         this.service = service;
+        this.tester = tester;
     }
 
     @GetMapping
@@ -53,5 +57,11 @@ public class ChannelAdminController {
     @PostMapping("/{id}/reset-breaker")
     public void resetBreaker(@PathVariable long id) {
         service.resetBreaker(id);
+    }
+
+    /** 用渠道配置发一个最小请求，验证 Key 和网络；不计费、不写 trace、不影响熔断。 */
+    @PostMapping("/{id}/test")
+    public ChannelTestResult test(@PathVariable long id, @RequestBody(required = false) ChannelTestRequest req) {
+        return tester.test(id, req == null ? null : req.model());
     }
 }

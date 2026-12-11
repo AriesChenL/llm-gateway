@@ -1,18 +1,21 @@
 package com.lynn.gateway.admin;
 
+import static com.lynn.gateway.repository.RequestLogFilters.apiKeyId;
 import static com.lynn.gateway.repository.RequestLogFilters.channelId;
 import static com.lynn.gateway.repository.RequestLogFilters.createdBefore;
+import static com.lynn.gateway.repository.RequestLogFilters.createdFrom;
 import static com.lynn.gateway.repository.RequestLogFilters.model;
+import static com.lynn.gateway.repository.RequestLogFilters.status;
 import static com.lynn.gateway.repository.RequestLogFilters.traceId;
 import static com.lynn.gateway.repository.RequestLogFilters.userId;
 
+
+import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.ChannelModelStats;
 import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.entity.RequestLogEntity;
 import com.lynn.gateway.repository.RequestLogRepository;
-import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.UUID;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -32,10 +35,14 @@ public class TraceQueryService {
 
     /** 按时间倒序；把上一页最后一行的 createdAt 作为 {@code before} 传入即可取下一页。 */
     @Transactional(readOnly = true)
-    public List<RequestLog> find(UUID trace, Long user, Long channel, String modelName, OffsetDateTime before,
-                                 int limit) {
+    public List<RequestLog> find(LogFilter f, int limit) {
+        if (f.status() != null && !f.status().isBlank() && !f.status().matches("ok|error|\\d{3}")) {
+            throw GatewayException.badRequest("status must be ok, error or a 3-digit status code");
+        }
         Specification<RequestLogEntity> spec = Specification.allOf(
-                traceId(trace), userId(user), channelId(channel), model(modelName), createdBefore(before));
+                traceId(f.traceId()), userId(f.userId()), apiKeyId(f.apiKeyId()), channelId(f.channelId()),
+                model(f.model()), status(f.status()), createdFrom(f.from()), createdBefore(f.to()),
+                createdBefore(f.before()));
         return logs.findBy(spec, q -> q.sortBy(Sort.by(Sort.Direction.DESC, "createdAt"))
                         .limit(Math.clamp(limit, 1, MAX_PAGE)).all())
                 .stream().map(RequestLogEntity::toLog).toList();

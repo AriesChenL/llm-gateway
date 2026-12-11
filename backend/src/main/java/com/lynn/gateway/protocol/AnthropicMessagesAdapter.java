@@ -30,11 +30,18 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public ObjectNode probeBody(String upstreamModel) {
+        ObjectNode body = JsonNodeFactory.instance.objectNode().put("model", upstreamModel).put("max_tokens", 1);
+        body.putArray("messages").addObject().put("role", "user").put("content", "ping");
+        return body;
+    }
+
+    @Override
     public void applyUpstreamHeaders(HttpRequest.Builder upstream, String upstreamKey, HttpServletRequest client) {
         upstream.header("x-api-key", upstreamKey);
-        String version = client.getHeader("anthropic-version");
+        String version = client == null ? null : client.getHeader("anthropic-version");
         upstream.header("anthropic-version", version != null ? version : DEFAULT_VERSION);
-        String beta = client.getHeader("anthropic-beta");
+        String beta = client == null ? null : client.getHeader("anthropic-beta");
         if (beta != null) upstream.header("anthropic-beta", beta);
     }
 
