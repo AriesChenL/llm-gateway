@@ -47,6 +47,7 @@ import {
 import Money from '../components/Money.vue'
 import PlaygroundInspector from '../components/PlaygroundInspector.vue'
 import PlaygroundTurnCard from '../components/PlaygroundTurnCard.vue'
+import SmoothCollapse from '../components/SmoothCollapse.vue'
 
 const router = useRouter()
 
@@ -751,100 +752,102 @@ function goChannels() {
             </div>
           </div>
 
-          <!-- 折叠高级参数区 -->
-          <div v-if="advancedOpen" class="advanced-box">
-            <div class="sys-field">
-              <div class="field-head">
-                <label class="field-label">System Prompt</label>
-                <button type="button" class="link-btn" @click="applyLongCacheTemplate">
-                  <PhFlask :size="12" />填入长上下文缓存测试模板（&gt; 1,200 tokens）
-                </button>
-              </div>
-              <el-input
-                v-model="systemPrompt"
-                type="textarea"
-                :rows="3"
-                resize="vertical"
-                placeholder="可选：填写系统指令；建议填入 > 1,024 tokens 长前缀以实测 Prompt Caching 命中"
-              />
-            </div>
-
-            <div class="param-grid">
-              <div class="param-item">
+          <!-- 折叠高级参数区（SmoothCollapse 零抖动平滑折叠） -->
+          <SmoothCollapse :open="advancedOpen">
+            <div class="advanced-box">
+              <div class="sys-field">
                 <div class="field-head">
-                  <label class="field-label">Temperature</label>
-                  <button v-if="temperature !== null" type="button" class="link-btn muted-link" @click="temperature = null">
-                    恢复默认
+                  <label class="field-label">System Prompt</label>
+                  <button type="button" class="link-btn" @click="applyLongCacheTemplate">
+                    <PhFlask :size="12" />填入长上下文缓存测试模板（&gt; 1,200 tokens）
                   </button>
                 </div>
-                <div class="temp-row">
-                  <el-slider
-                    :model-value="temperature ?? 1"
-                    :min="0"
-                    :max="2"
-                    :step="0.1"
-                    :show-tooltip="false"
-                    @update:model-value="(v: number | number[]) => { temperature = Array.isArray(v) ? v[0] : v }"
-                  />
-                  <el-input-number
-                    v-model="temperature"
-                    :min="0"
-                    :max="2"
-                    :step="0.1"
-                    :precision="1"
-                    :controls="false"
-                    size="small"
-                    placeholder="默认"
-                    class="temp-num"
-                  />
-                </div>
-              </div>
-
-              <div class="param-item">
-                <div class="field-head">
-                  <label class="field-label">Max Tokens</label>
-                  <button v-if="maxTokens !== null" type="button" class="link-btn muted-link" @click="maxTokens = null">
-                    恢复默认
-                  </button>
-                </div>
-                <el-input-number
-                  v-model="maxTokens"
-                  :min="1"
-                  :max="128000"
-                  :step="256"
-                  :controls="false"
-                  size="small"
-                  placeholder="留空使用模型默认"
-                  class="max-tok-input"
+                <el-input
+                  v-model="systemPrompt"
+                  type="textarea"
+                  :rows="3"
+                  resize="vertical"
+                  placeholder="可选：填写系统指令；建议填入 > 1,024 tokens 长前缀以实测 Prompt Caching 命中"
                 />
               </div>
 
-              <div class="param-item">
-                <div class="field-head">
-                  <label class="field-label">Prompt Caching 断点</label>
-                </div>
-                <el-tooltip
-                  :disabled="ingressProtocol === 'anthropic'"
-                  content="OpenAI Chat / Responses 与 DeepSeek / Gemini 由上游自动执行前缀缓存，无需手动注入 cache_control 断点；切换至 Anthropic Messages 协议后可控制断点注入"
-                  placement="top"
-                >
-                  <div class="cache-switch-row" :class="{ disabled: ingressProtocol !== 'anthropic' }">
-                    <el-switch
-                      v-model="enablePromptCaching"
-                      size="small"
-                      :disabled="ingressProtocol !== 'anthropic'"
-                    />
-                    <span class="cache-switch-text">
-                      <template v-if="ingressProtocol === 'anthropic'">
-                        自动注入 <code class="mono">cache_control</code>
-                      </template>
-                      <template v-else>上游自动前缀缓存</template>
-                    </span>
+              <div class="param-grid">
+                <div class="param-item">
+                  <div class="field-head">
+                    <label class="field-label">Temperature</label>
+                    <button v-if="temperature !== null" type="button" class="link-btn muted-link" @click="temperature = null">
+                      恢复默认
+                    </button>
                   </div>
-                </el-tooltip>
+                  <div class="temp-row">
+                    <el-slider
+                      :model-value="temperature ?? 1"
+                      :min="0"
+                      :max="2"
+                      :step="0.1"
+                      :show-tooltip="false"
+                      @update:model-value="(v: number | number[]) => { temperature = Array.isArray(v) ? v[0] : v }"
+                    />
+                    <el-input-number
+                      v-model="temperature"
+                      :min="0"
+                      :max="2"
+                      :step="0.1"
+                      :precision="1"
+                      :controls="false"
+                      size="small"
+                      placeholder="默认"
+                      class="temp-num"
+                    />
+                  </div>
+                </div>
+
+                <div class="param-item">
+                  <div class="field-head">
+                    <label class="field-label">Max Tokens</label>
+                    <button v-if="maxTokens !== null" type="button" class="link-btn muted-link" @click="maxTokens = null">
+                      恢复默认
+                    </button>
+                  </div>
+                  <el-input-number
+                    v-model="maxTokens"
+                    :min="1"
+                    :max="128000"
+                    :step="256"
+                    :controls="false"
+                    size="small"
+                    placeholder="留空使用模型默认"
+                    class="max-tok-input"
+                  />
+                </div>
+
+                <div class="param-item">
+                  <div class="field-head">
+                    <label class="field-label">Prompt Caching 断点</label>
+                  </div>
+                  <el-tooltip
+                    :disabled="ingressProtocol === 'anthropic'"
+                    content="OpenAI Chat / Responses 与 DeepSeek / Gemini 由上游自动执行前缀缓存，无需手动注入 cache_control 断点；切换至 Anthropic Messages 协议后可控制断点注入"
+                    placement="top"
+                  >
+                    <div class="cache-switch-row" :class="{ disabled: ingressProtocol !== 'anthropic' }">
+                      <el-switch
+                        v-model="enablePromptCaching"
+                        size="small"
+                        :disabled="ingressProtocol !== 'anthropic'"
+                      />
+                      <span class="cache-switch-text">
+                        <template v-if="ingressProtocol === 'anthropic'">
+                          自动注入 <code class="mono">cache_control</code>
+                        </template>
+                        <template v-else>上游自动前缀缓存</template>
+                      </span>
+                    </div>
+                  </el-tooltip>
+                </div>
               </div>
             </div>
-          </div>
+          </SmoothCollapse>
 
           <!-- 会话累计汇总微条 -->
           <div v-if="turns.length >= 1" class="session-strip">
@@ -877,7 +880,7 @@ function goChannels() {
                   v-for="card in QUICK_PROMPTS"
                   :key="card.id"
                   type="button"
-                  class="prompt-card glass-l2"
+                  class="prompt-card"
                   @click="applyQuickPrompt(card)"
                 >
                   <span class="card-head">
@@ -989,21 +992,21 @@ function goChannels() {
 
 <style scoped>
 .playground {
-  height: calc(100dvh - 104px);
-  min-height: 580px;
+  height: calc(100dvh - 188px);
+  min-height: 540px;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
 .turn-pill {
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 9999px;
   font-size: 11px;
-  font-weight: 600;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  font-weight: 500;
+  color: var(--text-primary);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
 }
 
 .workbench {
@@ -1011,17 +1014,11 @@ function goChannels() {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(400px, 38%, 680px);
-  gap: 14px;
+  gap: 16px;
 }
 
 .workbench.single-col {
   grid-template-columns: minmax(0, 1fr);
-}
-
-@media (min-width: 1680px) {
-  .workbench {
-    gap: 16px;
-  }
 }
 
 .chat-pane,
@@ -1031,10 +1028,11 @@ function goChannels() {
   height: 100%;
   min-height: 0;
   min-width: 0;
-  /* Playground 高频流式更新区禁用整栏 backdrop-filter，避免每帧 DOM 变更触发全屏磨砂合成层重绘 */
-  background: var(--glass-l2-bg);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+  /* 纯白/深墨实色扁平双栏，严守零 backdrop-filter 60fps 性能红线 */
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-card);
   contain: layout style paint;
 }
 
@@ -1050,7 +1048,12 @@ function goChannels() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 10px 12px;
+  padding: 12px 20px;
+}
+
+.config-row :deep(.el-select__wrapper) {
+  min-height: 34px;
+  height: 34px;
 }
 
 .model-select {
@@ -1060,7 +1063,7 @@ function goChannels() {
 }
 .model-select :deep(.el-select__selected-item) {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .proto-select {
@@ -1086,19 +1089,19 @@ function goChannels() {
   white-space: nowrap;
 }
 .opt-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   flex: none;
 }
 .opt-tags {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: none;
 }
 .proxy-ico { color: var(--accent); }
 .opt-unavail {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--warn-text);
 }
 
@@ -1106,7 +1109,7 @@ function goChannels() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
   cursor: pointer;
@@ -1125,33 +1128,41 @@ function goChannels() {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-default);
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
+  box-shadow: var(--shadow-control);
+  font-family: inherit;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+  transition: background-color 140ms var(--ease-standard),
+              border-color 140ms var(--ease-standard),
+              color 140ms var(--ease-standard),
+              transform var(--dur-instant) var(--ease-standard);
+}
+.tool-btn:not(:disabled):active {
+  transform: scale(0.975);
 }
 .tool-btn.icon-only {
-  width: 30px;
+  width: 34px;
   padding: 0;
   justify-content: center;
 }
 .tool-btn:hover:not(:disabled) {
   border-color: var(--border-strong);
   color: var(--text-primary);
-  background: var(--surface-input-hover);
+  background: var(--surface-card-nested);
 }
 .tool-btn.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+  color: var(--primary-ink);
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  box-shadow: none;
 }
 .tool-btn:disabled {
   opacity: 0.42;
@@ -1161,17 +1172,17 @@ function goChannels() {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--brand-accent);
 }
 
 /* 高级参数折叠面板 */
 .advanced-box {
-  padding: 10px 14px 12px;
+  padding: 12px 20px 14px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .field-head {
@@ -1179,11 +1190,11 @@ function goChannels() {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
 }
 .field-label {
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-secondary);
 }
 
@@ -1195,8 +1206,8 @@ function goChannels() {
   padding: 0;
   background: transparent;
   color: var(--accent);
-  font: inherit;
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1229,18 +1240,18 @@ function goChannels() {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
+  height: 30px;
   padding: 0 10px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
   background: var(--surface-input);
 }
 .cache-switch-row.disabled {
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   color: var(--text-tertiary);
 }
 .cache-switch-text {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -1253,10 +1264,10 @@ function goChannels() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 7px 14px;
+  padding: 8px 20px;
   border-top: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--accent) 3.5%, transparent);
-  font-size: 11.5px;
+  background: var(--surface-card-nested);
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .session-strip b { color: var(--text-primary); font-weight: 600; }
@@ -1268,15 +1279,14 @@ function goChannels() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 18px;
+  padding: 18px 20px;
   contain: content;
   overflow-anchor: none;
   will-change: scroll-position;
 }
 
 .stream-inner {
-  max-width: 840px;
-  margin-inline: auto;
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -1284,7 +1294,7 @@ function goChannels() {
 
 /* 空对话态 */
 .empty-chat {
-  padding: 36px 12px 16px;
+  padding: 40px 12px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1293,34 +1303,34 @@ function goChannels() {
 .empty-badge {
   width: 52px;
   height: 52px;
-  border-radius: var(--r-panel);
+  border-radius: 14px;
   display: grid;
   place-items: center;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  margin-bottom: 14px;
+  color: var(--primary-ink);
+  background: var(--primary-bg);
+  margin-bottom: 16px;
 }
 .empty-chat h2 {
   margin: 0 0 8px;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 .empty-chat > p {
-  margin: 0 0 22px;
+  margin: 0 0 24px;
   max-width: 540px;
-  font-size: 13px;
-  line-height: 1.65;
+  font-size: 14px;
+  line-height: 1.6;
   color: var(--text-secondary);
 }
 
 .prompt-cards {
   width: 100%;
+  max-width: 1040px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
   text-align: left;
 }
 @media (max-width: 780px) {
@@ -1330,20 +1340,22 @@ function goChannels() {
 }
 
 .prompt-card {
-  padding: 13px 14px;
+  padding: 14px 16px;
   border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card-nested);
   cursor: pointer;
-  font: inherit;
+  font-family: inherit;
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  transition: border-color 140ms var(--ease-quick), transform 140ms var(--ease-quick), background-color 140ms var(--ease-quick);
+  gap: 8px;
+  transition: border-color 140ms var(--ease-quick), background-color 140ms var(--ease-quick), box-shadow 140ms var(--ease-quick);
 }
 .prompt-card:hover {
-  border-color: var(--accent-border);
-  background: var(--surface-input-hover);
-  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-control);
 }
 .card-head {
   display: flex;
@@ -1351,50 +1363,50 @@ function goChannels() {
   gap: 8px;
 }
 .card-ico {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-sm);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--text-primary);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
   flex: none;
 }
 .card-title {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--text-primary);
 }
 .card-desc {
   display: block;
   margin: 0;
   font-size: 12px;
-  line-height: 1.55;
-  color: var(--text-secondary);
+  line-height: 1.5;
+  color: var(--text-tertiary);
 }
 
-/* ---------- 底部多行输入区 ---------- */
+/* ---------- 底部多行输入区（与顶部工具栏统一 20px 左右边界，取消窄 max-width 割裂感） ---------- */
 
 .composer-wrap {
   flex: none;
-  padding: 10px 14px 12px;
+  padding: 16px 20px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
 }
 
 .composer-box {
-  max-width: 840px;
-  margin-inline: auto;
+  width: 100%;
+  box-sizing: border-box;
   border-radius: var(--r-lg);
   border: 1px solid var(--border-default);
   background: var(--surface-input);
-  padding: 10px 12px 8px;
-  transition: border-color 120ms var(--ease-quick), box-shadow 120ms var(--ease-quick), background-color 120ms var(--ease-quick);
+  padding: 12px 14px 10px;
+  transition: border-color 140ms var(--ease-standard), box-shadow 140ms var(--ease-standard);
 }
 .composer-box:focus-within {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
   box-shadow: var(--accent-ring);
-  background: var(--surface-input-hover);
 }
 
 .composer-input {
@@ -1408,8 +1420,8 @@ function goChannels() {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.6;
   box-sizing: border-box;
 }
 .composer-input::placeholder {
@@ -1418,7 +1430,7 @@ function goChannels() {
 
 .composer-foot {
   margin-top: 8px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1439,14 +1451,14 @@ function goChannels() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--r-sm);
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
   border: 1px solid var(--border-default);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1455,13 +1467,13 @@ function goChannels() {
   color: var(--text-primary);
 }
 .sys-chip.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+  color: var(--primary-ink);
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
 }
 
 .param-summary {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;

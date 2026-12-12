@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { PhPlus, PhInfo, PhArrowCounterClockwise, PhFloppyDisk } from '@phosphor-icons/vue'
@@ -9,13 +9,13 @@ import { fmtDurationHuman } from '../utils/format'
 import { toast, confirmDanger } from '../notify'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import DurationInput from '../components/DurationInput.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
 
-/** 时长都是秒，和后端 /admin/breaker 一致。 */
 interface Toggle { enabled: boolean; openSeconds: number }
 interface Settings {
   windowSize: number; minimumCalls: number; failureRateThreshold: number; openSeconds: number; halfOpenCalls: number
@@ -32,6 +32,8 @@ const COMMON_CODES = [429, 500, 502, 503, 504, 529]
 
 const route = useRoute()
 const router = useRouter()
+const activeTab = ref<'all' | 'base' | 'rules'>('all')
+const breakerTabsRef = ref<HTMLElement | null>(null)
 const loading = ref(true)
 const saving = ref(false)
 const usingDefaults = ref(true)
@@ -40,6 +42,18 @@ const form = ref<Settings>()
 const rules = ref<Rule[]>([])
 const { page, pageSize, total: rulesTotal, pagedRows: pagedRules, pageSizes } = useClientPagination(rules)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('breaker-rules')
+const {
+  style: tabBarStyle,
+  ready: tabBarReady,
+  visible: tabBarVisible,
+  update: updateTabBar,
+} = useSlidingIndicator({
+  container: breakerTabsRef,
+  activeKey: activeTab,
+  activeSelector: '.underline-tab.active',
+  axis: 'x',
+})
+watch(() => rules.value.length, () => { nextTick(updateTabBar) })
 
 const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(saved.value))
 const minCallsTooMany = computed(() => !!form.value && form.value.minimumCalls > form.value.windowSize)
@@ -66,7 +80,6 @@ async function load() {
 
 onMounted(async () => {
   await load()
-  // 命令面板「新增熔断规则」带过来的
   if (route.query.action === 'new') {
     router.replace({ query: {} })
     openCreate()
@@ -125,7 +138,6 @@ function openEdit(r: Rule) {
   ruleFormRef.value?.clearValidate()
 }
 
-/** 多选框里手敲的状态码是字符串，转成数字。 */
 function onCodesChange(v: (number | string)[]) {
   ruleForm.value.statusCodes = [...new Set(v.map(Number))].sort((a, b) => a - b)
 }
@@ -166,25 +178,48 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 <template>
   <div class="breaker">
     <Teleport to="#page-actions" defer>
-      <el-button v-if="!usingDefaults" @click="restoreDefaults"><PhArrowCounterClockwise :size="14" />恢复默认</el-button>
+      <el-button v-if="!usingDefaults" @click="restoreDefaults"><PhArrowCounterClockwise :size="15" />恢复默认</el-button>
       <el-button type="primary" :disabled="!dirty || minCallsTooMany" :loading="saving" @click="save">
-        <PhFloppyDisk :size="14" />保存配置
+        <PhFloppyDisk :size="15" />保存配置
       </el-button>
     </Teleport>
 
-    <div class="info-strip glass-l2">
-      <PhInfo :size="14" />
+    <div ref="breakerTabsRef" class="breaker-tabs underline-tabs has-sliding-bar" role="tablist" aria-label="熔断策略视图">
+      <button type="button" role="tab" :aria-selected="activeTab === 'all'" class="underline-tab" :class="{ active: activeTab === 'all' }" @click="activeTab = 'all'">
+        全部策略
+      </button>
+      <button type="button" role="tab" :aria-selected="activeTab === 'base'" class="underline-tab" :class="{ active: activeTab === 'base' }" @click="activeTab = 'base'">
+        错误率与内置规则
+      </button>
+      <button type="button" role="tab" :aria-selected="activeTab === 'rules'" class="underline-tab" :class="{ active: activeTab === 'rules' }" @click="activeTab = 'rules'">
+        自定义规则
+        <span class="tab-count num">{{ rules.length }}</span>
+      </button>
+      <span
+        v-show="tabBarVisible"
+        class="underline-tabs__bar"
+        :class="{ 'is-ready': tabBarReady }"
+        :style="tabBarStyle"
+        aria-hidden="true"
+      />
+    </div>
+
+    <div class="notice-banner surface-card">
+      <PhInfo :size="15" />
       <span>保存后立即生效，不用重启。改了错误率相关的参数，错误率统计会重新开始；正在熔断的渠道会熔断到原定时间。</span>
       <StatusBadge v-if="usingDefaults" kind="info" label="当前为部署默认值" class="src" />
     </div>
 
     <TableSkeleton v-if="loading && !form" :cols="3" :rows="5" />
-    <template v-else-if="form">
-      <section class="panel">
-        <header class="panel-head">
-          <h2 class="section-title">按错误率熔断</h2>
-          <span class="hint">连不上、超时、断流、401 / 403 / 429 / 5xx 算渠道出错；400、404 这类调用方的问题不算</span>
-        </header>
+    <Transition v-else-if="form" name="tab-panel" mode="out-in">
+      <div :key="activeTab" class="breaker-tab-pane">
+        <section v-if="activeTab === 'all' || activeTab === 'base'" class="panel">
+        <div class="panel-toolbar">
+          <div class="toolbar-title">
+            <h2>按错误率熔断</h2>
+            <span class="toolbar-count">连不上、超时、断流、401 / 403 / 429 / 5xx 算渠道出错；400、404 等调用方问题不算</span>
+          </div>
+        </div>
         <div class="rate-grid">
           <label>统计最近<el-input-number v-model="form.windowSize" :min="1" :max="1000" controls-position="right" aria-label="统计窗口" />次调用</label>
           <label :class="{ bad: minCallsTooMany }">至少有<el-input-number v-model="form.minimumCalls" :min="1" :max="1000" controls-position="right" aria-label="最少调用次数" />次调用才开始判断</label>
@@ -200,11 +235,13 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
         </p>
       </section>
 
-      <section class="panel">
-        <header class="panel-head">
-          <h2 class="section-title">内置规则</h2>
-          <span class="hint">命中后立刻熔断，不等错误率累积</span>
-        </header>
+      <section v-if="activeTab === 'all' || activeTab === 'base'" class="panel">
+        <div class="panel-toolbar">
+          <div class="toolbar-title">
+            <h2>内置规则</h2>
+            <span class="toolbar-count">命中后立刻熔断，不等错误率累积</span>
+          </div>
+        </div>
         <ul class="builtins">
           <li v-for="b in BUILT_IN" :key="b.key" :class="{ off: !form[b.key].enabled }">
             <el-switch v-model="form[b.key].enabled" :aria-label="b.name" />
@@ -214,24 +251,28 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
         </ul>
       </section>
 
-      <section class="panel">
-        <header class="panel-head">
-          <h2 class="section-title">自定义规则</h2>
-          <span class="hint">上游返回指定状态码、或错误内容包含关键词时熔断；改动立即生效，不用点上方的保存</span>
-          <el-button size="small" class="add" @click="openCreate"><PhPlus :size="13" />添加规则</el-button>
-        </header>
+      <section v-if="activeTab === 'all' || activeTab === 'rules'" class="panel">
+        <div class="panel-toolbar">
+          <div class="toolbar-title">
+            <h2>自定义规则</h2>
+            <span class="toolbar-count num">共 {{ rules.length }} 条 · 改动立即生效，不用点上方保存</span>
+          </div>
+          <div class="toolbar-right">
+            <el-button size="small" @click="openCreate"><PhPlus :size="13" />添加规则</el-button>
+          </div>
+        </div>
         <EmptyState v-if="!rules.length" title="还没有自定义规则"
           description="比如：上游返回 529，或错误里出现 overloaded 时熔断 5 分钟。上游出了新的错误格式时，在这里加一条就行。">
-          <el-button type="primary" @click="openCreate"><PhPlus :size="13" />添加规则</el-button>
+          <el-button type="primary" @click="openCreate"><PhPlus :size="14" />添加规则</el-button>
         </EmptyState>
         <el-table v-else :data="pagedRules" border :fit="true" :row-class-name="rowClass"
           :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
           @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-          <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="76" align="center" header-align="center">
+          <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="78" align="center" header-align="center">
             <template #default="{ row }"><el-switch :model-value="row.enabled" :aria-label="'启用 ' + row.name" @change="(v: boolean) => toggleRule(row, v)" /></template>
           </el-table-column>
           <el-table-column column-key="name" label="名称" :width="colWidth('name')" min-width="184" show-overflow-tooltip>
-            <template #default="{ row }"><b class="cell-ellipsis">{{ row.name }}</b></template>
+            <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.name }}</span></template>
           </el-table-column>
           <el-table-column column-key="conditions" label="条件" :width="colWidth('conditions')" min-width="350">
             <template #default="{ row }">
@@ -247,11 +288,11 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
           <el-table-column column-key="openSeconds" label="熔断时长" :width="colWidth('openSeconds')" min-width="126" align="right" header-align="right">
             <template #default="{ row }"><span class="num nowrap">{{ fmtDurationHuman(row.openSeconds) }}</span></template>
           </el-table-column>
-          <el-table-column column-key="actions" label="操作" width="116" align="right" header-align="right" fixed="right" :resizable="false">
+          <el-table-column column-key="actions" label="操作" width="148" align="right" header-align="right" fixed="right" :resizable="false">
             <template #default="{ row }">
               <div class="table-ops">
-                <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-                <el-button link type="danger" @click="removeRule(row)">删除</el-button>
+                <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
+                <button type="button" class="op-btn danger" @click="removeRule(row)">删除</button>
               </div>
             </template>
           </el-table-column>
@@ -264,7 +305,8 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
           :loading="loading"
         />
       </section>
-    </template>
+      </div>
+    </Transition>
 
     <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '添加熔断规则' : '编辑熔断规则'" width="500px">
       <el-form ref="ruleFormRef" :model="ruleForm" :rules="ruleRules" label-width="88px" @submit.prevent>
@@ -298,33 +340,81 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 </template>
 
 <style scoped>
-.breaker { display: flex; flex-direction: column; gap: 14px; }
-.info-strip { border-radius: var(--r-panel); }
-.info-strip .src { margin-left: auto; flex: none; }
-.panel-head { display: flex; align-items: baseline; gap: 12px; padding: 14px 16px 10px; border-bottom: 1px solid var(--border-subtle); }
-.panel-head .section-title { margin: 0; }
-.panel-head .hint { font-size: 12px; color: var(--text-tertiary); }
-.panel-head .add { margin-left: auto; align-self: center; }
-.rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px 24px; padding: 16px; max-width: 1120px; box-sizing: border-box; }
-.rate-grid label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
-.rate-grid label.bad :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--err-solid) inset; }
+.breaker { display: flex; flex-direction: column; gap: 16px; }
+.breaker-tab-pane { display: flex; flex-direction: column; gap: 16px; }
+.breaker-tabs { margin-top: -4px; }
+.tab-count {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: var(--surface-recessed);
+  color: var(--text-tertiary);
+}
+.underline-tab.active .tab-count {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.notice-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.notice-banner svg { color: var(--text-tertiary); flex: none; }
+.notice-banner .src { margin-left: auto; flex: none; }
+
+.primary-cell {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.rate-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 14px 24px;
+  padding: 20px;
+  max-width: 1120px;
+  box-sizing: border-box;
+}
+.rate-grid label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.rate-grid label.bad :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--err-dot) inset; }
 .rate-grid :deep(.el-input-number) { width: 104px; }
-.summary, .err { margin: 0; padding: 0 16px 16px; font-size: 12.5px; max-width: 1120px; box-sizing: border-box; }
+.summary, .err { margin: 0; padding: 0 20px 20px; font-size: 13px; max-width: 1120px; box-sizing: border-box; }
 .summary { color: var(--text-secondary); }
 .summary b { color: var(--text-primary); font-family: var(--font-mono); font-weight: 600; }
 .err { color: var(--err-text); }
+
 .builtins { list-style: none; margin: 0; padding: 4px 0; max-width: 1120px; box-sizing: border-box; }
-.builtins li { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
+.builtins li { display: flex; align-items: center; gap: 14px; padding: 14px 20px; }
 .builtins li + li { border-top: 1px solid var(--border-subtle); }
-.builtins .desc { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.builtins .desc { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.builtins .desc b { font-size: 14px; font-weight: 500; color: var(--text-primary); }
 .builtins .desc span { font-size: 12px; color: var(--text-tertiary); }
-.builtins .dur { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-secondary); }
+.builtins .dur { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
 .builtins li.off .desc { opacity: 0.55; }
-.cond { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+.cond { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .cond .k { font-size: 12px; color: var(--text-tertiary); margin-right: 2px; }
 .cond .and { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0 4px; }
-.chip { font-size: 11.5px; padding: 2px 7px; border-radius: var(--r-sm); background: var(--surface-recessed); border: 1px solid var(--border-subtle); }
+.chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+}
 .nowrap { white-space: nowrap; }
-.form-hint { font-size: 11.5px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
+.form-hint { font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
 .mono-input :deep(.el-input__inner) { font-family: var(--font-mono); }
 </style>

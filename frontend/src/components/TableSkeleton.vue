@@ -13,7 +13,7 @@ const widths = [70, 55, 85, 40, 60, 75, 50]
 </template>
 
 <style scoped>
-.skeleton { padding: 6px 14px; }
-.row { display: grid; grid-template-columns: repeat(v-bind(cols), 1fr); gap: 20px; padding: 13px 0; border-bottom: 1px solid var(--border-subtle); }
+.skeleton { padding: 8px 20px; }
+.row { display: grid; grid-template-columns: repeat(v-bind(cols), 1fr); gap: 20px; padding: 16px 0; border-bottom: 1px solid var(--border-subtle); }
 .row:last-child { border-bottom: 0; }
 </style>

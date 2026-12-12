@@ -5,12 +5,20 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <style>
+      html { background: #F6F7F9; }
+      html.dark { background: #0B0D11; }
+    </style>
     <script>
       (() => {
         try {
           const saved = localStorage.getItem('llmgw-theme')
           const dark = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-          document.documentElement.classList.toggle('dark', dark)
+          const root = document.documentElement
+          root.classList.toggle('dark', dark)
+          if (localStorage.getItem('llmgw-sidebar-collapsed') === '1') {
+            root.classList.add('sidebar-collapsed')
+          }
         } catch {}
       })()
     </script>

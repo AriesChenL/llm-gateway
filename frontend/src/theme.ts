@@ -21,16 +21,21 @@ const resolveDark = (pref: ThemePreference) => (pref === 'system' ? media.matche
 export const themePreference = ref<ThemePreference>(readSaved())
 export const isDark = ref<boolean>(resolveDark(themePreference.value))
 
-/** 应用主题到 html.dark；手动切换时加 1 帧无过渡保护类，避免多块玻璃面板异步闪烁。 */
-function apply(disableTransition = false) {
+let transitionTimer: ReturnType<typeof setTimeout> | undefined
+
+/** 应用主题到 html.dark；切换时短时挂载 .theme-transition（220ms 后移除）实现宏观表层柔切。 */
+function apply(animate = false) {
   const dark = resolveDark(themePreference.value)
   const root = document.documentElement
-  if (disableTransition) {
-    root.classList.add('theme-switching')
+  if (animate) {
+    if (transitionTimer !== undefined) clearTimeout(transitionTimer)
+    root.classList.add('theme-transition')
     isDark.value = dark
     root.classList.toggle('dark', dark)
-    void root.offsetWidth
-    requestAnimationFrame(() => root.classList.remove('theme-switching'))
+    transitionTimer = setTimeout(() => {
+      root.classList.remove('theme-transition')
+      transitionTimer = undefined
+    }, 220)
     return
   }
   isDark.value = dark

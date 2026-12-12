@@ -14,6 +14,8 @@ import {
   PhWarning,
 } from '@phosphor-icons/vue'
 import type { LengthTier, LengthTierMode, PricingRules, TimeWindowMode, TimeWindowRule } from '../api'
+import SegmentedControl from './SegmentedControl.vue'
+import SmoothCollapse from './SmoothCollapse.vue'
 import {
   ALL_ISO_WEEKDAYS,
   COMMON_TIME_ZONES,
@@ -79,6 +81,16 @@ const PRICE_FIELDS = [
 ] as const
 
 const MULTIPLIER_SHORTCUTS = [0.25, 0.5, 0.75] as const
+
+const LENGTH_TIER_MODE_OPTIONS = [
+  { value: 'whole', label: '全量按档' },
+  { value: 'progressive', label: '超额累进' },
+] as const
+
+const TIME_WINDOW_MODE_OPTIONS = [
+  { value: 'multiplier', label: '折扣倍率' },
+  { value: 'override', label: '覆盖单价' },
+] as const
 
 const emit = defineEmits<{
   'expanded-change': [expanded: boolean]
@@ -644,14 +656,17 @@ defineExpose({ load, validate, getPayload })
         <el-switch v-model="lengthTierEnabled" @change="onToggleLengthTiers(lengthTierEnabled)" />
       </div>
 
-      <div v-if="lengthTierEnabled" class="enh-body">
-        <div class="sub-toolbar">
-          <div class="mode-wrap">
-            <el-radio-group v-model="lengthTierMode" class="segmented seg-sm">
-              <el-radio-button value="whole">全量按档</el-radio-button>
-              <el-radio-button value="progressive">超额累进</el-radio-button>
-            </el-radio-group>
-            <el-tooltip placement="top" :show-after="120" max-width="320">
+      <SmoothCollapse :open="lengthTierEnabled">
+        <div class="enh-body">
+          <div class="sub-toolbar">
+            <div class="mode-wrap">
+              <SegmentedControl
+                v-model="lengthTierMode"
+                :options="LENGTH_TIER_MODE_OPTIONS"
+                size="sm"
+                aria-label="阶梯计费方式"
+              />
+              <el-tooltip placement="top" :show-after="120" max-width="320">
               <template #content>
                 <div class="tip-lines">
                   <div><b>全量按档（默认）</b>：按总 Prompt Token（输入+缓存读+缓存写）命中档位，整次请求全部 Token 按该档计费（Gemini / Claude 常见规则）。</div>
@@ -726,7 +741,8 @@ defineExpose({ load, validate, getPayload })
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      </SmoothCollapse>
     </div>
 
     <!-- 增强卡 B · 分时峰谷定价 -->
@@ -742,7 +758,8 @@ defineExpose({ load, validate, getPayload })
         <el-switch v-model="timeWindowEnabled" @change="onToggleTimeWindows(timeWindowEnabled)" />
       </div>
 
-      <div v-if="timeWindowEnabled" class="enh-body">
+      <SmoothCollapse :open="timeWindowEnabled">
+        <div class="enh-body">
         <div class="sub-toolbar">
           <div class="tz-wrap">
             <span class="tz-label"><PhClock :size="13" />基准时区</span>
@@ -809,10 +826,12 @@ defineExpose({ load, validate, getPayload })
 
             <!-- 第二行：折扣倍率 vs 覆盖单价 -->
             <div class="win-row-mode">
-              <el-radio-group v-model="w.mode" class="segmented seg-sm">
-                <el-radio-button value="multiplier">折扣倍率</el-radio-button>
-                <el-radio-button value="override">覆盖单价</el-radio-button>
-              </el-radio-group>
+              <SegmentedControl
+                v-model="w.mode"
+                :options="TIME_WINDOW_MODE_OPTIONS"
+                size="sm"
+                aria-label="峰谷定价方式"
+              />
 
               <template v-if="w.mode === 'multiplier'">
                 <div class="mult-controls">
@@ -861,14 +880,15 @@ defineExpose({ load, validate, getPayload })
           <PhInfo :size="13" />
           <span>叠加顺序：先按总 Prompt Token 长度计算阶梯单价，再叠加列表中首个命中的分时峰谷规则。</span>
         </div>
-      </div>
+        </div>
+      </SmoothCollapse>
     </div>
 
     <!-- 底部折叠「计费试算」卡 -->
     <div class="sim-card" :class="{ 'is-open': simulatorOpen }">
-      <button type="button" class="sim-toggle" @click="simulatorOpen = !simulatorOpen">
+      <button type="button" class="sim-toggle" :aria-expanded="simulatorOpen" @click="simulatorOpen = !simulatorOpen">
         <span class="sim-toggle-left">
-          <component :is="simulatorOpen ? PhCaretDown : PhCaretRight" :size="13" weight="bold" class="sim-caret" />
+          <PhCaretRight :size="13" weight="bold" class="sim-caret collapse-caret" :class="{ 'is-open': simulatorOpen }" />
           <PhCalculator :size="14" class="sim-icon" />
           <span class="sim-title">计费试算</span>
           <span class="sim-sub">实时验证当前规则单次费用（与后端计费引擎同口径）</span>
@@ -876,7 +896,8 @@ defineExpose({ load, validate, getPayload })
         <span class="sim-mini-total mono">{{ formatUsdCost(simResult.totalUsd) }}</span>
       </button>
 
-      <div v-if="simulatorOpen" class="sim-body">
+      <SmoothCollapse :open="simulatorOpen">
+        <div class="sim-body">
         <div class="sim-inputs">
           <div class="sim-col">
             <div class="sim-lbl-row">
@@ -1005,7 +1026,8 @@ defineExpose({ load, validate, getPayload })
             </div>
           </div>
         </div>
-      </div>
+        </div>
+      </SmoothCollapse>
     </div>
   </div>
 </template>
@@ -1014,7 +1036,7 @@ defineExpose({ load, validate, getPayload })
 .pricing-editor {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   margin-top: 2px;
 }
@@ -1031,38 +1053,39 @@ defineExpose({ load, validate, getPayload })
   gap: 8px;
 }
 .topbar-title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
 }
 .unit-pill {
   font-size: 11px;
-  padding: 2px 7px;
+  font-weight: 500;
+  padding: 2px 8px;
   border-radius: 9999px;
   background: var(--surface-recessed);
   border: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
 }
 .preset-btn {
-  height: 28px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 11px;
   font-size: 12px;
 }
-.preset-icon { color: var(--accent); }
+.preset-icon { color: var(--text-primary); }
 .preset-item {
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 2px 0;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 .preset-item-title {
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text-primary);
 }
 .preset-item-desc {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
@@ -1071,40 +1094,41 @@ defineExpose({ load, validate, getPayload })
   width: 100%;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px 12px;
-  padding: 12px;
+  gap: 12px 14px;
+  padding: 14px;
   border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
   box-sizing: border-box;
 }
 .base-field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 .field-label {
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-secondary);
   line-height: 1.3;
 }
 .base-field.has-error :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--err-solid) inset, var(--err-ring);
+  box-shadow: 0 0 0 1px var(--err-dot) inset, var(--err-ring);
 }
 .inline-err {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--err-text);
-  line-height: 1.35;
+  line-height: 1.4;
 }
 .block-err { margin-top: 2px; }
 
 /* 增强卡 */
 .enh-card {
   border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
   transition: border-color 140ms var(--ease-quick), background-color 140ms var(--ease-quick);
   overflow: hidden;
@@ -1117,19 +1141,19 @@ defineExpose({ load, validate, getPayload })
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 44px;
-  padding: 6px 12px;
+  min-height: 46px;
+  padding: 8px 14px;
   box-sizing: border-box;
 }
 .enh-title-wrap {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
 }
 .enh-icon {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -1139,12 +1163,10 @@ defineExpose({ load, validate, getPayload })
 .tier-icon {
   background: var(--accent-soft);
   color: var(--accent);
-  border: 1px solid var(--accent-border);
 }
 .window-icon {
   background: var(--ok-bg);
   color: var(--ok-text);
-  border: 1px solid var(--ok-border);
 }
 .enh-titles {
   display: flex;
@@ -1154,21 +1176,21 @@ defineExpose({ load, validate, getPayload })
   min-width: 0;
 }
 .enh-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
 }
 .enh-desc {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .enh-body {
-  padding: 10px 12px 12px;
+  padding: 12px 14px 14px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .sub-toolbar {
@@ -1181,15 +1203,7 @@ defineExpose({ load, validate, getPayload })
 .mode-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-}
-.seg-sm {
-  height: 28px !important;
-  padding: 2px !important;
-}
-.seg-sm :deep(.el-radio-button__inner) {
-  padding: 0 10px !important;
-  font-size: 12px !important;
+  gap: 8px;
 }
 .info-trigger {
   display: inline-flex;
@@ -1197,7 +1211,7 @@ defineExpose({ load, validate, getPayload })
   color: var(--text-tertiary);
   cursor: help;
 }
-.info-trigger:hover { color: var(--accent); }
+.info-trigger:hover { color: var(--text-primary); }
 .tip-lines {
   display: flex;
   flex-direction: column;
@@ -1225,8 +1239,8 @@ defineExpose({ load, validate, getPayload })
   align-items: start;
 }
 .tier-head {
-  font-size: 11px;
-  font-weight: 550;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-tertiary);
   padding: 0 2px;
 }
@@ -1239,13 +1253,13 @@ defineExpose({ load, validate, getPayload })
   display: flex;
   align-items: center;
   gap: 4px;
-  min-height: 24px;
+  min-height: 26px;
 }
 .range-input-wrap.is-invalid :deep(.el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--err-solid) inset, var(--err-ring);
+  box-shadow: 0 0 0 1px var(--err-dot) inset, var(--err-ring);
 }
 .range-prefix {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
   flex: none;
@@ -1256,20 +1270,20 @@ defineExpose({ load, validate, getPayload })
   min-width: 52px;
 }
 .range-unit {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-tertiary);
   flex: none;
 }
 .range-readonly {
-  height: 24px;
+  height: 26px;
   display: inline-flex;
   align-items: center;
   padding: 0 8px;
   border-radius: var(--r-sm);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   border: 1px dashed var(--border-default);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -1280,12 +1294,12 @@ defineExpose({ load, validate, getPayload })
   margin-left: 2px;
 }
 .cell-err {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--err-text);
-  line-height: 1.25;
+  line-height: 1.3;
 }
 .tier-price-cell :deep(.input-invalid .el-input__wrapper) {
-  box-shadow: 0 0 0 1px var(--err-solid) inset, var(--err-ring);
+  box-shadow: 0 0 0 1px var(--err-dot) inset, var(--err-ring);
 }
 .tier-op-cell {
   display: flex;
@@ -1294,8 +1308,8 @@ defineExpose({ load, validate, getPayload })
 }
 
 .icon-del {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -1326,8 +1340,9 @@ defineExpose({ load, validate, getPayload })
 .tz-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 12px;
+  font-weight: 500;
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -1340,14 +1355,13 @@ defineExpose({ load, validate, getPayload })
   gap: 8px;
 }
 .window-card {
-  padding: 10px;
+  padding: 12px;
   border-radius: var(--r-md);
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
   border: 1px solid var(--border-default);
-  box-shadow: var(--glass-l2-rim);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .win-row-top {
   display: flex;
@@ -1362,7 +1376,7 @@ defineExpose({ load, validate, getPayload })
 .win-time-range {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 .time-input {
@@ -1374,6 +1388,7 @@ defineExpose({ load, validate, getPayload })
 }
 .midnight-pill {
   font-size: 11px;
+  font-weight: 500;
   padding: 2px 7px;
   border-radius: 9999px;
   background: var(--accent-soft);
@@ -1389,38 +1404,41 @@ defineExpose({ load, validate, getPayload })
   flex-wrap: wrap;
 }
 .days-label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .day-pills {
   display: inline-flex;
-  gap: 3px;
+  gap: 4px;
 }
 .day-pill {
-  width: 24px;
-  height: 22px;
+  width: 26px;
+  height: 24px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   padding: 0;
-  transition: all 120ms var(--ease-quick);
+  transition: background-color 140ms var(--ease-standard),
+              border-color 140ms var(--ease-standard),
+              color 140ms var(--ease-standard);
 }
 .day-pill:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
 .day-pill.active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent);
-  font-weight: 600;
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  color: var(--primary-ink);
+  font-weight: 500;
 }
 .days-summary {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
@@ -1445,15 +1463,18 @@ defineExpose({ load, validate, getPayload })
   gap: 4px;
 }
 .quick-pill {
-  height: 22px;
-  padding: 0 7px;
+  height: 24px;
+  padding: 0 8px;
   border-radius: 9999px;
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   color: var(--text-secondary);
   font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 120ms var(--ease-quick);
+  transition: background-color 140ms var(--ease-standard),
+              border-color 140ms var(--ease-standard),
+              color 140ms var(--ease-standard);
 }
 .quick-pill:hover {
   border-color: var(--border-strong);
@@ -1466,7 +1487,7 @@ defineExpose({ load, validate, getPayload })
   font-weight: 600;
 }
 .mult-preview {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   white-space: nowrap;
 }
@@ -1474,12 +1495,12 @@ defineExpose({ load, validate, getPayload })
 .override-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 .override-field {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 .override-lbl {
   font-size: 11px;
@@ -1493,19 +1514,19 @@ defineExpose({ load, validate, getPayload })
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-sm);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .stack-note svg { color: var(--accent); flex: none; }
 
 /* 底部试算器 */
 .sim-card {
   border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
   overflow: hidden;
 }
@@ -1514,8 +1535,8 @@ defineExpose({ load, validate, getPayload })
 }
 .sim-toggle {
   width: 100%;
-  min-height: 40px;
-  padding: 6px 12px;
+  min-height: 44px;
+  padding: 8px 14px;
   border: 0;
   background: transparent;
   display: flex;
@@ -1524,40 +1545,41 @@ defineExpose({ load, validate, getPayload })
   gap: 8px;
   cursor: pointer;
   text-align: left;
+  font-family: inherit;
   color: var(--text-primary);
   transition: background-color 120ms var(--ease-quick);
 }
 .sim-toggle:hover {
-  background: var(--surface-row-hover);
+  background: var(--surface-recessed);
 }
 .sim-toggle-left {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex-wrap: wrap;
 }
 .sim-caret { color: var(--text-tertiary); flex: none; }
-.sim-icon { color: var(--accent); flex: none; }
-.sim-title { font-size: 12.5px; font-weight: 600; }
-.sim-sub { font-size: 11.5px; color: var(--text-tertiary); }
+.sim-icon { color: var(--text-secondary); flex: none; }
+.sim-title { font-size: 13px; font-weight: 600; }
+.sim-sub { font-size: 12px; color: var(--text-tertiary); }
 .sim-mini-total {
-  font-size: 12.5px;
-  font-weight: 650;
-  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 2px 10px;
   border-radius: 9999px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   flex: none;
 }
 
 .sim-body {
-  padding: 10px 12px 12px;
+  padding: 12px 14px 14px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .sim-inputs {
   display: grid;
@@ -1574,7 +1596,7 @@ defineExpose({ load, validate, getPayload })
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .mini-chips {
@@ -1582,16 +1604,20 @@ defineExpose({ load, validate, getPayload })
   gap: 3px;
 }
 .mini-chip {
-  height: 18px;
-  padding: 0 5px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-input);
+  background: var(--surface-card);
   color: var(--text-tertiary);
-  font-size: 10.5px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
   line-height: 1;
-  transition: all 120ms var(--ease-quick);
+  transition: background-color 140ms var(--ease-standard),
+              border-color 140ms var(--ease-standard),
+              color 140ms var(--ease-standard);
 }
 .mini-chip:hover {
   border-color: var(--border-strong);
@@ -1599,26 +1625,26 @@ defineExpose({ load, validate, getPayload })
 }
 .mini-chip.active,
 .mini-chip.accent-chip {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent);
-  font-weight: 550;
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  color: var(--primary-ink);
+  font-weight: 500;
 }
 .native-dt {
   width: 100%;
-  height: 24px;
-  padding: 0 7px;
+  height: 26px;
+  padding: 0 8px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-default);
   background: var(--surface-input);
   color: var(--text-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   box-sizing: border-box;
   outline: none;
   transition: border-color 120ms var(--ease-quick), box-shadow 120ms var(--ease-quick);
 }
 .native-dt:focus {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
   box-shadow: var(--accent-ring);
 }
 
@@ -1634,7 +1660,7 @@ defineExpose({ load, validate, getPayload })
   gap: 6px;
 }
 .extra-lbl {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   white-space: nowrap;
 }
@@ -1643,19 +1669,18 @@ defineExpose({ load, validate, getPayload })
 }
 .extra-prompt-total {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
 .sim-result-card {
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--r-md);
-  background: var(--glass-l2-bg);
-  border: 1px solid var(--accent-border);
-  box-shadow: var(--glass-l2-rim);
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .sim-result-top {
   display: flex;
@@ -1672,24 +1697,21 @@ defineExpose({ load, validate, getPayload })
 }
 .res-pill {
   font-size: 11px;
-  font-weight: 550;
-  padding: 2px 7px;
+  font-weight: 500;
+  padding: 2px 8px;
   border-radius: 9999px;
   white-space: nowrap;
 }
 .tier-pill {
   background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
   color: var(--accent);
 }
 .ok-pill {
   background: var(--ok-bg);
-  border: 1px solid var(--ok-border);
   color: var(--ok-text);
 }
 .neutral-pill {
   background: var(--neutral-bg);
-  border: 1px solid var(--neutral-border);
   color: var(--neutral-text);
 }
 .eval-clock {
@@ -1702,34 +1724,34 @@ defineExpose({ load, validate, getPayload })
   gap: 8px;
 }
 .sim-total-lbl {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .sim-total-val {
-  font-size: 19px;
-  font-weight: 700;
-  color: var(--accent);
+  font-size: 24px;
+  font-weight: 400;
+  color: var(--text-primary);
   letter-spacing: -0.02em;
 }
 
 .sim-breakdown-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  padding-top: 8px;
+  gap: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
 }
 .bk-item {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 5px 7px;
+  padding: 6px 8px;
   border-radius: var(--r-sm);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
 }
 .bk-k {
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-tertiary);
 }
 .bk-rate {
@@ -1737,7 +1759,7 @@ defineExpose({ load, validate, getPayload })
   color: var(--text-secondary);
 }
 .bk-v {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -1750,7 +1772,7 @@ defineExpose({ load, validate, getPayload })
   gap: 4px;
 }
 .prog-detail-title {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .prog-slice-row {
@@ -1758,13 +1780,13 @@ defineExpose({ load, validate, getPayload })
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
   flex-wrap: wrap;
 }
 .slice-tag {
   font-weight: 600;
-  color: var(--accent);
+  color: var(--text-primary);
 }
 .slice-tokens {
   flex: 1;

@@ -75,7 +75,6 @@ function fromQuery(q: LocationQuery) {
   const parsedSize = Number.parseInt(s('size'), 10)
   pageSize.value = PAGE_SIZES.includes(parsedSize) ? parsedSize : DEFAULT_SIZE
   if (s('from') || s('to')) {
-    // 从看板下钻过来带的时间段
     filter.range = 'custom'
     filter.custom = [s('from') ? new Date(s('from')) : new Date(0), s('to') ? new Date(s('to')) : new Date()]
   } else {
@@ -121,7 +120,6 @@ async function load(scrollTop = false) {
   loading.value = true
   try {
     const res = await api<LogPage>('GET', `/logs?${apiParams()}`)
-    // URL 里带了超出范围的页码时，自动回落到最后一页
     if (res.total > 0 && res.items.length === 0 && page.value > 1) {
       page.value = Math.max(1, Math.ceil(res.total / pageSize.value))
       router.replace({ query: toQuery() })
@@ -132,7 +130,6 @@ async function load(scrollTop = false) {
       rows.value = res.items
       total.value = res.total
     }
-    // 按 Trace ID 查到的那一条直接打开详情
     if (traceId && rows.value.length === 1) selected.value = 0
     if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
   } finally {
@@ -140,7 +137,6 @@ async function load(scrollTop = false) {
   }
 }
 
-/** 改了筛选条件：重置到第 1 页、写进地址栏，再按新条件查。 */
 function apply() {
   if (filter.range === 'custom' && !filter.custom) return
   page.value = 1
@@ -175,14 +171,11 @@ const activeCount = computed(() =>
   ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status'].filter((k) => filter[k as FilterField | 'traceId'])
     .length + (filter.range !== '24h' ? 1 : 0))
 
-/** 详情面板里点「加为筛选」。 */
 function addFilter(field: FilterField, value: string) {
   filter[field] = value
   filter.traceId = ''
   apply()
 }
-
-// ---------- 详情面板与键盘导航 ----------
 
 const current = computed(() => (selected.value == null ? null : rows.value[selected.value] ?? null))
 
@@ -214,8 +207,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
 })
 
-
-/** 空状态里描述当前筛选条件，让人知道为什么是空的。 */
 const filterSummary = computed(() => {
   const parts: string[] = []
   if (filter.traceId.trim()) parts.push(`Trace ID = ${filter.traceId.trim().slice(0, 8)}…`)
@@ -234,7 +225,8 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 <template>
   <section class="panel logs">
     <Teleport to="#page-actions" defer>
-      <el-button v-if="activeCount" link type="primary" @click="clearFilters"><PhX :size="13" />清空筛选（{{ activeCount }}）</el-button>
+      <el-button v-if="activeCount" link type="primary" @click="clearFilters"><PhX :size="14" />清空筛选（{{ activeCount }}）</el-button>
+      <el-button :loading="loading" @click="load()"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
       <el-tooltip content="每 10 秒自动刷新第 1 页（翻页或打开详情时暂停）">
         <button type="button" class="live" :class="{ on: live }" @click="live = !live">
           <span class="pulse" />{{ live ? '实时追踪中' : '实时追踪' }}
@@ -243,38 +235,44 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
     </Teleport>
 
     <div class="panel-toolbar">
-      <el-input v-model="filter.traceId" placeholder="Trace ID（x-trace-id）" clearable class="trace-input"
-        :class="{ 'filter-active': filter.traceId }" @keyup.enter="apply" @clear="apply">
-        <template #prefix><PhMagnifyingGlass :size="13" /></template>
-      </el-input>
-      <el-select v-model="filter.range" class="w-range" :class="{ 'filter-active': filter.range !== '24h' }"
-        @change="filter.range !== 'custom' && apply()">
-        <el-option v-for="r in RANGES" :key="r.key" :value="r.key" :label="r.label" />
-      </el-select>
-      <el-date-picker v-if="filter.range === 'custom'" v-model="filter.custom" type="datetimerange" format="MM-DD HH:mm"
-        start-placeholder="开始" end-placeholder="结束" class="w-custom filter-active" @change="apply" />
-      <el-select v-model="filter.model" placeholder="模型" clearable filterable class="w-md" :class="{ 'filter-active': filter.model }" @change="apply">
-        <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
-      </el-select>
-      <el-select v-model="filter.userId" placeholder="用户" clearable filterable class="w-sm" :class="{ 'filter-active': filter.userId }" @change="apply">
-        <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
-      </el-select>
-      <el-select v-model="filter.apiKeyId" placeholder="API Key" clearable filterable class="w-sm" :class="{ 'filter-active': filter.apiKeyId }" @change="apply">
-        <el-option v-for="k in keyOptions" :key="k.id" :value="String(k.id)" :label="k.name || k.keyPrefix + '…'" />
-      </el-select>
-      <el-select v-model="filter.channelId" placeholder="渠道" clearable filterable class="w-sm" :class="{ 'filter-active': filter.channelId }" @change="apply">
-        <el-option v-for="c in lookups.channels" :key="c.id" :value="String(c.id)" :label="c.name" />
-      </el-select>
-      <el-select v-model="filter.status" placeholder="全部状态" clearable class="w-sm" :class="{ 'filter-active': filter.status }" @change="apply">
-        <el-option v-for="st in STATUSES" :key="st.value" :value="st.value" :label="st.label" />
-      </el-select>
+      <div class="toolbar-title">
+        <h2>请求明细</h2>
+        <span class="toolbar-count num">共 {{ fmtInt(total) }} 条</span>
+      </div>
+      <div class="toolbar-right filters-wrap">
+        <el-input v-model="filter.traceId" placeholder="Trace ID（x-trace-id）" clearable class="trace-input"
+          :class="{ 'filter-active': filter.traceId }" @keyup.enter="apply" @clear="apply">
+          <template #prefix><PhMagnifyingGlass :size="14" /></template>
+        </el-input>
+        <el-select v-model="filter.range" class="w-range" :class="{ 'filter-active': filter.range !== '24h' }"
+          @change="filter.range !== 'custom' && apply()">
+          <el-option v-for="r in RANGES" :key="r.key" :value="r.key" :label="r.label" />
+        </el-select>
+        <el-date-picker v-if="filter.range === 'custom'" v-model="filter.custom" type="datetimerange" format="MM-DD HH:mm"
+          start-placeholder="开始" end-placeholder="结束" class="w-custom filter-active" @change="apply" />
+        <el-select v-model="filter.model" placeholder="模型" clearable filterable class="w-md" :class="{ 'filter-active': filter.model }" @change="apply">
+          <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
+        </el-select>
+        <el-select v-model="filter.userId" placeholder="用户" clearable filterable class="w-sm" :class="{ 'filter-active': filter.userId }" @change="apply">
+          <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
+        </el-select>
+        <el-select v-model="filter.apiKeyId" placeholder="API Key" clearable filterable class="w-sm" :class="{ 'filter-active': filter.apiKeyId }" @change="apply">
+          <el-option v-for="k in keyOptions" :key="k.id" :value="String(k.id)" :label="k.name || k.keyPrefix + '…'" />
+        </el-select>
+        <el-select v-model="filter.channelId" placeholder="渠道" clearable filterable class="w-sm" :class="{ 'filter-active': filter.channelId }" @change="apply">
+          <el-option v-for="c in lookups.channels" :key="c.id" :value="String(c.id)" :label="c.name" />
+        </el-select>
+        <el-select v-model="filter.status" placeholder="全部状态" clearable class="w-sm" :class="{ 'filter-active': filter.status }" @change="apply">
+          <el-option v-for="st in STATUSES" :key="st.value" :value="st.value" :label="st.label" />
+        </el-select>
+      </div>
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="8" :rows="8" />
     <EmptyState v-else-if="!rows.length" :title="filter.traceId.trim() ? '没有找到这个 Trace ID 的记录' : '没有找到匹配的请求 Trace'"
       :description="`当前筛选条件（${filterSummary}）下暂无请求记录，请调整时间范围或清空筛选。`">
-      <el-button v-if="activeCount" @click="clearFilters"><PhX :size="13" />清空筛选（{{ activeCount }}）</el-button>
-      <el-button type="primary" @click="load()"><PhArrowClockwise :size="13" />刷新列表</el-button>
+      <el-button v-if="activeCount" @click="clearFilters"><PhX :size="14" />清空筛选（{{ activeCount }}）</el-button>
+      <el-button type="primary" @click="load()"><PhArrowClockwise :size="14" />刷新列表</el-button>
     </EmptyState>
     <el-table v-else :data="rows" border :fit="true" row-key="traceId" :row-class-name="rowClass" class="clickable"
       :class="{ reloading: loading && rows.length > 0 }"
@@ -285,12 +283,12 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
       @dblclick="onHeaderDblClick"
       @row-click="(_row: Log, _c: unknown, e: Event) => { selected = rows.indexOf(_row); (e.target as HTMLElement).blur?.() }">
       <el-table-column column-key="createdAt" label="时间" :width="colWidth('createdAt')" min-width="148">
-        <template #default="{ row }"><el-tooltip :content="fmtTime(row.createdAt)"><span class="num muted-strong nowrap">{{ fmtShortTime(row.createdAt) }}</span></el-tooltip></template>
+        <template #default="{ row }"><el-tooltip :content="fmtTime(row.createdAt)"><span class="num time-cell nowrap">{{ fmtShortTime(row.createdAt) }}</span></el-tooltip></template>
       </el-table-column>
-      <el-table-column column-key="userKey" label="用户 / Key" :width="colWidth('userKey')" min-width="180">
+      <el-table-column column-key="userKey" label="用户 / Key" :width="colWidth('userKey')" min-width="184">
         <template #default="{ row }">
           <div class="two-line">
-            <b :title="userName(row.userId)">{{ userName(row.userId) }}</b>
+            <span class="primary-line" :title="userName(row.userId)">{{ userName(row.userId) }}</span>
             <small :title="keyLabel(row.apiKeyId)">{{ keyLabel(row.apiKeyId) }}</small>
           </div>
         </template>
@@ -298,7 +296,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
       <el-table-column column-key="model" label="模型" :width="colWidth('model')" min-width="216">
         <template #default="{ row }">
           <div class="two-line">
-            <span class="mono" :title="row.model">{{ row.model }}</span>
+            <span class="mono mono-line" :title="row.model">{{ row.model }}</span>
             <small v-if="row.requestedModel" :title="`请求名 ${row.requestedModel}`">请求名 <span class="mono">{{ row.requestedModel }}</span></small>
           </div>
         </template>
@@ -306,7 +304,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
       <el-table-column column-key="channel" label="渠道" :width="colWidth('channel')" min-width="184" show-overflow-tooltip>
         <template #default="{ row }"><span class="cell-ellipsis">{{ row.channelId == null ? '-' : channelName(row.channelId) }}</span></template>
       </el-table-column>
-      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="140">
+      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="148">
         <template #default="{ row }">
           <div class="badges">
             <StatusBadge :kind="row.statusCode == null ? 'err' : statusKind(row.statusCode)" :label="row.statusCode ?? (row.error ? '中断' : '-')" />
@@ -314,16 +312,16 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="latency" label="首字 / 总耗时" :width="colWidth('latency')" min-width="160" align="right" header-align="right">
-        <template #default="{ row }"><span class="num nowrap">{{ row.ttftMs == null ? '–' : fmtInt(row.ttftMs) }} / {{ fmtInt(row.durationMs) }} ms</span></template>
+      <el-table-column column-key="latency" label="首字 / 总耗时" :width="colWidth('latency')" min-width="164" align="right" header-align="right">
+        <template #default="{ row }"><span class="num mono-cell nowrap">{{ row.ttftMs == null ? '–' : fmtInt(row.ttftMs) }} / {{ fmtInt(row.durationMs) }} ms</span></template>
       </el-table-column>
-      <el-table-column column-key="tokens" label="输入 / 缓存读 / 输出" :width="colWidth('tokens')" min-width="200" align="right" header-align="right">
+      <el-table-column column-key="tokens" label="输入 / 缓存读 / 输出" :width="colWidth('tokens')" min-width="206" align="right" header-align="right">
         <template #default="{ row }">
-          <span class="num nowrap">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.outputTokens) }}</span>
+          <span class="num mono-cell nowrap">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.outputTokens) }}</span>
         </template>
       </el-table-column>
-      <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="116" align="right" header-align="right">
-        <template #default="{ row }"><Money :value="row.cost" strong /></template>
+      <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="124" align="right" header-align="right">
+        <template #default="{ row }"><Money :value="row.cost" /></template>
       </el-table-column>
     </el-table>
     <AppPagination
@@ -342,29 +340,102 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 </template>
 
 <style scoped>
+.filters-wrap {
+  gap: 8px;
+}
 .trace-input { width: 196px; }
-.w-range { width: 104px; }
+.w-range { width: 112px; }
 .w-custom { width: 270px; }
-.w-md { width: 140px; }
-.w-sm { width: 112px; }
-.two-line { display: flex; flex-direction: column; min-width: 0; line-height: 1.4; }
-.two-line > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.two-line b { font-weight: 600; }
-.two-line small { color: var(--text-tertiary); font-size: 11.5px; }
-.badges { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; white-space: nowrap; }
+.w-md { width: 148px; }
+.w-sm { width: 116px; }
+
+.two-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.4;
+}
+.two-line > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.primary-line {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.mono-line {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.two-line small {
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.time-cell {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.mono-cell {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
 .nowrap { white-space: nowrap; }
-.muted-strong { color: var(--text-secondary); }
 .clickable :deep(.el-table__row) { cursor: pointer; }
 .reloading { opacity: 0.55; pointer-events: none; transition: opacity 140ms var(--ease-quick); }
 
 .live {
-  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: var(--r-md);
-  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
-  color: var(--text-secondary); background: var(--glass-l2-bg); border: 1px solid var(--border-default);
-  box-shadow: var(--glass-l2-rim); transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-md);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--text-primary);
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-control);
+  transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
 }
-.live .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--text-tertiary); }
-.live.on { color: var(--ok-text); background: var(--ok-bg); border-color: var(--ok-border); }
-.live.on .pulse { background: var(--ok-solid); animation: breathe 2000ms ease-in-out infinite; }
-@keyframes breathe { 0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); } 50% { box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.15); } }
+.live:hover {
+  background: var(--surface-card-nested);
+  border-color: var(--border-strong);
+}
+.live .pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.live.on {
+  color: var(--ok-text);
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  box-shadow: none;
+}
+.live.on .pulse {
+  background: var(--ok-dot);
+  animation: breathe 2000ms ease-in-out infinite;
+}
+@keyframes breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+  50% { box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.14); }
+}
 </style>

@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
-import { PhPlus, PhInfo, PhWarning } from '@phosphor-icons/vue'
+import { PhPlus, PhInfo, PhWarning, PhMagnifyingGlass } from '@phosphor-icons/vue'
 import { api, type Model, type ModelUpsert } from '../api'
 import { toast, confirmDanger } from '../notify'
 import { useLookups } from '../lookups'
@@ -30,8 +30,22 @@ const router = useRouter()
 const { refresh: refreshLookups } = useLookups()
 const rows = ref<CatalogModel[]>([])
 const loading = ref(true)
-const { page, pageSize, total, pagedRows, pageSizes } = useClientPagination(rows)
+const search = ref('')
+
+const filtered = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  if (!q) return rows.value
+  return rows.value.filter((m) =>
+    m.name.toLowerCase().includes(q)
+    || m.aliases.some((a) => a.toLowerCase().includes(q))
+    || m.deployments.some((d) => d.channelName.toLowerCase().includes(q) || d.upstreamModel.toLowerCase().includes(q)),
+  )
+})
+
+const { page, pageSize, total, pagedRows, resetPage, pageSizes } = useClientPagination(filtered)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('models')
+watch(search, resetPage)
+
 const dialog = ref(false)
 const saving = ref(false)
 const editing = ref(false)
@@ -71,7 +85,6 @@ async function load() {
 
 onMounted(async () => {
   await load()
-  // 命令面板「新增模型」带过来的
   if (route.query.action === 'new') {
     router.replace({ query: {} })
     openCreate()
@@ -171,8 +184,20 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 <template>
   <section class="panel">
     <Teleport to="#page-actions" defer>
-      <el-button type="primary" @click="openCreate"><PhPlus :size="14" weight="bold" />新增模型</el-button>
+      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新增模型</el-button>
     </Teleport>
+
+    <div class="panel-toolbar">
+      <div class="toolbar-title">
+        <h2>模型目录</h2>
+        <span class="toolbar-count num">共 {{ rows.length }} 个模型</span>
+      </div>
+      <div class="toolbar-right">
+        <el-input v-model="search" placeholder="搜索模型名、别名或渠道…" clearable class="w-search">
+          <template #prefix><PhMagnifyingGlass :size="14" /></template>
+        </el-input>
+      </div>
+    </div>
 
     <div class="info-strip">
       <PhInfo :size="14" />调用方统一使用此处定义的模型名或别名；不同上游渠道的差异化命名在「渠道」页分别映射。价格单位为美元 / 百万 Token，支持上下文长度阶梯与分时峰谷定价。
@@ -180,36 +205,39 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 
     <TableSkeleton v-if="loading && !rows.length" :cols="4" :rows="4" />
     <EmptyState v-else-if="!rows.length" title="模型目录是空的" description="先添加一个对外模型（统一名），再到「渠道」里配置哪些上游提供它。">
-      <el-button type="primary" @click="openCreate"><PhPlus :size="13" />新增模型</el-button>
+      <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新增模型</el-button>
+    </EmptyState>
+    <EmptyState v-else-if="!filtered.length" title="没有匹配的模型" description="调整搜索关键词后再试。">
+      <el-button @click="search = ''">清空搜索</el-button>
     </EmptyState>
     <el-table v-else :data="pagedRows" border :fit="true"
       :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
       @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-      <el-table-column column-key="name" label="对外模型 / 别名" :width="colWidth('name')" min-width="230">
+      <el-table-column column-key="name" label="对外模型 / 别名" :width="colWidth('name')" min-width="236">
         <template #default="{ row }">
-          <div class="name"><b class="mono cell-ellipsis" :title="row.name">{{ row.name }}</b></div>
+          <div class="name"><span class="mono model-name cell-ellipsis" :title="row.name">{{ row.name }}</span></div>
           <StatusBadge v-if="row.inputPrice == null && !hasAdvancedPricing(row.pricingRules)" kind="warn" label="未定价" class="unpriced" />
           <div v-if="row.aliases.length" class="aliases">
             <span class="lbl">别名</span><span v-for="a in row.aliases" :key="a" class="alias mono">{{ a }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="prices" label="价格（美元 / 1M Token）" :width="colWidth('prices')" min-width="290">
+      <el-table-column column-key="prices" label="价格（美元 / 1M Token）" :width="colWidth('prices')" min-width="300">
         <template #default="{ row }: { row: CatalogModel }">
           <template v-if="row.inputPrice != null || hasAdvancedPricing(row.pricingRules)">
             <div class="prices">
-              <span class="k">输入</span><b class="num">{{ usd(row.inputPrice) }}</b>
-              <span class="k">输出</span><b class="num">{{ usd(row.outputPrice) }}</b>
+              <span class="k">输入</span><span class="num val-main">{{ usd(row.inputPrice) }}</span>
+              <span class="k">输出</span><span class="num val-main">{{ usd(row.outputPrice) }}</span>
               <span class="k">缓存读</span><span class="num">{{ usd(row.cacheReadPrice) }}</span>
               <span class="k">缓存写</span><span class="num">{{ usd(row.cacheWritePrice) }}</span>
             </div>
 
-            <!-- 仅含进阶定价规则时在价格下方呈现紧凑 20px 微徽章 + L3 玻璃悬停明细弹层 -->
+            <!-- 仅含进阶定价规则时在价格下方呈现紧凑微徽章 + L3 实色悬停明细弹层 -->
             <el-popover
               v-if="hasAdvancedPricing(row.pricingRules)"
               trigger="hover"
               placement="top-start"
-              :width="390"
+              :width="400"
               :show-after="120"
               popper-class="pricing-rule-popover"
             >
@@ -287,7 +315,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
               </div>
             </el-popover>
           </template>
-          <span v-else class="unpriced-text"><PhWarning :size="13" />未定价（调用会被拒绝）</span>
+          <span v-else class="unpriced-text"><PhWarning :size="14" />未定价（调用会被拒绝）</span>
         </template>
       </el-table-column>
       <el-table-column column-key="deployments" label="提供渠道（渠道名 · 上游名）" :width="colWidth('deployments')" min-width="320">
@@ -302,11 +330,11 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="actions" label="操作" width="116" align="right" header-align="right" fixed="right" :resizable="false">
+      <el-table-column column-key="actions" label="操作" width="148" align="right" header-align="right" fixed="right" :resizable="false">
         <template #default="{ row }">
           <div class="table-ops">
-            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="danger" @click="remove(row)">删除</el-button>
+            <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
+            <button type="button" class="op-btn danger" @click="remove(row)">删除</button>
           </div>
         </template>
       </el-table-column>
@@ -357,21 +385,40 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 </template>
 
 <style scoped>
-.name b { font-size: 13px; }
+.w-search { width: 240px; }
+.model-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
 .unpriced { margin-top: 6px; }
-.aliases { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.aliases .lbl { font-size: 11.5px; color: var(--text-tertiary); margin-right: 2px; }
-.alias { font-size: 11px; padding: 2px 6px; border-radius: var(--r-sm); background: var(--surface-recessed); border: 1px solid var(--border-subtle); white-space: nowrap; }
-.prices { display: grid; grid-template-columns: auto 64px auto 64px; gap: 4px 12px; align-items: baseline; font-size: 12.5px; }
+.aliases { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.aliases .lbl { font-size: 12px; color: var(--text-tertiary); margin-right: 2px; }
+.alias {
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.prices {
+  display: grid;
+  grid-template-columns: auto 68px auto 68px;
+  gap: 4px 12px;
+  align-items: baseline;
+  font-size: 13px;
+}
 .prices .k { color: var(--text-tertiary); font-size: 12px; }
 .prices .num { text-align: right; }
+.prices .val-main { font-weight: 500; color: var(--text-primary); }
 
-/* 价格列下方紧凑 20px 高级定价微徽章 */
+/* 价格列下方紧凑高级定价微徽章 */
 .rule-badges {
   margin-top: 6px;
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   cursor: pointer;
 }
 .rule-badge {
@@ -381,8 +428,8 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   padding: 0 7px;
   border-radius: 9999px;
   font-size: 11px;
-  font-weight: 550;
-  line-height: 1;
+  font-weight: 500;
+  line-height: 14px;
   white-space: nowrap;
 }
 .badge-tier {
@@ -402,18 +449,35 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   color: var(--warn-text);
 }
 
-.unpriced-text { display: inline-flex; align-items: center; gap: 6px; color: var(--warn-text); font-size: 12.5px; }
-.chips { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
-.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; overflow: hidden; font-size: 12px; padding: 3px 8px; border-radius: var(--r-sm);
-  background: var(--surface-recessed); border: 1px solid var(--border-subtle); }
-.chip .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--ok-solid); }
+.unpriced-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn-text);
+  font-size: 13px;
+}
+.chips { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: var(--r-sm);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+}
+.chip .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--ok-dot); }
 .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nowrap { white-space: nowrap; flex: none; }
 .chip.off { color: var(--text-tertiary); border-style: dashed; }
 .chip.off .dot { background: var(--text-disabled); }
-.small { font-size: 11px; }
-.form-hint { font-size: 11.5px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
-.switch-text { margin-left: 10px; font-size: 12.5px; color: var(--text-secondary); }
+.small { font-size: 12px; }
+.form-hint { font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
+.switch-text { margin-left: 10px; font-size: 13px; color: var(--text-secondary); }
 .priced-switch-item { margin-bottom: 12px; }
 .editor-divider {
   padding-top: 12px;
@@ -432,15 +496,15 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   overflow-y: auto;
 }
 
-/* L3 玻璃价格规则详情 Popover */
+/* L3 实色价格规则详情 Popover */
 .pricing-rule-popover.el-popper.is-light {
-  padding: 12px 14px !important;
+  padding: 14px 16px !important;
   border-radius: var(--r-lg) !important;
 }
 .pricing-rule-popover .pop-content {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .pricing-rule-popover .pop-section {
   display: flex;
@@ -454,14 +518,14 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   gap: 8px;
 }
 .pricing-rule-popover .pop-sec-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
 }
 .pricing-rule-popover .pop-pill {
-  font-size: 10.5px;
-  font-weight: 550;
-  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 7px;
   border-radius: 9999px;
 }
 .pricing-rule-popover .pop-pill-tier {
@@ -478,13 +542,13 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   display: flex;
   flex-direction: column;
   gap: 3px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .pricing-rule-popover .pop-tier-row {
   display: grid;
   grid-template-columns: minmax(84px, 1.35fr) repeat(4, minmax(46px, 1fr));
   gap: 6px;
-  padding: 3px 6px;
+  padding: 4px 6px;
   border-radius: var(--r-xs);
   color: var(--text-primary);
   text-align: right;
@@ -494,29 +558,30 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 }
 .pricing-rule-popover .pop-tier-head {
   font-family: var(--font-sans);
-  font-size: 10.5px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--text-tertiary);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
 }
 .pricing-rule-popover .pop-range {
   color: var(--text-secondary);
-  font-weight: 550;
+  font-weight: 500;
 }
 .pricing-rule-popover .pop-win-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 .pricing-rule-popover .pop-win-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
+  padding: 6px 10px;
   border-radius: var(--r-sm);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .pricing-rule-popover .pop-win-main {
   display: flex;
@@ -526,7 +591,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   min-width: 0;
 }
 .pricing-rule-popover .pop-win-name {
-  font-weight: 550;
+  font-weight: 500;
   color: var(--text-primary);
 }
 .pricing-rule-popover .pop-win-time {
@@ -537,7 +602,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   color: var(--text-tertiary);
 }
 .pricing-rule-popover .pop-mult {
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ok-text);
 }
 .pricing-rule-popover .pop-mult.surcharge {
@@ -548,10 +613,10 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   color: var(--ok-text);
 }
 .pricing-rule-popover .pop-stack-foot {
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px dashed var(--border-default);
   font-size: 11px;
   color: var(--text-tertiary);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 </style>

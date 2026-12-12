@@ -10,9 +10,7 @@ import { isDark } from '../theme'
 use([CanvasRenderer, BarChart, LineChart, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent])
 
 /**
- * 看板图表外壳：标题、图例、空状态，以及按设计规范的柱/线样式。
- * 分类色按固定顺序分配：前 5 个是「画师」选的色相，第 6 个（「其他」）换成了通过校验的绿色——
- * 原稿的中性灰饱和度太低，和玫红在色弱视角下分不开（dataviz validate_palette.js 浅色、深色均已通过）。
+ * 看板图表外壳：纯白/深墨扁平卡片、柔彩现代色板、圆角胶囊柱与极浅水平网格线。
  */
 export interface Series {
   name: string
@@ -38,18 +36,19 @@ const props = defineProps<{
 
 const emit = defineEmits<{ select: [seriesName: string, index: number] }>()
 
-const LIGHT = ['#0A66FF', '#D95F02', '#0D9488', '#CA8A04', '#BE3473', '#008A17']
-const DARK = ['#4D9BFF', '#E76624', '#00A888', '#D28E05', '#E86CA0', '#0AAC23']
+// 柔和现代色板：翡翠绿、柔靛蓝、暖琥珀、天青、柔粉、青碧
+const LIGHT = ['#22C55E', '#6366F1', '#F59E0B', '#0EA5E9', '#EC4899', '#14B8A6']
+const DARK = ['#34D399', '#818CF8', '#FBBF24', '#38BDF8', '#F472B6', '#2DD4BF']
 
 const palette = computed(() => (isDark.value ? DARK : LIGHT))
 
 const option = computed(() => {
   const dark = isDark.value
-  const axis = dark ? '#64748B' : '#7B879B'
-  const grid = dark ? 'rgba(255,255,255,0.068)' : 'rgba(15,23,42,0.065)'
-  const ink = dark ? '#F1F5FA' : '#0F172A'
-  const ink3 = dark ? '#64748B' : '#7B879B'
-  const gap = dark ? 'rgba(17,22,31,0.95)' : 'rgba(255,255,255,0.95)'
+  const axis = dark ? '#6B7280' : '#8C93A1'
+  const grid = dark ? 'rgba(255,255,255,0.06)' : '#F0F2F5'
+  const ink = dark ? '#F3F4F6' : '#111318'
+  const ink3 = dark ? '#6B7280' : '#8C93A1'
+  const gap = dark ? '#14171F' : '#FFFFFF'
   const fmt = props.valueFormat ?? ((v: number) => v.toLocaleString('en-US'))
   const stacked = props.series.filter((s) => s.stack)
   const topStacked = stacked[stacked.length - 1]?.name
@@ -58,26 +57,29 @@ const option = computed(() => {
     animationDuration: 240,
     animationDurationUpdate: 180,
     color: palette.value,
-    textStyle: { fontFamily: 'Geist Variable, PingFang SC, sans-serif' },
+    textStyle: { fontFamily: '"Geist Variable", "PingFang SC", "Microsoft YaHei UI", sans-serif' },
     grid: { left: 4, right: 10, top: 14, bottom: 2, containLabel: true },
     tooltip: {
       trigger: 'axis',
       axisPointer: hasBar
-        ? { type: 'shadow', shadowStyle: { color: dark ? 'rgba(255,255,255,0.035)' : 'rgba(15,23,42,0.03)' } }
+        ? { type: 'shadow', shadowStyle: { color: dark ? 'rgba(255,255,255,0.03)' : 'rgba(17,19,24,0.03)' } }
         : { type: 'line', lineStyle: { color: ink3, type: [3, 3] } },
-      backgroundColor: dark ? 'rgba(18,24,34,0.92)' : 'rgba(252,253,255,0.94)',
-      borderColor: dark ? 'rgba(255,255,255,0.11)' : 'rgba(15,23,42,0.105)',
-      borderRadius: 8,
-      padding: [8, 10],
-      extraCssText: 'backdrop-filter: blur(24px); box-shadow: 0 12px 32px -8px rgba(15,23,42,0.18);',
+      backgroundColor: dark ? '#191D27' : '#FFFFFF',
+      borderColor: dark ? 'rgba(255,255,255,0.11)' : '#E4E7EC',
+      borderWidth: 1,
+      borderRadius: 10,
+      padding: [10, 12],
+      extraCssText: dark
+        ? 'box-shadow: 0 20px 48px -10px rgba(0,0,0,0.65);'
+        : 'box-shadow: 0 16px 40px -8px rgba(16,24,40,0.12);',
       textStyle: { color: ink, fontSize: 12 },
       formatter: (items: { axisValue: string; marker: string; seriesName: string; value: number | null }[]) => {
         const rows = items.filter((i) => i.value != null && (!hasBar || i.value !== 0))
-          .map((i) => `<div style="display:flex;gap:10px;justify-content:space-between"><span>${i.marker}${i.seriesName}</span>`
-            + `<b style="font-family:'Geist Mono Variable',monospace">${fmt(i.value as number)}</b></div>`).join('')
-        return `<div style="font-family:'Geist Mono Variable',monospace;color:${ink3};margin-bottom:4px">${items[0]?.axisValue ?? ''}</div>`
+          .map((i) => `<div style="display:flex;gap:12px;justify-content:space-between;line-height:20px"><span>${i.marker}${i.seriesName}</span>`
+            + `<span style="font-family:'Geist Mono Variable',monospace;font-weight:500">${fmt(i.value as number)}</span></div>`).join('')
+        return `<div style="font-family:'Geist Mono Variable',monospace;font-size:12px;color:${ink3};margin-bottom:4px">${items[0]?.axisValue ?? ''}</div>`
           + (rows || `<div style="color:${ink3}">没有数据</div>`)
-          + `<div style="margin-top:6px;color:${palette.value[0]};font-size:11.5px">点击查看 Trace →</div>`
+          + `<div style="margin-top:6px;color:${palette.value[0]};font-size:12px;font-weight:500">点击查看 Trace →</div>`
       },
     },
     xAxis: {
@@ -85,31 +87,41 @@ const option = computed(() => {
       data: props.categories,
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: axis, fontSize: 10.5, fontFamily: 'Geist Mono Variable, monospace', hideOverlap: true },
+      axisLabel: { color: axis, fontSize: 12, fontFamily: 'Geist Mono Variable, monospace', hideOverlap: true },
     },
     yAxis: {
       type: 'value',
       splitLine: { lineStyle: { color: grid } },
-      axisLabel: { color: axis, fontSize: 10.5, fontFamily: 'Geist Mono Variable, monospace', formatter: (v: number) => fmt(v) },
+      axisLabel: { color: axis, fontSize: 12, fontFamily: 'Geist Mono Variable, monospace', formatter: (v: number) => fmt(v) },
     },
     series: props.series.map((s, i) => {
       if (s.type === 'bar') {
+        const isTop = !s.stack || s.name === topStacked
         return {
-          ...s, barMaxWidth: 24, cursor: 'pointer',
-          itemStyle: { borderColor: gap, borderWidth: 1.5, borderRadius: !s.stack || s.name === topStacked ? [3.5, 3.5, 0, 0] : 0 },
+          ...s,
+          barMaxWidth: 22,
+          cursor: 'pointer',
+          itemStyle: {
+            borderColor: gap,
+            borderWidth: 1.5,
+            borderRadius: isTop ? [6, 6, 0, 0] : [2, 2, 2, 2],
+          },
           emphasis: { focus: 'series' },
         }
       }
-      const color = palette.value[i]
+      const color = palette.value[i % palette.value.length]
       return {
-        ...s, smooth: false, cursor: 'pointer',
-        showSymbol: true, symbol: 'circle', symbolSize: s.hollow ? 7 : 6,
-        // 空心点把 itemStyle.color 换成底色，线色要显式给，否则折线会跟着变成底色
+        ...s,
+        smooth: 0.2,
+        cursor: 'pointer',
+        showSymbol: true,
+        symbol: 'circle',
+        symbolSize: s.hollow ? 7 : 6,
         lineStyle: { width: 2, cap: 'round', join: 'round', color },
-        itemStyle: s.hollow ? { borderWidth: 2, color: dark ? '#111827' : '#ffffff', borderColor: color } : undefined,
+        itemStyle: s.hollow ? { borderWidth: 2, color: dark ? '#14171F' : '#FFFFFF', borderColor: color } : undefined,
         areaStyle: props.area ? {
           color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [
-            { offset: 0, color: `${color}2e` }, { offset: 1, color: `${color}00` },
+            { offset: 0, color: `${color}26` }, { offset: 1, color: `${color}00` },
           ] },
         } : undefined,
         markLine: props.baseline != null && i === 0 ? {
@@ -127,14 +139,14 @@ function onClick(p: { seriesName?: string; dataIndex?: number }) {
 </script>
 
 <template>
-  <section class="chart-panel glass-l1">
+  <section class="chart-panel surface-card">
     <header>
       <h3 class="section-title">{{ title }}</h3>
       <span v-if="hint" class="hint">{{ hint }}</span>
     </header>
     <ul v-if="series.length > 1 && !empty" class="legend">
       <li v-for="(s, i) in series" :key="s.name">
-        <i :class="{ hollow: s.hollow }" :style="{ '--c': palette[i] }" />{{ s.name }}
+        <i :class="{ hollow: s.hollow }" :style="{ '--c': palette[i % palette.length] }" />{{ s.name }}
       </li>
     </ul>
     <div v-if="empty" class="empty">这段时间没有数据</div>
@@ -143,17 +155,75 @@ function onClick(p: { seriesName?: string; dataIndex?: number }) {
 </template>
 
 <style scoped>
-.chart-panel { padding: 14px 16px 10px; min-width: 0; }
-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.hint { font-size: 11.5px; color: var(--text-tertiary); }
-.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; }
-.legend li { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
-.legend i { --c: var(--accent); width: 8px; height: 8px; border-radius: 2px; background: var(--c, var(--accent)); }
-.legend i.hollow { background: transparent; border: 2px solid var(--c, var(--accent)); border-radius: 50%; width: 6px; height: 6px; }
-.chart { height: 228px; margin-top: 4px; }
-.empty { height: 228px; display: grid; place-items: center; color: var(--text-tertiary); font-size: 12.5px; }
+.chart-panel {
+  padding: 18px 20px 14px;
+  min-width: 0;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 10px 0 0;
+  padding: 0;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.legend i {
+  --c: var(--brand-accent);
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--c, var(--brand-accent));
+}
+
+.legend i.hollow {
+  background: transparent;
+  border: 2px solid var(--c, var(--brand-accent));
+  width: 6px;
+  height: 6px;
+}
+
+.chart {
+  height: 236px;
+  margin-top: 8px;
+}
+
+.empty {
+  height: 236px;
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
 
 @media (min-width: 1800px) {
-  .chart, .empty { height: 268px; }
+  .chart,
+  .empty {
+    height: 276px;
+  }
 }
 </style>

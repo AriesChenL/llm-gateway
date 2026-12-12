@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { PhArrowClockwise, PhPulse, PhWarning, PhDatabase, PhCoins, PhCaretRight, PhInfo, PhCheck } from '@phosphor-icons/vue'
+import { PhArrowClockwise, PhPulse, PhWarning, PhDatabase, PhCoins, PhCaretRight, PhInfo, PhKey, PhStack, PhUsers } from '@phosphor-icons/vue'
 import { api, fmtInt } from '../api'
 import {
   CACHE_HIT_RATE_BASELINE,
@@ -20,6 +20,7 @@ import Money from '../components/Money.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 
 interface Point {
   bucket: string; group: string | null; requests: number; errors: number
@@ -39,7 +40,7 @@ const RANGES = [
   { key: '7d', label: '近 7 天', hours: 168, bucket: 'day' as const },
   { key: '30d', label: '近 30 天', hours: 720, bucket: 'day' as const },
 ]
-/** 请求量图最多单独画几个模型，其余合并为「其他」（分类色只验证了前 6 个槽位）。 */
+const RANGE_OPTIONS = RANGES.map((r) => ({ value: r.key, label: r.label }))
 const TOP_MODELS = 5
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -95,7 +96,6 @@ const pad = (n: number) => String(n).padStart(2, '0')
 const bucketKey = (d: Date) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 
-/** 和后端一样按浏览器时区切桶，从最早到当前桶。 */
 const buckets = computed(() => {
   const { hours, bucket } = range.value
   const now = new Date()
@@ -134,6 +134,7 @@ const kpi = computed(() => {
   const prev = summary.value?.previous
   if (!cur) return null
   const allInput = calcTotalInputTokens(cur.inputTokens, cur.cacheReadTokens, cur.cacheWriteTokens)
+  const costDelta = prev && Number(prev.cost) > 0 ? (Number(cur.cost) - Number(prev.cost)) / Number(prev.cost) : null
   return {
     requests: cur.requests,
     tokens: allInput + cur.outputTokens,
@@ -142,6 +143,7 @@ const kpi = computed(() => {
     errorRate: cur.requests ? cur.errors / cur.requests : 0,
     cacheHitRate: calcCacheHitRate(cur.cacheReadTokens, allInput),
     cost: Number(cur.cost),
+    costDelta,
   }
 })
 
@@ -200,11 +202,17 @@ const drillBucket = (_: string, index: number) => openLogs(bucketRange(index))
 const since = () => new Date(Date.now() - range.value.hours * 3600_000).toISOString()
 
 const rankings = computed(() => [
-  { title: 'Top Key', rows: topKeys.value, label: (g: string) => keyLabel(+g), mono: false, query: (g: string) => ({ apiKeyId: g }) },
-  { title: 'Top 模型', rows: topModels.value, label: (g: string) => g, mono: true, query: (g: string) => ({ model: g }) },
-  { title: 'Top 用户', rows: topUsers.value, label: (g: string) => userName(+g), mono: false, query: (g: string) => ({ userId: g }) },
+  { title: 'Top Key', icon: PhKey, rows: topKeys.value, label: (g: string) => keyLabel(+g), mono: false, query: (g: string) => ({ apiKeyId: g }) },
+  { title: 'Top 模型', icon: PhStack, rows: topModels.value, label: (g: string) => g, mono: true, query: (g: string) => ({ model: g }) },
+  { title: 'Top 用户', icon: PhUsers, rows: topUsers.value, label: (g: string) => userName(+g), mono: false, query: (g: string) => ({ userId: g }) },
 ])
-const maxCost = (rows: Breakdown[]) => Math.max(...rows.map((r) => Number(r.cost)), 0)
+
+const sumCost = (rows: Breakdown[]) => rows.reduce((s, r) => s + Number(r.cost), 0)
+const sharePct = (cost: number, rows: Breakdown[]) => {
+  const total = sumCost(rows)
+  if (!total) return 0
+  return Math.round((Number(cost) / total) * 100)
+}
 
 function openRow(row: ChannelModelRow) {
   openLogs({ ...(row.channelId == null ? {} : { channelId: String(row.channelId) }), model: row.model, from: since() })
@@ -214,48 +222,84 @@ function openRow(row: ChannelModelRow) {
 <template>
   <div class="stats">
     <Teleport to="#page-actions" defer>
-      <el-radio-group v-model="rangeKey" class="segmented" @change="load">
-        <el-radio-button v-for="r in RANGES" :key="r.key" :value="r.key">{{ r.label }}</el-radio-button>
-      </el-radio-group>
-      <el-button :loading="loading" @click="load"><PhArrowClockwise v-if="!loading" :size="14" />刷新</el-button>
+      <SegmentedControl v-model="rangeKey" :options="RANGE_OPTIONS" aria-label="统计时间范围" @change="load" />
+      <el-button :loading="loading" @click="load"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
     </Teleport>
 
     <div class="subbar">
-      <span><PhInfo :size="13" />点击图表柱状、趋势节点或下方排行行，可直接下钻对应时间段 / 维度的请求 Trace</span>
+      <span><PhInfo :size="14" />点击图表柱状、趋势节点或下方排行行，可直接下钻对应时间段 / 维度的请求 Trace</span>
       <span v-if="updatedAt" class="num">数据更新于 {{ fmtClock(updatedAt) }}</span>
     </div>
 
+    <!-- KPI 4 卡行：彩色圆角图标徽章 + 32px / 400 轻盈大数字 -->
     <div class="kpis">
-      <div class="kpi glass-l1">
-        <div class="kpi-head"><span>请求数</span><PhPulse :size="15" /></div>
-        <div class="kpi-value">
-          <span class="num">{{ kpi ? fmtInt(kpi.requests) : '-' }}</span>
-          <StatusBadge v-if="kpi && kpi.requestsDelta != null" :kind="kpi.requestsDelta >= 0 ? 'info' : 'neutral'"
-            :label="`${kpi.requestsDelta >= 0 ? '+' : ''}${(kpi.requestsDelta * 100).toFixed(1)}%`"
-            :title="`对比上一个${range.label.slice(1)}`" />
+      <div class="kpi surface-card">
+        <div class="kpi-head">
+          <span class="kpi-title">请求数</span>
+          <span class="kpi-icon tone-purple" aria-hidden="true"><PhPulse :size="18" /></span>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-hero">{{ kpi ? fmtInt(kpi.requests) : '-' }}</span>
+          <span
+            v-if="kpi && kpi.requestsDelta != null"
+            class="kpi-delta num"
+            :class="kpi.requestsDelta >= 0 ? 'is-up' : 'is-down'"
+            :title="`对比上一个${range.label.slice(1)}`"
+          >
+            {{ kpi.requestsDelta >= 0 ? '+' : '' }}{{ (kpi.requestsDelta * 100).toFixed(1) }}%
+          </span>
         </div>
         <div class="kpi-foot num">{{ range.label }} · {{ kpi ? fmtInt(kpi.tokens) : '-' }} tokens</div>
       </div>
-      <div class="kpi glass-l1">
-        <div class="kpi-head"><span>错误率</span><PhWarning :size="15" /></div>
-        <div class="kpi-value">
-          <span class="num" :class="{ bad: kpi && kpi.errorRate > 0.05 }">{{ kpi ? fmtPercent(kpi.errorRate) : '-' }}</span>
+
+      <div class="kpi surface-card">
+        <div class="kpi-head">
+          <span class="kpi-title">错误率</span>
+          <span class="kpi-icon tone-red" aria-hidden="true"><PhWarning :size="18" /></span>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-hero" :class="{ bad: kpi && kpi.errorRate > 0.05 }">{{ kpi ? fmtPercent(kpi.errorRate) : '-' }}</span>
           <StatusBadge v-if="kpi && kpi.errors" kind="err" :label="`${fmtInt(kpi.errors)} 次异常`" />
+          <StatusBadge v-else-if="kpi" kind="ok" label="零异常" />
         </div>
         <div class="kpi-foot">非 200 状态请求占比</div>
       </div>
-      <div class="kpi glass-l1">
-        <div class="kpi-head"><span>缓存命中率</span><PhDatabase :size="15" /></div>
-        <div class="kpi-value">
-          <span class="num">{{ kpi ? fmtPercent(kpi.cacheHitRate) : '-' }}</span>
-          <StatusBadge v-if="kpi && kpi.cacheHitRate != null" :kind="kpi.cacheHitRate >= CACHE_HIT_RATE_BASELINE ? 'ok' : 'warn'"
-            :label="kpi.cacheHitRate >= CACHE_HIT_RATE_BASELINE ? '高效' : '偏低'" />
+
+      <div class="kpi surface-card">
+        <div class="kpi-head">
+          <span class="kpi-title">缓存命中率</span>
+          <span class="kpi-icon tone-green" aria-hidden="true"><PhDatabase :size="18" /></span>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-hero">{{ kpi ? fmtPercent(kpi.cacheHitRate) : '-' }}</span>
+          <StatusBadge
+            v-if="kpi && kpi.cacheHitRate != null"
+            :kind="kpi.cacheHitRate >= CACHE_HIT_RATE_BASELINE ? 'ok' : 'warn'"
+            :label="kpi.cacheHitRate >= CACHE_HIT_RATE_BASELINE ? '高效' : '偏低'"
+          />
         </div>
         <div class="kpi-foot">缓存读 / 全部输入 token</div>
       </div>
-      <div class="kpi glass-l1">
-        <div class="kpi-head"><span>费用</span><PhCoins :size="15" /></div>
-        <div class="kpi-value"><Money v-if="kpi" :value="kpi.cost" strong /><span v-else class="num">-</span></div>
+
+      <div class="kpi surface-card">
+        <div class="kpi-head">
+          <span class="kpi-title">费用</span>
+          <span class="kpi-icon tone-amber" aria-hidden="true"><PhCoins :size="18" /></span>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-hero kpi-money">
+            <Money v-if="kpi" :value="kpi.cost" />
+            <template v-else>-</template>
+          </span>
+          <span
+            v-if="kpi && kpi.costDelta != null"
+            class="kpi-delta num"
+            :class="kpi.costDelta <= 0 ? 'is-up' : 'is-down'"
+            :title="`对比上一个${range.label.slice(1)}`"
+          >
+            {{ kpi.costDelta >= 0 ? '+' : '' }}{{ (kpi.costDelta * 100).toFixed(1) }}%
+          </span>
+        </div>
         <div class="kpi-foot">已乘用户倍率 · 美元计费</div>
       </div>
     </div>
@@ -271,26 +315,43 @@ function openRow(row: ChannelModelRow) {
         :series="cacheSeries" area :baseline="CACHE_HIT_RATE_BASELINE * 100" :value-format="percent" :empty="empty" @select="drillBucket" />
     </div>
 
+    <!-- Top 榜单：Business Insights 嵌套柔灰圆角行 -->
     <div class="rankings">
-      <section v-for="r in rankings" :key="r.title" class="ranking glass-l1">
-        <header><h3 class="section-title">{{ r.title }}</h3><span class="hint">按费用 · 点击下钻</span></header>
+      <section v-for="r in rankings" :key="r.title" class="ranking surface-card">
+        <header class="ranking-head">
+          <h3 class="section-title">{{ r.title }}</h3>
+          <span class="hint">按费用 · 点击下钻</span>
+        </header>
         <p v-if="!r.rows.length" class="none">这段时间没有请求</p>
-        <button v-for="(row, i) in r.rows" :key="row.group" type="button" class="rank-row"
-          @click="openLogs({ ...r.query(row.group), from: since() })">
-          <span class="idx num">{{ i + 1 }}</span>
-          <span class="name" :class="{ mono: r.mono }">{{ r.label(row.group) }}</span>
-          <span class="meta num">{{ fmtInt(row.requests) }} 次 · <Money :value="row.cost" /></span>
-          <PhCaretRight class="chev" :size="12" />
-          <span class="bar"><i :style="{ width: maxCost(r.rows) ? (Number(row.cost) / maxCost(r.rows)) * 100 + '%' : '0' }" /></span>
-        </button>
+        <div v-else class="rank-list">
+          <button
+            v-for="(row, i) in r.rows"
+            :key="row.group"
+            type="button"
+            class="rank-row"
+            @click="openLogs({ ...r.query(row.group), from: since() })"
+          >
+            <span class="rank-badge num" :class="`rank-${i + 1}`">{{ i + 1 }}</span>
+            <span class="rank-info">
+              <span class="rank-name" :class="{ mono: r.mono }">{{ r.label(row.group) }}</span>
+              <span class="rank-sub num">{{ fmtInt(row.requests) }} 次请求 · 占比 {{ sharePct(row.cost, r.rows) }}%</span>
+            </span>
+            <span class="rank-right">
+              <span class="rank-cost"><Money :value="row.cost" /></span>
+              <PhCaretRight class="chev" :size="14" />
+            </span>
+          </button>
+        </div>
       </section>
     </div>
 
     <section class="panel">
-      <div class="table-head">
-        <h3 class="section-title">渠道 × 模型明细</h3>
-        <StatusBadge v-if="table.length" kind="neutral" :icon="PhCheck" :label="`共 ${table.length} 组组合`" />
-        <span class="hint">点击任意行筛选该渠道与模型的请求 Trace</span>
+      <div class="panel-toolbar">
+        <div class="toolbar-title">
+          <h3>渠道 × 模型明细</h3>
+          <span v-if="table.length" class="toolbar-count num">共 {{ table.length }} 组组合</span>
+        </div>
+        <span class="toolbar-hint">点击任意行筛选该渠道与模型的请求 Trace</span>
       </div>
       <TableSkeleton v-if="loading && !table.length" :cols="8" :rows="4" />
       <EmptyState v-else-if="!table.length" title="这段时间还没有请求" description="调用一次网关后，这里会按渠道和模型汇总请求量、耗时、缓存和费用。" />
@@ -298,29 +359,29 @@ function openRow(row: ChannelModelRow) {
         :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
         @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick" @row-click="openRow">
         <el-table-column column-key="channel" label="渠道" :width="colWidth('channel')" min-width="190" show-overflow-tooltip>
-          <template #default="{ row }"><span class="cell-ellipsis">{{ row.channelId == null ? '（未路由）' : channelName(row.channelId) }}</span></template>
+          <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.channelId == null ? '（未路由）' : channelName(row.channelId) }}</span></template>
         </el-table-column>
         <el-table-column column-key="model" label="模型" :width="colWidth('model')" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }"><span class="mono cell-ellipsis">{{ row.model }}</span></template>
+          <template #default="{ row }"><span class="mono mono-cell cell-ellipsis">{{ row.model }}</span></template>
         </el-table-column>
-        <el-table-column column-key="requests" label="请求 / 错误" :width="colWidth('requests')" min-width="110" align="right" header-align="right">
+        <el-table-column column-key="requests" label="请求 / 错误" :width="colWidth('requests')" min-width="120" align="right" header-align="right">
           <template #default="{ row }">
             <span class="num nowrap">{{ fmtInt(row.requests) }} / <span :class="row.errors ? 'bad' : 'muted'">{{ row.errors }}</span></span>
           </template>
         </el-table-column>
-        <el-table-column column-key="ttft" label="平均首字" :width="colWidth('ttft')" min-width="100" align="right" header-align="right">
+        <el-table-column column-key="ttft" label="平均首字" :width="colWidth('ttft')" min-width="108" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtMs(row.avgTtftMs) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="p95" label="P95 耗时" :width="colWidth('p95')" min-width="108" align="right" header-align="right">
+        <el-table-column column-key="p95" label="P95 耗时" :width="colWidth('p95')" min-width="112" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtMs(row.p95DurationMs) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="ioTokens" label="输入 / 输出" :width="colWidth('ioTokens')" min-width="172" align="right" header-align="right">
+        <el-table-column column-key="ioTokens" label="输入 / 输出" :width="colWidth('ioTokens')" min-width="180" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.outputTokens) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="cacheTokens" label="缓存读 / 写" :width="colWidth('cacheTokens')" min-width="172" align="right" header-align="right">
+        <el-table-column column-key="cacheTokens" label="缓存读 / 写" :width="colWidth('cacheTokens')" min-width="180" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.cacheWriteTokens) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="cacheHit" label="缓存命中率" :width="colWidth('cacheHit')" min-width="126" align="right" header-align="right">
+        <el-table-column column-key="cacheHit" label="缓存命中率" :width="colWidth('cacheHit')" min-width="136" align="right" header-align="right">
           <template #default="{ row }">
             <div class="hit">
               <span class="num">{{ fmtPercent(row.cacheHitRate) }}</span>
@@ -328,8 +389,8 @@ function openRow(row: ChannelModelRow) {
             </div>
           </template>
         </el-table-column>
-        <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="118" align="right" header-align="right">
-          <template #default="{ row }"><Money :value="row.cost" strong /></template>
+        <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="126" align="right" header-align="right">
+          <template #default="{ row }"><Money :value="row.cost" /></template>
         </el-table-column>
       </el-table>
       <AppPagination
@@ -344,67 +405,352 @@ function openRow(row: ChannelModelRow) {
 </template>
 
 <style scoped>
-.subbar { display: flex; justify-content: space-between; align-items: center; margin: -4px 0 12px; font-size: 11.5px; color: var(--text-tertiary); }
-.subbar span { display: inline-flex; align-items: center; gap: 6px; }
+.subbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: -4px 0 14px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+.subbar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-.kpi { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
-.kpi-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); font-weight: 500; }
-.kpi-head svg { color: var(--text-tertiary); }
-.kpi-value { display: flex; align-items: center; gap: 8px; font-size: 26px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.15; }
-.kpi-value :deep(.money) { font-size: 26px; }
-.kpi-foot { font-size: 11.5px; color: var(--text-tertiary); }
-.bad { color: var(--err-text); }
+/* KPI 4 卡行 */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
 
-.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.kpi {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 
-.rankings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-.ranking { padding: 14px 10px 8px; }
-.ranking header { display: flex; justify-content: space-between; align-items: baseline; padding: 0 6px 6px; }
-.ranking .hint, .table-head .hint { font-size: 11.5px; color: var(--text-tertiary); }
-.none { margin: 8px 6px; color: var(--text-tertiary); font-size: 12.5px; }
+.kpi-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.kpi-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.kpi-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.kpi-icon.tone-purple {
+  background: var(--tone-purple-bg);
+  color: var(--tone-purple-fg);
+}
+.kpi-icon.tone-red {
+  background: var(--tone-red-bg);
+  color: var(--tone-red-fg);
+}
+.kpi-icon.tone-green {
+  background: var(--tone-green-bg);
+  color: var(--tone-green-fg);
+}
+.kpi-icon.tone-amber {
+  background: var(--tone-amber-bg);
+  color: var(--tone-amber-fg);
+}
+
+.kpi-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kpi-hero {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 38px;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+}
+
+.kpi-money :deep(.money) {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 38px;
+  letter-spacing: -0.03em;
+}
+
+.kpi-delta {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+}
+
+.kpi-delta.is-up {
+  color: var(--ok-text);
+  background: var(--ok-bg);
+}
+
+.kpi-delta.is-down {
+  color: var(--err-text);
+  background: var(--err-bg);
+}
+
+.kpi-foot {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-tertiary);
+}
+
+.bad {
+  color: var(--err-text);
+}
+
+/* 图表 2×2 */
+.charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+/* Business Insights 风格榜单卡 */
+.rankings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.ranking {
+  padding: 18px 20px 20px;
+  min-width: 0;
+}
+
+.ranking-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 14px;
+}
+
+.ranking-head .hint,
+.toolbar-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.toolbar-hint {
+  margin-left: auto;
+}
+
+.none {
+  margin: 8px 0 0;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+
+.rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .rank-row {
-  position: relative; display: grid; grid-template-columns: 16px 1fr auto 12px; gap: 4px 8px; align-items: center; width: 100%;
-  padding: 8px 6px; border: 0; border-radius: var(--r-md); background: none; cursor: pointer; text-align: left;
-  font: inherit; color: inherit; transition: background-color 120ms var(--ease-quick);
-}
-.rank-row:hover { background: var(--surface-row-hover); }
-.rank-row .idx { font-size: 11px; color: var(--text-tertiary); }
-.rank-row .name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rank-row .meta { font-size: 11.5px; color: var(--text-secondary); }
-.rank-row .chev { color: var(--accent); opacity: 0; transition: opacity 120ms var(--ease-quick); }
-.rank-row:hover .chev { opacity: 1; }
-.rank-row .bar { grid-column: 2 / -1; height: 3px; border-radius: 9999px; background: var(--surface-recessed-strong); }
-.rank-row .bar i { display: block; height: 100%; border-radius: 9999px; background: var(--accent); }
-
-.table-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; }
-.table-head .hint { margin-left: auto; }
-.clickable :deep(.el-table__row) { cursor: pointer; }
-.nowrap { white-space: nowrap; }
-.hit { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.mini-bar { width: 34px; height: 4px; flex: none; border-radius: 9999px; background: var(--surface-recessed-strong); }
-.mini-bar i { display: block; height: 100%; border-radius: 9999px; background: var(--ok-solid); }
-
-@media (min-width: 1680px) {
-  .kpis, .charts, .rankings { gap: 16px; margin-bottom: 16px; }
-  .kpi { padding: 16px 20px; }
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--r-lg);
+  background: var(--surface-card-nested);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  box-sizing: border-box;
+  overflow: hidden;
+  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
 }
 
-@media (max-width: 1320px) {
-  .kpi-value { font-size: 22px; }
-  .kpi-value :deep(.money) { font-size: 22px; }
+.rank-row:hover {
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
+}
+
+.rank-badge {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  flex-shrink: 0;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-card);
+}
+
+.rank-badge.rank-1 {
+  color: var(--primary-ink);
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+}
+
+.rank-info {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rank-name {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-sub {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rank-right {
+  flex: none;
+  flex-shrink: 0;
+  margin-left: 8px;
+  text-align: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rank-cost {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.rank-row .chev {
+  color: var(--text-tertiary);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-quick), transform 120ms var(--ease-quick);
+}
+
+.rank-row:hover .chev {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+/* 明细表格 */
+.primary-cell {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.mono-cell {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.clickable :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.hit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.mini-bar {
+  width: 36px;
+  height: 4px;
+  flex: none;
+  border-radius: 9999px;
+  background: var(--surface-recessed-strong);
+}
+
+.mini-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--ok-dot);
+}
+
+@media (max-width: 1360px) {
+  .kpi-hero,
+  .kpi-money :deep(.money) {
+    font-size: 24px;
+    line-height: 32px;
+  }
 }
 
 @media (max-width: 1199px) {
-  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .rankings { grid-template-columns: 1fr; }
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1023px) {
-  .charts { grid-template-columns: 1fr; }
+  .charts {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 639px) {
-  .kpis { grid-template-columns: 1fr; }
+  .kpis {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

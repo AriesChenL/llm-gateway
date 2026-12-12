@@ -17,7 +17,9 @@ import {
 import { api, type Model } from '../api'
 import { SUPPORTED_UPSTREAM_SUMMARY } from '../constants/protocols'
 import { copyToClipboard } from '../utils/clipboard'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import CodeBlock from '../components/CodeBlock.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import StatusBadge, { type BadgeKind } from '../components/StatusBadge.vue'
 import {
   buildClientSnippet,
@@ -69,6 +71,29 @@ const workspaceMode = ref<'sdk' | 'client'>('sdk')
 const activeProtocol = ref<IngressProtocol>('openai')
 const activeSdkLang = ref<SdkLang>('curl')
 const activeClientApp = ref<ClientApp>('claude_code')
+const protoTabsRef = ref<HTMLElement | null>(null)
+
+const WORKSPACE_MODE_OPTIONS = [
+  { value: 'sdk', label: '代码 SDK', icon: PhCode },
+  { value: 'client', label: '主流客户端', icon: PhTerminalWindow },
+] as const
+
+const {
+  style: protoBarStyle,
+  ready: protoBarReady,
+  visible: protoBarVisible,
+} = useSlidingIndicator({
+  container: protoTabsRef,
+  activeKey: activeProtocol,
+  activeSelector: '.underline-tab.active',
+  axis: 'x',
+})
+
+const snippetTransitionKey = computed(() =>
+  workspaceMode.value === 'sdk'
+    ? `sdk:${activeProtocol.value}:${activeSdkLang.value}`
+    : `client:${activeClientApp.value}`,
+)
 
 const traceInput = ref('')
 const copiedTarget = ref<string | null>(null)
@@ -429,7 +454,7 @@ function goTrace() {
         </div>
       </div>
 
-      <div class="models-strip glass-l1">
+      <div class="models-strip surface-card">
         <span class="method-tag get mono">GET</span>
         <code class="mono models-path">/v1/models</code>
         <button
@@ -453,14 +478,12 @@ function goTrace() {
       <!-- 左主栏：分场景代码示例工作台 -->
       <section class="panel code-workspace" aria-label="代码示例与客户端配置">
         <div class="panel-toolbar workspace-toolbar">
-          <el-radio-group v-model="workspaceMode" class="segmented mode-segmented">
-            <el-radio-button value="sdk">
-              <span class="seg-item"><PhCode :size="14" />代码 SDK</span>
-            </el-radio-button>
-            <el-radio-button value="client">
-              <span class="seg-item"><PhTerminalWindow :size="14" />主流客户端</span>
-            </el-radio-button>
-          </el-radio-group>
+          <SegmentedControl
+            v-model="workspaceMode"
+            :options="WORKSPACE_MODE_OPTIONS"
+            class="mode-segmented"
+            aria-label="接入方式"
+          />
 
           <div class="pill-tabs" role="tablist" :aria-label="workspaceMode === 'sdk' ? '编程语言' : '客户端'">
             <template v-if="workspaceMode === 'sdk'">
@@ -494,40 +517,51 @@ function goTrace() {
           </div>
         </div>
 
-        <div v-if="workspaceMode === 'sdk'" class="protocol-subbar" role="tablist" aria-label="入口协议">
+        <div v-if="workspaceMode === 'sdk'" class="protocol-subbar underline-tabs has-sliding-bar" role="tablist" aria-label="入口协议">
           <span class="subbar-label">入口协议</span>
-          <div class="subbar-items">
+          <div ref="protoTabsRef" class="subbar-items">
             <button
               v-for="proto in INGRESS_PROTOCOLS"
               :key="proto.id"
               type="button"
               role="tab"
               :aria-selected="activeProtocol === proto.id"
-              class="subbar-tab"
+              class="underline-tab"
               :class="{ active: activeProtocol === proto.id }"
               @click="activeProtocol = proto.id"
             >
               <span>{{ proto.label }}</span>
               <code class="mono">{{ proto.path }}</code>
             </button>
+            <span
+              v-show="protoBarVisible"
+              class="underline-tabs__bar"
+              :class="{ 'is-ready': protoBarReady }"
+              :style="protoBarStyle"
+              aria-hidden="true"
+            />
           </div>
         </div>
 
         <div class="code-stage">
-          <CodeBlock
-            :code="activeSnippet.code"
-            :display-code="activeDisplaySnippet.code"
-            :lang="activeSnippet.lang"
-            :filename="activeSnippet.filename"
-            copied-toast="已复制完整配置代码"
-          />
+          <Transition name="tab-panel" mode="out-in">
+            <div :key="snippetTransitionKey" class="code-stage-pane">
+              <CodeBlock
+                :code="activeSnippet.code"
+                :display-code="activeDisplaySnippet.code"
+                :lang="activeSnippet.lang"
+                :filename="activeSnippet.filename"
+                copied-toast="已复制完整配置代码"
+              />
 
-          <ul v-if="workspaceMode === 'client' && activeSnippet.tips?.length" class="client-tips">
-            <li v-for="(tip, idx) in activeSnippet.tips" :key="idx">
-              <PhInfo :size="13" />
-              <span>{{ tip }}</span>
-            </li>
-          </ul>
+              <ul v-if="workspaceMode === 'client' && activeSnippet.tips?.length" class="client-tips">
+                <li v-for="(tip, idx) in activeSnippet.tips" :key="idx">
+                  <PhInfo :size="13" />
+                  <span>{{ tip }}</span>
+                </li>
+              </ul>
+            </div>
+          </Transition>
         </div>
       </section>
 
@@ -564,7 +598,7 @@ function goTrace() {
             <span class="micro-pill">真实网关契约</span>
           </div>
           <ul class="status-list">
-            <li v-for="row in STATUS_GUIDE_ROWS" :key="row.code" class="status-row">
+            <li v-for="row in STATUS_GUIDE_ROWS" :key="row.code" class="guide-status-row">
               <div class="status-row-top">
                 <StatusBadge :kind="row.kind" :label="row.code" />
                 <code class="mono err-type">{{ row.errorType }}</code>
@@ -600,7 +634,7 @@ function goTrace() {
 .guide {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -609,8 +643,8 @@ function goTrace() {
 .config-grid {
   display: grid;
   grid-template-columns: minmax(260px, 1.35fr) minmax(220px, 1fr) minmax(250px, 1.15fr);
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 14px;
+  padding: 18px 20px;
 }
 
 .cfg-field {
@@ -625,19 +659,19 @@ function goTrace() {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text-secondary);
 }
 
 .micro-pill {
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 9999px;
   color: var(--text-tertiary);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   border: 1px solid var(--border-subtle);
   white-space: nowrap;
 }
@@ -646,8 +680,8 @@ function goTrace() {
   padding: 0;
   border: 0;
   background: none;
-  font: inherit;
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   color: var(--accent);
   cursor: pointer;
@@ -657,7 +691,7 @@ function goTrace() {
 .mono-input :deep(.el-input__inner),
 .mono-select :deep(.el-select__selected-item) {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .input-icon-btn {
@@ -674,7 +708,7 @@ function goTrace() {
   cursor: pointer;
   transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
 }
-.input-icon-btn:hover { background: var(--surface-recessed-strong); color: var(--text-primary); }
+.input-icon-btn:hover { background: var(--surface-recessed); color: var(--text-primary); }
 .input-icon-btn.copied { color: var(--ok-text); }
 
 .model-opt {
@@ -686,7 +720,7 @@ function goTrace() {
   min-width: 0;
 }
 .model-opt-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -700,37 +734,37 @@ function goTrace() {
 .config-foot {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 16px;
+  gap: 8px;
+  padding: 10px 20px;
   font-size: 12px;
   color: var(--text-secondary);
   border-top: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--accent) 3%, transparent);
+  background: var(--surface-card-nested);
 }
-.config-foot svg { flex: none; color: var(--accent); }
+.config-foot svg { flex: none; color: var(--text-tertiary); }
 
 /* ---------- 区块 A：3 套协议入口速查卡 ---------- */
 
 .proto-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .proto-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 
 .proto-card {
-  padding: 13px 15px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
   cursor: pointer;
   min-width: 0;
-  transition: border-color 140ms var(--ease-quick), background-color 140ms var(--ease-quick), box-shadow 140ms var(--ease-quick);
+  transition: border-color 140ms var(--ease-quick), box-shadow 140ms var(--ease-quick);
 }
 
 .proto-card:hover {
@@ -738,9 +772,7 @@ function goTrace() {
 }
 
 .proto-card.active {
-  border-color: var(--accent-border);
-  background: color-mix(in srgb, var(--accent) 5%, var(--glass-l1-bg));
-  box-shadow: var(--glass-l1-rim), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent), var(--glass-l1-shadow);
+  border-color: var(--primary-bg);
 }
 
 .proto-top {
@@ -752,57 +784,54 @@ function goTrace() {
 
 .proto-top h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .proto-active-pill {
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
   border-radius: 9999px;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  color: var(--ok-text);
+  background: var(--ok-bg);
 }
 
 .endpoint-groove {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 8px;
+  gap: 8px;
+  padding: 7px 10px;
   border-radius: var(--r-md);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
   min-width: 0;
 }
 
 .method-tag {
   flex: none;
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 500;
   padding: 2px 6px;
   border-radius: var(--r-xs);
-  line-height: 1.1;
+  line-height: 14px;
 }
 .method-tag.post {
   color: var(--ok-text);
   background: var(--ok-bg);
-  border: 1px solid var(--ok-border);
 }
 .method-tag.get {
   color: var(--accent);
   background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
 }
 
 .endpoint-path {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -826,7 +855,7 @@ function goTrace() {
 }
 .mini-copy:hover {
   color: var(--text-primary);
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
   border-color: var(--border-default);
 }
 .mini-copy.copied {
@@ -846,25 +875,25 @@ function goTrace() {
   display: inline-block;
   align-self: flex-start;
   max-width: 100%;
-  font-size: 11.5px;
-  padding: 2px 6px;
+  font-size: 12px;
+  padding: 2px 7px;
   border-radius: var(--r-xs);
   color: var(--text-primary);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .auth-note {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   line-height: 1.45;
 }
 
 .proto-use {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-secondary);
   line-height: 1.5;
 }
@@ -874,24 +903,24 @@ function goTrace() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 14px;
+  padding: 10px 18px;
   border-radius: var(--r-lg);
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 .models-path {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text-primary);
 }
 .models-desc {
   line-height: 1.5;
 }
 .inline-code {
-  font-size: 11.5px;
-  padding: 1px 5px;
+  font-size: 12px;
+  padding: 1px 6px;
   border-radius: var(--r-xs);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   color: var(--text-primary);
 }
 
@@ -913,12 +942,6 @@ function goTrace() {
   gap: 10px;
 }
 
-.seg-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
 .pill-tabs {
   display: inline-flex;
   align-items: center;
@@ -927,93 +950,67 @@ function goTrace() {
 }
 
 .pill-tab {
-  height: 28px;
-  padding: 0 11px;
-  border-radius: var(--r-md);
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
+  color: var(--text-tertiary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+  transition: background-color 140ms var(--ease-standard),
+              border-color 140ms var(--ease-standard),
+              color 140ms var(--ease-standard),
+              transform var(--dur-instant) var(--ease-standard);
 }
 
 .pill-tab:hover {
   color: var(--text-primary);
-  background: var(--surface-recessed-strong);
-}
-
-.pill-tab.active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  font-weight: 600;
-}
-
-.protocol-subbar {
-  min-height: 36px;
-  padding: 4px 14px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--border-subtle);
   background: var(--surface-recessed);
 }
 
+.pill-tab:active {
+  transform: scale(0.97);
+}
+
+.pill-tab.active {
+  color: var(--primary-ink);
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  font-weight: 500;
+}
+
+.protocol-subbar {
+  padding: 0 20px;
+  gap: 16px;
+  background: var(--surface-card);
+  flex-wrap: wrap;
+}
+
 .subbar-label {
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-tertiary);
   white-space: nowrap;
 }
 
 .subbar-items {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 24px;
   flex-wrap: wrap;
 }
 
-.subbar-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 9px;
-  border-radius: var(--r-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
-}
-.subbar-tab code {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-.subbar-tab:hover {
-  color: var(--text-primary);
-  background: var(--surface-row-hover);
-}
-.subbar-tab.active {
-  color: var(--text-primary);
-  font-weight: 600;
-  background: var(--glass-l2-bg);
-  border-color: var(--border-default);
-  box-shadow: var(--glass-l2-rim);
-}
-.subbar-tab.active code {
-  color: var(--accent);
+.code-stage {
+  padding: 18px 20px 20px;
+  min-width: 0;
 }
 
-.code-stage {
-  padding: 14px 16px 16px;
+.code-stage-pane {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1023,28 +1020,28 @@ function goTrace() {
 .client-tips {
   list-style: none;
   margin: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   border-radius: var(--r-md);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
 }
 
 .client-tips li {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  font-size: 12px;
+  gap: 8px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--text-secondary);
 }
 
 .client-tips svg {
   flex: none;
-  margin-top: 2px;
-  color: var(--accent);
+  margin-top: 3px;
+  color: var(--text-tertiary);
 }
 
 /* ---------- 右伴随栏：排障速查卡 ---------- */
@@ -1052,34 +1049,34 @@ function goTrace() {
 .side-rail {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
 }
 
 .side-card {
-  padding: 14px 16px;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
 .side-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 .side-head .micro-pill {
   margin-left: auto;
 }
 .side-icon {
-  color: var(--accent);
+  color: var(--text-secondary);
   flex: none;
 }
 
 .side-desc {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--text-secondary);
 }
@@ -1096,7 +1093,7 @@ function goTrace() {
 
 .side-foot {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   line-height: 1.5;
 }
@@ -1109,27 +1106,33 @@ function goTrace() {
   flex-direction: column;
 }
 
-.status-row {
-  padding: 9px 0;
-  border-bottom: 1px solid var(--border-subtle);
+.guide-status-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  align-items: stretch;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: left;
+  white-space: normal;
+  width: 100%;
+  box-sizing: border-box;
 }
-.status-row:first-child { padding-top: 2px; }
-.status-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+.guide-status-row:first-child { padding-top: 2px; }
+.guide-status-row:last-child { border-bottom: 0; padding-bottom: 2px; }
 
 .status-row-top {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .err-type {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  word-break: break-all;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-primary);
+  word-break: break-word;
 }
 
 .status-links {
@@ -1137,17 +1140,18 @@ function goTrace() {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  font-size: 12px;
 }
 
 .jump-link {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   padding: 0;
   border: 0;
   background: none;
-  font: inherit;
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   color: var(--accent);
   cursor: pointer;
@@ -1158,16 +1162,18 @@ function goTrace() {
 .status-reason {
   margin: 0;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--text-secondary);
+  text-align: left;
+  white-space: normal;
 }
 
 .error-format-note {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   color: var(--text-tertiary);
 }

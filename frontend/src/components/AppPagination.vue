@@ -5,7 +5,7 @@ import { fmtInt } from '../api'
 
 type PageSlot = number | 'prev-5' | 'next-5'
 
-/** 全站统一分页底栏：内嵌在 .panel 底部，Ghost 通透页码 + 柔和主色玻璃激活态。 */
+/** 全站统一分页底栏：纯白细边底栏 + 炭黑/反色高对比激活页码 + 13px 清晰字号。 */
 const props = withDefaults(defineProps<{
   page: number
   pageSize: number
@@ -215,10 +215,10 @@ function onJumpBlur() {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  min-height: 48px;
-  padding: 10px 16px;
+  min-height: 52px;
+  padding: 12px 20px;
   box-sizing: border-box;
-  background: var(--surface-recessed);
+  background: var(--surface-card);
   border-top: 1px solid var(--border-subtle);
   transition: opacity 140ms var(--ease-quick);
 }
@@ -229,14 +229,15 @@ function onJumpBlur() {
 }
 
 .summary {
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 400;
   color: var(--text-tertiary);
   white-space: nowrap;
 }
 
 .summary b {
-  color: var(--text-secondary);
-  font-weight: 550;
+  color: var(--text-primary);
+  font-weight: 500;
 }
 
 .summary-compact {
@@ -252,95 +253,101 @@ function onJumpBlur() {
 
 .divider {
   width: 1px;
-  height: 14px;
+  height: 16px;
   flex: none;
   background: var(--border-subtle);
 }
 
 .size-select {
-  width: 94px;
+  width: 102px;
 }
 
 .size-select :deep(.el-select__wrapper) {
-  min-height: 28px;
-  height: 28px;
-  padding: 0 7px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 13px;
   background: var(--surface-input);
-  box-shadow: 0 0 0 1px var(--border-subtle) inset;
+  box-shadow: 0 0 0 1px var(--border-default) inset;
   transition: background-color 120ms var(--ease-quick), box-shadow 120ms var(--ease-quick);
 }
 
 .size-select :deep(.el-select__wrapper:hover) {
-  background: var(--surface-input-hover);
-  box-shadow: 0 0 0 1px var(--border-default) inset;
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
 }
 
 .size-select :deep(.el-select__wrapper.is-focused) {
-  box-shadow: 0 0 0 1px var(--accent) inset, var(--accent-ring);
+  box-shadow: 0 0 0 1px var(--border-strong) inset, var(--accent-ring);
 }
 
 .size-select :deep(.el-select__selected-item) {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 
 .pager-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .slots {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .pg-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
   box-sizing: border-box;
-  border-radius: var(--r-sm);
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   box-shadow: none;
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1;
   cursor: pointer;
   user-select: none;
-  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+  transition: background-color 140ms var(--ease-standard),
+              border-color 140ms var(--ease-standard),
+              color 140ms var(--ease-standard),
+              transform var(--dur-instant) var(--ease-standard);
 }
 
 .nav-btn,
 .ellipsis-btn {
-  width: 28px;
+  width: 30px;
   padding: 0;
 }
 
 .pg-btn:not(:disabled):not(.is-active):hover {
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   border-color: transparent;
   color: var(--text-primary);
 }
 
+.pg-btn:not(:disabled):active {
+  transform: scale(0.95);
+}
+
 .pg-btn.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--pager-active-text);
-  font-weight: 600;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  color: var(--primary-ink);
+  font-weight: 500;
+  box-shadow: none;
 }
 
 .pg-btn:disabled {
@@ -356,27 +363,40 @@ function onJumpBlur() {
   box-shadow: var(--accent-ring);
 }
 
-.pg-btn.is-active:focus-visible {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), var(--accent-ring);
-}
-
 .ellipsis-btn {
+  position: relative;
   color: var(--text-tertiary);
 }
 
+.ellipsis-btn .icon-dots,
 .ellipsis-btn .icon-jump {
-  display: none;
-  color: var(--pager-active-text);
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  transition: opacity 120ms var(--ease-standard), transform 120ms var(--ease-standard);
+}
+
+.ellipsis-btn .icon-dots {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ellipsis-btn .icon-jump {
+  opacity: 0;
+  transform: scale(0.85);
+  color: var(--text-primary);
 }
 
 .ellipsis-btn:not(:disabled):hover .icon-dots,
 .ellipsis-btn:not(:disabled):focus-visible .icon-dots {
-  display: none;
+  opacity: 0;
+  transform: scale(0.85);
 }
 
 .ellipsis-btn:not(:disabled):hover .icon-jump,
 .ellipsis-btn:not(:disabled):focus-visible .icon-jump {
-  display: inline-flex;
+  opacity: 1;
+  transform: scale(1);
 }
 
 .compact-indicator {
@@ -384,13 +404,13 @@ function onJumpBlur() {
   align-items: center;
   gap: 4px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: 13px;
   white-space: nowrap;
 }
 
 .compact-indicator b {
   color: var(--text-primary);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .compact-indicator .slash {
@@ -401,36 +421,35 @@ function onJumpBlur() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-tertiary);
   white-space: nowrap;
 }
 
 .jump-input {
-  width: 44px;
-  height: 28px;
+  width: 48px;
+  height: 30px;
   padding: 0 6px;
   box-sizing: border-box;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
   background: var(--surface-input);
   color: var(--text-primary);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: 13px;
   text-align: center;
   transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), box-shadow 120ms var(--ease-quick);
 }
 
 .jump-input:hover:not(:disabled) {
-  background: var(--surface-input-hover);
-  border-color: var(--border-default);
+  border-color: var(--border-strong);
 }
 
 .jump-input:focus,
 .jump-input:focus-visible {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--border-strong);
   box-shadow: var(--accent-ring);
 }
 

@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
-  PhPlus, PhArrowRight, PhWarning, PhCheck, PhUsers, PhWallet, PhKey, PhMagnifyingGlass, PhArrowClockwise, PhCurrencyDollar,
+  PhPlus, PhArrowRight, PhWarning, PhUsers, PhWallet, PhKey, PhMagnifyingGlass, PhArrowClockwise, PhDotsThree, PhListMagnifyingGlass,
 } from '@phosphor-icons/vue'
 import { api, fmtInt, fmtTime } from '../api'
 import { toast } from '../notify'
@@ -15,12 +15,12 @@ import Money from '../components/Money.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 
 interface User { id: number; name: string; balance: number; groupRatio: number; createdAt: string }
 type BalanceFilter = 'all' | 'alert' | 'healthy'
 
 const QUICK_AMOUNTS = [10, 50, 100, 500]
-/** 余额低于此值（美元）标为「余额偏低」提醒及时充值。 */
 const LOW_BALANCE_USD = 5
 
 const route = useRoute()
@@ -42,7 +42,6 @@ async function load() {
 
 onMounted(async () => {
   await Promise.all([load(), ensure()])
-  // 命令面板「新增用户」带过来的
   if (route.query.action === 'new') {
     router.replace({ query: {} })
     openCreate()
@@ -89,6 +88,12 @@ const stats = computed(() => {
     usersWithKeys,
   }
 })
+
+const statusFilterOptions = computed(() => [
+  { value: 'all', label: `全部（${stats.value.total}）` },
+  { value: 'alert', label: `需关注（${stats.value.alert}）` },
+  { value: 'healthy', label: `正常（${stats.value.healthy}）` },
+])
 
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
@@ -185,59 +190,92 @@ async function confirmTopUp() {
 
 const openKeys = (u: User) => router.push({ path: '/keys', query: { userId: String(u.id) } })
 const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: String(u.id), range: '7d' } })
+
+function onMoreCommand(u: User, cmd: string) {
+  if (cmd === 'trace') openTraces(u)
+  else if (cmd === 'keys') openKeys(u)
+}
 </script>
 
 <template>
   <div class="users">
     <Teleport to="#page-actions" defer>
-      <el-button :loading="loading" @click="load"><PhArrowClockwise v-if="!loading" :size="14" />刷新</el-button>
-      <el-button type="primary" @click="openCreate"><PhPlus :size="14" weight="bold" />新增用户</el-button>
+      <el-button :loading="loading" @click="load"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
+      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新增用户</el-button>
     </Teleport>
 
+    <!-- 统一 KPI 4 卡行：柔彩圆角图标徽章 + 32px / 400 轻盈大数字 -->
     <div class="kpis">
-      <div class="kpi glass-l1">
-        <div class="kpi-head"><span>用户总数</span><PhUsers :size="15" /></div>
-        <div class="kpi-value"><span class="num">{{ fmtInt(stats.total) }}</span></div>
+      <div class="kpi surface-card">
+        <div class="kpi-head">
+          <span class="kpi-title">用户总数</span>
+          <span class="kpi-icon tone-purple" aria-hidden="true"><PhUsers :size="18" /></span>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-hero">{{ fmtInt(stats.total) }}</span>
+        </div>
         <div class="kpi-foot num">正常 {{ stats.healthy }} · 需关注 {{ stats.alert }}</div>
       </div>
-      <div class="kpi glass-l1">
-        <div class="kpi-head"><span>账户总余额</span><PhWallet :size="15" /></div>
-        <div class="kpi-value"><Money :value="stats.totalBalance" strong /></div>
+
+      <div class="kpi surface-card">
+        <div class="kpi-head">
+          <span class="kpi-title">账户总余额</span>
+          <span class="kpi-icon tone-green" aria-hidden="true"><PhWallet :size="18" /></span>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-hero kpi-money"><Money :value="stats.totalBalance" /></span>
+        </div>
         <div class="kpi-foot">全部用户净余额（USD）</div>
       </div>
-      <button type="button" class="kpi glass-l1 kpi-btn" :class="{ active: statusFilter === 'alert' }" @click="toggleAlertFilter">
-        <span class="kpi-head"><span>余额预警</span><PhWarning :size="15" /></span>
-        <span class="kpi-value">
-          <span class="num" :class="{ bad: stats.overdue > 0, warn: stats.overdue === 0 && stats.low > 0 }">{{ fmtInt(stats.alert) }}</span>
-          <StatusBadge v-if="stats.alert === 0" kind="ok" :icon="PhCheck" label="全部充足" />
+
+      <button type="button" class="kpi surface-card kpi-btn" :class="{ active: statusFilter === 'alert' }" @click="toggleAlertFilter">
+        <span class="kpi-head">
+          <span class="kpi-title">余额预警</span>
+          <span class="kpi-icon tone-red" aria-hidden="true"><PhWarning :size="18" /></span>
+        </span>
+        <span class="kpi-body">
+          <span class="kpi-hero" :class="{ bad: stats.overdue > 0, warn: stats.overdue === 0 && stats.low > 0 }">{{ fmtInt(stats.alert) }}</span>
+          <StatusBadge v-if="stats.alert === 0" kind="ok" label="全部充足" />
           <StatusBadge v-else-if="stats.overdue > 0" kind="err" :label="`${stats.overdue} 欠费${stats.low ? ` · ${stats.low} 偏低` : ''}`" />
           <StatusBadge v-else kind="warn" :label="`${stats.low} 余额偏低`" />
         </span>
         <span class="kpi-foot">余额不足或低于 ${{ LOW_BALANCE_USD }} · 点击筛选</span>
       </button>
-      <div class="kpi glass-l1">
-        <div class="kpi-head"><span>已发放密钥</span><PhKey :size="15" /></div>
-        <div class="kpi-value"><span class="num">{{ fmtInt(stats.totalKeys) }}</span></div>
+
+      <div class="kpi surface-card">
+        <div class="kpi-head">
+          <span class="kpi-title">已发放密钥</span>
+          <span class="kpi-icon tone-amber" aria-hidden="true"><PhKey :size="18" /></span>
+        </div>
+        <div class="kpi-body">
+          <span class="kpi-hero">{{ fmtInt(stats.totalKeys) }}</span>
+        </div>
         <div class="kpi-foot num">覆盖 {{ stats.usersWithKeys }} / {{ stats.total }} 位用户</div>
       </div>
     </div>
 
     <section class="panel">
       <div class="panel-toolbar">
-        <el-input v-model="search" placeholder="搜索用户名或 #ID…" clearable class="w-search">
-          <template #prefix><PhMagnifyingGlass :size="13" /></template>
-        </el-input>
-        <el-radio-group v-model="statusFilter" class="segmented">
-          <el-radio-button value="all">全部（{{ stats.total }}）</el-radio-button>
-          <el-radio-button value="alert">需关注（{{ stats.alert }}）</el-radio-button>
-          <el-radio-button value="healthy">正常（{{ stats.healthy }}）</el-radio-button>
-        </el-radio-group>
-        <span class="toolbar-meta num">显示 {{ filtered.length }} / {{ rows.length }} 位用户</span>
+        <div class="toolbar-title">
+          <h2>用户列表</h2>
+          <span class="toolbar-count num">显示 {{ filtered.length }} / {{ rows.length }} 位用户</span>
+        </div>
+        <div class="toolbar-right">
+          <el-input v-model="search" placeholder="搜索用户名或 #ID…" clearable class="w-search">
+            <template #prefix><PhMagnifyingGlass :size="14" /></template>
+          </el-input>
+          <SegmentedControl
+            v-model="statusFilter"
+            :options="statusFilterOptions"
+            class="toolbar-seg"
+            aria-label="用户余额状态筛选"
+          />
+        </div>
       </div>
 
       <TableSkeleton v-if="loading && !rows.length" :cols="6" :rows="5" />
       <EmptyState v-else-if="!rows.length" title="还没有用户" description="先建一个用户并充值，再给它发 API Key。">
-        <el-button type="primary" @click="openCreate"><PhPlus :size="13" />新增用户</el-button>
+        <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新增用户</el-button>
       </EmptyState>
       <EmptyState v-else-if="!filtered.length" title="没有匹配的用户" description="调整搜索关键词或切换余额状态筛选后再试。">
         <el-button @click="search = ''; statusFilter = 'all'">重置筛选</el-button>
@@ -245,12 +283,12 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
       <el-table v-else :data="pagedRows" border :fit="true" row-key="id" :row-class-name="rowClass"
         :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
         @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-        <el-table-column column-key="user" label="用户" :width="colWidth('user')" min-width="220">
+        <el-table-column column-key="user" label="用户" :width="colWidth('user')" min-width="224">
           <template #default="{ row }">
             <div class="user-cell">
               <span class="avatar" :class="avatarTone(row.id)" aria-hidden="true">{{ initials(row.name) }}</span>
               <div class="user-meta">
-                <b :title="row.name">{{ row.name }}</b>
+                <span class="user-name" :title="row.name">{{ row.name }}</span>
                 <small class="mono">#{{ row.id }}</small>
               </div>
             </div>
@@ -258,22 +296,22 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
         </el-table-column>
         <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="116">
           <template #default="{ row }">
-            <StatusBadge v-if="balanceState(row) === 'overdue'" kind="err" :icon="PhWarning" label="余额不足" />
-            <StatusBadge v-else-if="balanceState(row) === 'low'" kind="warn" :icon="PhWarning" label="余额偏低" />
-            <StatusBadge v-else kind="ok" :icon="PhCheck" label="正常" />
+            <StatusBadge v-if="balanceState(row) === 'overdue'" kind="err" label="余额不足" />
+            <StatusBadge v-else-if="balanceState(row) === 'low'" kind="warn" label="余额偏低" />
+            <StatusBadge v-else kind="ok" label="正常" />
           </template>
         </el-table-column>
-        <el-table-column column-key="balance" label="账户余额（USD）" :width="colWidth('balance')" min-width="156" align="right" header-align="right">
+        <el-table-column column-key="balance" label="账户余额（USD）" :width="colWidth('balance')" min-width="160" align="right" header-align="right">
           <template #default="{ row }">
-            <Money :value="row.balance" strong :class="{ neg: balanceState(row) === 'overdue', low: balanceState(row) === 'low' }" />
+            <Money :value="row.balance" :class="{ neg: balanceState(row) === 'overdue', low: balanceState(row) === 'low' }" />
           </template>
         </el-table-column>
-        <el-table-column column-key="groupRatio" label="计费倍率" :width="colWidth('groupRatio')" min-width="96" align="right" header-align="right">
+        <el-table-column column-key="groupRatio" label="计费倍率" :width="colWidth('groupRatio')" min-width="102" align="right" header-align="right">
           <template #default="{ row }">
             <span class="ratio mono" :class="ratioTone(Number(row.groupRatio))">{{ Number(row.groupRatio).toFixed(1) }}×</span>
           </template>
         </el-table-column>
-        <el-table-column column-key="keys" label="API Key" :width="colWidth('keys')" min-width="98" align="right" header-align="right">
+        <el-table-column column-key="keys" label="API Key" :width="colWidth('keys')" min-width="104" align="right" header-align="right">
           <template #default="{ row }">
             <button type="button" class="key-pill" :class="{ empty: keyCount(row) === 0 }" @click="openKeys(row)">
               <PhKey :size="12" />
@@ -281,15 +319,29 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
             </button>
           </template>
         </el-table-column>
-        <el-table-column column-key="createdAt" label="创建时间" :width="colWidth('createdAt')" min-width="176" align="right" header-align="right">
-          <template #default="{ row }"><span class="num muted-strong nowrap">{{ fmtTime(row.createdAt) }}</span></template>
+        <el-table-column column-key="createdAt" label="创建时间" :width="colWidth('createdAt')" min-width="180" align="right" header-align="right">
+          <template #default="{ row }"><span class="num time-cell nowrap">{{ fmtTime(row.createdAt) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="actions" label="操作" width="180" align="right" header-align="right" fixed="right" :resizable="false">
+        <el-table-column column-key="actions" label="操作" width="184" align="right" header-align="right" fixed="right" :resizable="false">
           <template #default="{ row }">
             <div class="table-ops">
-              <button type="button" class="topup-pill" @click="openTopUp(row)"><PhCurrencyDollar :size="12" weight="bold" />充值</button>
-              <el-button link @click="openTraces(row)">Trace</el-button>
-              <el-button link @click="openEdit(row)">编辑</el-button>
+              <button type="button" class="op-btn primary" @click="openTopUp(row)">充值</button>
+              <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
+              <el-dropdown trigger="click" placement="bottom-end" @command="(cmd: string) => onMoreCommand(row, cmd)">
+                <button type="button" class="op-btn icon-only" aria-label="更多操作">
+                  <PhDotsThree :size="16" weight="bold" />
+                </button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="trace">
+                      <PhListMagnifyingGlass :size="14" />查看 Trace
+                    </el-dropdown-item>
+                    <el-dropdown-item command="keys">
+                      <PhKey :size="14" />管理 API Key
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </template>
         </el-table-column>
@@ -348,89 +400,216 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
 </template>
 
 <style scoped>
-.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-.kpi { padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; text-align: left; font: inherit; color: inherit; }
-.kpi-btn { cursor: pointer; transition: border-color 120ms var(--ease-quick), background-color 120ms var(--ease-quick); }
-.kpi-btn:hover { border-color: var(--border-strong); }
-.kpi-btn.active { border-color: var(--accent-border); box-shadow: var(--glass-l1-rim), var(--accent-ring); }
-.kpi-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-secondary); font-weight: 500; }
-.kpi-head svg { color: var(--text-tertiary); }
-.kpi-value { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 24px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.15; }
-.kpi-value :deep(.money) { font-size: 24px; }
-.kpi-foot { display: block; font-size: 11.5px; color: var(--text-tertiary); }
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.kpi {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+}
+
+.kpi-btn {
+  cursor: pointer;
+  transition: border-color 120ms var(--ease-quick), box-shadow 120ms var(--ease-quick);
+}
+
+.kpi-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.kpi-btn.active {
+  border-color: var(--primary-bg);
+  box-shadow: var(--accent-ring);
+}
+
+.kpi-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.kpi-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.kpi-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.kpi-icon.tone-purple { background: var(--tone-purple-bg); color: var(--tone-purple-fg); }
+.kpi-icon.tone-green { background: var(--tone-green-bg); color: var(--tone-green-fg); }
+.kpi-icon.tone-red { background: var(--tone-red-bg); color: var(--tone-red-fg); }
+.kpi-icon.tone-amber { background: var(--tone-amber-bg); color: var(--tone-amber-fg); }
+
+.kpi-body {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.kpi-hero {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 38px;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+}
+
+.kpi-money :deep(.money) {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 32px;
+  font-weight: 400;
+  line-height: 38px;
+  letter-spacing: -0.03em;
+}
+
+.kpi-foot {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-tertiary);
+}
+
 .bad { color: var(--err-text); }
 .warn { color: var(--warn-text); }
 
-.w-search { width: 240px; }
-.toolbar-meta { margin-left: auto; font-size: 12px; color: var(--text-tertiary); }
+.w-search { width: 220px; }
+.toolbar-seg { height: 34px; }
 
 .user-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .avatar {
-  width: 30px; height: 30px; flex: none; border-radius: var(--r-md); display: grid; place-items: center;
-  font-size: 12.5px; font-weight: 650; border: 1px solid transparent;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 600;
 }
-.tone-0 { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
-.tone-1 { color: var(--ok-text); background: var(--ok-bg); border-color: var(--ok-border); }
-.tone-2 { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); }
-.tone-3 { color: #7c3aed; background: rgba(124, 58, 237, 0.1); border-color: rgba(124, 58, 237, 0.24); }
-.tone-4 { color: #0284c7; background: rgba(2, 132, 199, 0.1); border-color: rgba(2, 132, 199, 0.24); }
-:global(html.dark) .tone-3 { color: #c4b5fd; background: rgba(167, 139, 250, 0.14); border-color: rgba(167, 139, 250, 0.28); }
-:global(html.dark) .tone-4 { color: #7dd3fc; background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.28); }
+.avatar.tone-0 { color: var(--accent); background: var(--accent-soft); }
+.avatar.tone-1 { color: var(--ok-text); background: var(--ok-bg); }
+.avatar.tone-2 { color: var(--warn-text); background: var(--warn-bg); }
+.avatar.tone-3 { color: var(--tone-purple-fg); background: var(--tone-purple-bg); }
+.avatar.tone-4 { color: var(--tone-sky-fg); background: var(--tone-sky-bg); }
 
 .user-meta { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
-.user-meta b { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.user-meta small { font-size: 11px; color: var(--text-tertiary); }
+.user-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-meta small { font-size: 12px; color: var(--text-tertiary); }
 
 .neg, .neg :deep(.tail) { color: var(--err-text) !important; }
 .low { color: var(--warn-text); }
-:deep(.el-table__row.is-overdue > td:first-child) { box-shadow: inset 2.5px 0 0 var(--err-solid); }
-:deep(.el-table__row.is-low > td:first-child) { box-shadow: inset 2.5px 0 0 var(--warn-solid); }
+:deep(.el-table__row.is-overdue > td:first-child) { box-shadow: inset 2px 0 0 var(--err-dot); }
+:deep(.el-table__row.is-low > td:first-child) { box-shadow: inset 2px 0 0 var(--warn-dot); }
 
 .ratio {
-  display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: var(--r-sm);
-  border: 1px solid var(--border-subtle); background: var(--surface-recessed-strong); color: var(--text-secondary);
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-recessed);
+  color: var(--text-secondary);
 }
-.ratio.discount { color: var(--ok-text); background: var(--ok-bg); border-color: var(--ok-border); }
-.ratio.markup { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.ratio.discount { color: var(--ok-text); background: var(--ok-bg); }
+.ratio.markup { color: var(--accent); background: var(--accent-soft); }
 
 .key-pill {
-  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 9999px;
-  border: 1px solid var(--border-default); background: var(--glass-l2-bg); color: var(--text-primary);
-  font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
   transition: border-color 120ms var(--ease-quick), color 120ms var(--ease-quick), background-color 120ms var(--ease-quick);
 }
-.key-pill:hover { border-color: var(--accent-border); color: var(--accent); background: var(--accent-soft); }
-.key-pill.empty { color: var(--text-tertiary); background: var(--surface-recessed); border-color: var(--border-subtle); }
+.key-pill:hover { border-color: var(--border-strong); background: var(--surface-recessed); }
+.key-pill.empty { color: var(--text-tertiary); background: var(--surface-card-nested); border-color: var(--border-subtle); }
 
-.topup-pill {
-  display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 10px; border-radius: var(--r-sm);
-  border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent);
-  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
-  transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
-}
-.topup-pill:hover { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.time-cell { font-size: 13px; color: var(--text-secondary); }
 .nowrap { white-space: nowrap; }
-
-.muted-strong { color: var(--text-secondary); }
 .hint { margin-left: 10px; font-size: 12px; color: var(--text-tertiary); }
-.preview { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-radius: var(--r-lg);
-  background: var(--surface-recessed); border: 1px solid var(--border-subtle); margin-bottom: 16px; color: var(--text-tertiary); }
-.preview span { display: block; font-size: 11.5px; margin-bottom: 4px; }
-.preview b { font-size: 16px; font-weight: 650; color: var(--text-primary); }
+
+.preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 16px;
+  color: var(--text-tertiary);
+}
+.preview span { display: block; font-size: 12px; margin-bottom: 4px; }
+.preview b { font-size: 16px; font-weight: 600; color: var(--text-primary); }
 .preview .after { text-align: right; }
 .preview .pos { color: var(--ok-text); }
-.lbl { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 8px; }
-.amount :deep(.el-input__inner) { font-family: var(--font-mono); font-size: 16px; font-weight: 650; }
-.err { margin: 6px 0 0; font-size: 11.5px; color: var(--err-text); }
-.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
-.quick button { padding: 7px 0; border-radius: var(--r-md); border: 1px solid var(--border-default); background: var(--glass-l2-bg);
-  font: inherit; font-family: var(--font-mono); font-size: 12.5px; cursor: pointer; color: var(--text-primary); transition: background-color 120ms var(--ease-quick); }
-.quick button:hover { background: var(--surface-input-hover); }
-.quick button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
+.lbl { display: block; font-size: 13px; font-weight: 500; margin-bottom: 8px; }
+.amount :deep(.el-input__inner) { font-family: var(--font-mono); font-size: 16px; font-weight: 600; }
+.err { margin: 6px 0 0; font-size: 12px; color: var(--err-text); }
+.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+.quick button {
+  padding: 8px 0;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-card);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
+}
+.quick button:hover { background: var(--surface-card-nested); border-color: var(--border-strong); }
+.quick button.on { color: var(--primary-ink); background: var(--primary-bg); border-color: var(--primary-bg); }
 
-@media (min-width: 1680px) {
-  .kpis { gap: 16px; margin-bottom: 16px; }
-  .kpi { padding: 16px 20px; }
+@media (max-width: 1360px) {
+  .kpi-hero,
+  .kpi-money :deep(.money) {
+    font-size: 24px;
+    line-height: 32px;
+  }
 }
 
 @media (max-width: 1120px) {

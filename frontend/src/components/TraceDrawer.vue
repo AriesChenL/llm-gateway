@@ -38,7 +38,6 @@ const attemptBadge = (a: Attempt) => attemptStatusBadge(a.status, true)
 
 const isFinal = (a: Attempt) => props.log != null && a.channelId === props.log.channelId && a.status === props.log.statusCode
 
-/** 错误内容：最后一次失败尝试的上游返回，没有时用请求本身的错误。 */
 const errorSource = computed(() => {
   if (!props.log) return null
   const failed = [...timeline.value].reverse().find((a) => a.error && a.status !== -1 && !(a.status >= 200 && a.status < 300))
@@ -52,7 +51,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
 </script>
 
 <template>
-  <el-drawer append-to-body :model-value="log != null" size="620px" :with-header="false" @close="emit('close')">
+  <el-drawer append-to-body :model-value="log != null" size="640px" :with-header="false" @close="emit('close')">
     <div v-if="log" class="trace">
       <header class="top">
         <StatusBadge :kind="log.statusCode == null ? 'err' : statusKind(log.statusCode)" size="md"
@@ -68,7 +67,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
         <div class="pager">
           <el-tooltip content="上一条（↑ 或 k）"><el-button circle size="small" :disabled="!hasPrev" @click="emit('prev')"><PhCaretUp :size="14" /></el-button></el-tooltip>
           <el-tooltip content="下一条（↓ 或 j）"><el-button circle size="small" :disabled="!hasNext" @click="emit('next')"><PhCaretDown :size="14" /></el-button></el-tooltip>
-          <el-button circle size="small" text aria-label="关闭" @click="emit('close')"><PhX :size="15" /></el-button>
+          <el-button circle size="small" text aria-label="关闭" @click="emit('close')"><PhX :size="16" /></el-button>
         </div>
       </header>
 
@@ -83,23 +82,23 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
           <div>
             <dt>用户</dt>
             <dd>{{ userName(log.userId) }}</dd>
-            <button class="pin" @click="emit('filter', 'userId', String(log.userId))"><PhFunnel :size="11" />加为筛选</button>
+            <button type="button" class="pin" @click="emit('filter', 'userId', String(log.userId))"><PhFunnel :size="12" />加为筛选</button>
           </div>
           <div>
             <dt>API Key</dt>
             <dd>{{ keyLabel(log.apiKeyId) }}<span v-if="keyPrefix" class="sub mono">{{ keyPrefix }}…</span></dd>
-            <button class="pin" @click="emit('filter', 'apiKeyId', String(log.apiKeyId))"><PhFunnel :size="11" />加为筛选</button>
+            <button type="button" class="pin" @click="emit('filter', 'apiKeyId', String(log.apiKeyId))"><PhFunnel :size="12" />加为筛选</button>
           </div>
           <div>
             <dt>最终渠道</dt>
             <dd>{{ log.channelId == null ? '未发往上游' : channelName(log.channelId) }}</dd>
-            <button v-if="log.channelId != null" class="pin" @click="emit('filter', 'channelId', String(log.channelId))"><PhFunnel :size="11" />加为筛选</button>
+            <button v-if="log.channelId != null" type="button" class="pin" @click="emit('filter', 'channelId', String(log.channelId))"><PhFunnel :size="12" />加为筛选</button>
           </div>
           <div>
             <dt>模型 · 上游名</dt>
             <dd class="mono">{{ log.model }}<span v-if="log.upstreamModel && log.upstreamModel !== log.model" class="sub"> → {{ log.upstreamModel }}</span></dd>
             <p v-if="log.requestedModel" class="note">请求名 <span class="mono">{{ log.requestedModel }}</span>（别名）</p>
-            <button class="pin" @click="emit('filter', 'model', log.model)"><PhFunnel :size="11" />加为筛选</button>
+            <button type="button" class="pin" @click="emit('filter', 'model', log.model)"><PhFunnel :size="12" />加为筛选</button>
           </div>
           <div>
             <dt>首字 / 总耗时</dt>
@@ -109,7 +108,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
             <dt>最终状态</dt>
             <dd class="num">{{ log.statusCode == null ? '-' : 'HTTP ' + log.statusCode }}
               <span v-if="failover && log.statusCode === 200" class="sub">已自动容灾</span></dd>
-            <button v-if="log.statusCode != null" class="pin" @click="emit('filter', 'status', String(log.statusCode))"><PhFunnel :size="11" />加为筛选</button>
+            <button v-if="log.statusCode != null" type="button" class="pin" @click="emit('filter', 'status', String(log.statusCode))"><PhFunnel :size="12" />加为筛选</button>
           </div>
         </dl>
 
@@ -121,7 +120,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
           <div class="cost"><span>费用</span><b><Money :value="log.cost" /></b></div>
         </div>
 
-        <section>
+        <section class="drawer-sec">
           <div class="section-head">
             <h3 class="section-title">渠道尝试时间轴</h3>
             <span class="hint num">总跨度 {{ fmtMs(log.durationMs) }} · 按顺序执行</span>
@@ -145,7 +144,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
           </div>
         </section>
 
-        <section v-if="errorSource">
+        <section v-if="errorSource" class="drawer-sec">
           <div class="section-head">
             <h3 class="section-title">错误内容（{{ errorSource.title }}）</h3>
             <el-button size="small" @click="copyText(errorSource!.text, '已复制错误内容')"><PhCopy :size="13" />复制错误</el-button>
@@ -158,68 +157,309 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
 </template>
 
 <style scoped>
-.trace { display: flex; flex-direction: column; height: 100%; }
-.top { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px 14px; border-bottom: 1px solid var(--border-subtle); }
-.title { flex: 1; min-width: 0; }
-.title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.title h2 { margin: 0; font-size: 15.5px; font-weight: 600; }
-.title p { margin: 4px 0 0; color: var(--text-tertiary); font-size: 11.5px; }
-.pager { display: flex; gap: 6px; }
-.pager .el-button + .el-button { margin-left: 0; }
-
-.body { flex: 1; overflow: auto; padding: 14px 18px 22px; }
-
-.id-box { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--r-lg); background: var(--surface-recessed); border: 1px solid var(--border-subtle); }
-.id-box code { flex: 1; font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; }
-.id-box .el-button + .el-button { margin-left: 0; }
-
-.summary { display: grid; grid-template-columns: 1fr 1fr; margin: 12px 0; border-radius: var(--r-lg); overflow: hidden; border: 1px solid var(--border-subtle); }
-.summary > div { position: relative; padding: 10px 12px; background: var(--surface-recessed); }
-.summary > div:nth-child(odd) { border-right: 1px solid var(--border-subtle); }
-.summary > div:nth-child(n + 3) { border-top: 1px solid var(--border-subtle); }
-.summary > div:hover { background: var(--surface-row-selected); }
-.summary dt { font-size: 11.5px; color: var(--text-tertiary); margin-bottom: 4px; }
-.summary dd { margin: 0; font-size: 13px; font-weight: 600; }
-.summary .sub { margin-left: 6px; color: var(--text-tertiary); font-weight: 400; font-size: 12px; }
-.summary .note { margin: 3px 0 0; font-size: 11.5px; color: var(--text-tertiary); }
-.pin {
-  position: absolute; top: 8px; right: 8px; display: inline-flex; align-items: center; gap: 3px;
-  padding: 2px 6px; border-radius: var(--r-sm); font: inherit; font-size: 11px; font-weight: 500; cursor: pointer;
-  color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border);
-  opacity: 0; transition: opacity 120ms var(--ease-quick);
+.trace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--surface-overlay);
 }
-.summary > div:hover .pin, .pin:focus-visible { opacity: 1; }
 
-.usage { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 18px; }
-.usage > div { padding: 9px 11px; border-radius: var(--r-lg); background: var(--surface-recessed); border: 1px solid var(--border-subtle); }
-.usage span { display: block; font-size: 11.5px; color: var(--text-tertiary); margin-bottom: 3px; }
-.usage b { font-size: 14px; font-weight: 650; }
-.usage .cost { background: var(--accent-soft); border-color: var(--accent-border); }
-.usage .cost span { color: var(--accent); }
-.usage .cost :deep(.money) { color: var(--accent); }
+.top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
 
-.section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
-.hint { font-size: 11.5px; color: var(--text-tertiary); }
-.none { color: var(--text-tertiary); font-size: 12.5px; margin: 0 0 16px; }
+.title {
+  flex: 1;
+  min-width: 0;
+}
 
-.attempt { margin-bottom: 10px; padding: 10px 12px; border-radius: var(--r-lg); border: 1px solid var(--border-subtle); background: var(--surface-recessed); }
-.attempt.skipped { border: 1px dashed var(--border-strong); background: transparent; }
-.attempt-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
-.attempt-head .idx { color: var(--text-tertiary); font-size: 11.5px; }
-.attempt-head .name { font-weight: 600; }
-.attempt-head .ms { margin-left: auto; color: var(--text-tertiary); font-size: 11.5px; }
-.attempt-head .ms.ok { color: var(--ok-text); }
-.track { position: relative; height: 5px; margin-top: 9px; border-radius: 9999px; background: var(--surface-recessed-strong); }
-.track i { position: absolute; top: 0; bottom: 0; border-radius: 9999px; }
-.track i.ok { background: var(--ok-solid); }
-.track i.warn { background: var(--warn-solid); }
-.track i.err { background: var(--err-solid); }
-.attempt.skipped .attempt-error { border-top: 1px dashed var(--border-strong); padding-top: 8px; }
-.attempt-error { margin: 8px 0 0; font-size: 11.5px; color: var(--err-text); white-space: pre-wrap; word-break: break-all; max-height: 72px; overflow: auto; }
-.attempt-error.muted { color: var(--text-tertiary); }
+.title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.title p {
+  margin: 4px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.pager {
+  display: flex;
+  gap: 6px;
+}
+
+.pager .el-button + .el-button {
+  margin-left: 0;
+}
+
+.body {
+  flex: 1;
+  overflow: auto;
+  padding: 18px 20px 24px;
+}
+
+.id-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+}
+
+.id-box code {
+  flex: 1;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.id-box .el-button + .el-button {
+  margin-left: 0;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 14px 0;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.summary > div {
+  position: relative;
+  padding: 12px 14px;
+  background: var(--surface-card-nested);
+  transition: background-color 120ms var(--ease-quick);
+}
+
+.summary > div:nth-child(odd) {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.summary > div:nth-child(n + 3) {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.summary > div:hover {
+  background: var(--surface-recessed);
+}
+
+.summary dt {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.summary dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.summary .sub {
+  margin-left: 6px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+  font-size: 12px;
+}
+
+.summary .note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.pin {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-quick);
+}
+
+.summary > div:hover .pin,
+.pin:focus-visible {
+  opacity: 1;
+}
+
+.usage {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.usage > div {
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+}
+
+.usage span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.usage b {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.usage .cost {
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
+}
+
+.drawer-sec + .drawer-sec {
+  margin-top: 20px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.none {
+  color: var(--text-tertiary);
+  font-size: 13px;
+  margin: 0 0 16px;
+}
+
+.attempt {
+  margin-bottom: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card-nested);
+}
+
+.attempt.skipped {
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+}
+
+.attempt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.attempt-head .idx {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.attempt-head .name {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.attempt-head .ms {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.attempt-head .ms.ok {
+  color: var(--ok-text);
+}
+
+.track {
+  position: relative;
+  height: 5px;
+  margin-top: 10px;
+  border-radius: 9999px;
+  background: var(--surface-recessed-strong);
+}
+
+.track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 9999px;
+}
+
+.track i.ok { background: var(--ok-dot); }
+.track i.warn { background: var(--warn-dot); }
+.track i.err { background: var(--err-dot); }
+
+.attempt.skipped .attempt-error {
+  border-top: 1px dashed var(--border-strong);
+  padding-top: 8px;
+}
+
+.attempt-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--err-text);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 80px;
+  overflow: auto;
+}
+
+.attempt-error.muted {
+  color: var(--text-tertiary);
+}
 
 pre.error {
-  margin: 0; padding: 12px; border-radius: var(--r-lg); font-size: 12px; white-space: pre-wrap; word-break: break-all;
-  color: var(--err-text); background: var(--err-bg); border: 1px solid var(--err-border);
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  font-size: 13px;
+  line-height: 1.54;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--err-text);
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
 }
 </style>

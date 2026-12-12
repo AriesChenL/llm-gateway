@@ -5,7 +5,6 @@ import {
   PhArrowSquareOut,
   PhArrowsLeftRight,
   PhBrain,
-  PhCaretDown,
   PhCaretRight,
   PhCopy,
   PhPencilSimple,
@@ -16,6 +15,7 @@ import { calcCacheHitRate, fmtPercent } from '../utils/format'
 import { renderMarkdown } from '../utils/markdown'
 import type { PlaygroundTurn } from '../utils/playgroundSse'
 import Money from './Money.vue'
+import SmoothCollapse from './SmoothCollapse.vue'
 import StatusBadge, { type BadgeKind } from './StatusBadge.vue'
 import { statusKind } from './status'
 
@@ -116,23 +116,25 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
         </div>
       </div>
 
-      <!-- 可折叠思考过程卡片（默认折叠） -->
+      <!-- 可折叠思考过程卡片（默认折叠，手动点击通过 SmoothCollapse 平滑展开，不影响流式性能） -->
       <div v-if="turn.reasoningContent" class="reasoning-box" @click.stop>
         <button
           type="button"
           class="reasoning-toggle"
+          :aria-expanded="turn.reasoningExpanded"
           @click="emit('toggleReasoning')"
         >
           <PhBrain :size="14" class="brain-ico" />
           <span>思考过程</span>
           <span v-if="turn.status === 'streaming' && !turn.assistantContent" class="thinking-badge">思考中…</span>
           <span class="muted num">{{ reasoningLenText }} 字符</span>
-          <PhCaretDown v-if="turn.reasoningExpanded" :size="12" class="caret" />
-          <PhCaretRight v-else :size="12" class="caret" />
+          <PhCaretRight :size="12" class="caret collapse-caret" :class="{ 'is-open': turn.reasoningExpanded }" />
         </button>
-        <div v-if="turn.reasoningExpanded" class="reasoning-body">
-          {{ turn.reasoningContent }}
-        </div>
+        <SmoothCollapse :open="turn.reasoningExpanded">
+          <div class="reasoning-body">
+            {{ turn.reasoningContent }}
+          </div>
+        </SmoothCollapse>
       </div>
 
       <!-- 正文区（安全轻量化 Markdown 渲染 + 流式尾光标） -->
@@ -221,12 +223,17 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 </template>
 
 <style scoped>
-/* 轮次消息组：独立布局/样式隔离；已完成历史轮次启用 content-visibility 跳过视口外重排重绘 */
+/* 轮次消息组：独立布局/样式隔离；仅首次挂载做 140ms 纯 opacity 淡入（零布局/高度动画） */
 .turn-group {
   display: flex;
   flex-direction: column;
   gap: 10px;
   contain: layout style;
+  animation: turn-mount-in 140ms var(--ease-enter);
+}
+@keyframes turn-mount-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .turn-group:not(.is-streaming) {
   content-visibility: auto;
@@ -236,52 +243,50 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 .msg-meta {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .role-tag {
   font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   padding: 2px 6px;
   border-radius: var(--r-xs);
 }
 .role-tag.user {
   color: var(--text-secondary);
-  background: var(--surface-recessed-strong);
-  border: 1px solid var(--border-subtle);
+  background: var(--surface-recessed);
 }
 .role-tag.assistant {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  color: var(--primary-ink);
+  background: var(--primary-bg);
 }
 
 .turn-idx,
 .msg-time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .model-tag {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 
 .stream-pulse {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-weight: 550;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--ok-text);
 }
 .stream-pulse i {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ok-solid);
+  background: var(--ok-dot);
   box-shadow: 0 0 0 3px var(--ok-bg);
   animation: pulse-dot 1.2s ease-in-out infinite;
 }
@@ -310,17 +315,18 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  padding: 3px 8px;
   border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
 }
 .mini-act:hover:not(:disabled) {
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   color: var(--text-primary);
 }
 .mini-act:disabled {
@@ -330,14 +336,14 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 
 /* User 消息块 */
 .user-block {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
 }
 .user-text {
-  margin-top: 6px;
-  font-size: 13.5px;
+  margin-top: 8px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--text-primary);
   white-space: pre-wrap;
@@ -349,9 +355,9 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   position: relative;
   border-radius: var(--r-lg);
   border: 1px solid var(--border-default);
-  background: var(--glass-l2-bg);
-  box-shadow: var(--glass-l2-rim), var(--glass-l2-shadow);
-  padding: 12px 14px 0;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+  padding: 14px 16px 0;
   overflow: hidden;
   transition: border-color 140ms var(--ease-quick), background-color 140ms var(--ease-quick);
 }
@@ -366,13 +372,13 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   transition: background-color 140ms var(--ease-quick);
 }
 .assistant-card.focused {
-  border-color: var(--accent-border);
+  border-color: var(--border-strong);
 }
 .assistant-card.focused::before {
-  background: var(--accent);
+  background: var(--primary-bg);
 }
 .assistant-card.failed::before {
-  background: var(--err-solid);
+  background: var(--err-dot);
 }
 
 /* 可折叠思考过程卡片 */
@@ -380,7 +386,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   margin-top: 10px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   overflow: hidden;
 }
 .reasoning-toggle {
@@ -388,32 +394,33 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 8px 12px;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 550;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
 }
 .reasoning-toggle:hover {
-  background: var(--surface-row-hover);
+  background: var(--surface-recessed);
   color: var(--text-primary);
 }
-.brain-ico { color: var(--accent); }
+.brain-ico { color: var(--text-secondary); }
 .thinking-badge {
-  font-size: 10.5px;
-  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
   border-radius: 9999px;
   color: var(--accent);
   background: var(--accent-soft);
 }
 .reasoning-toggle .caret { margin-left: auto; }
 .reasoning-body {
-  padding: 9px 12px;
+  padding: 10px 12px;
   border-top: 1px solid var(--border-subtle);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.65;
   color: var(--text-secondary);
   white-space: pre-wrap;
@@ -424,25 +431,25 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 
 /* Assistant Markdown 正文区 */
 .assistant-body {
-  margin-top: 10px;
-  padding-bottom: 12px;
-  font-size: 13.5px;
+  margin-top: 12px;
+  padding-bottom: 14px;
+  font-size: 14px;
   line-height: 1.7;
   color: var(--text-primary);
   word-break: break-word;
 }
 .waiting-hint {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-tertiary);
 }
 .stream-cursor {
   display: inline-block;
   width: 7px;
-  height: 15px;
+  height: 16px;
   margin-left: 3px;
   vertical-align: text-bottom;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--primary-bg);
   animation: blink-cursor 0.9s steps(2, start) infinite;
 }
 @keyframes blink-cursor {
@@ -450,20 +457,20 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   50%, 100% { opacity: 0; }
 }
 
-.markdown :deep(.md-p) { margin: 0 0 8px; }
+.markdown :deep(.md-p) { margin: 0 0 10px; }
 .markdown :deep(.md-p:last-child) { margin-bottom: 0; }
-.markdown :deep(.md-h) { margin: 12px 0 6px; font-weight: 650; letter-spacing: -0.015em; line-height: 1.35; }
-.markdown :deep(.md-h1) { font-size: 16.5px; }
-.markdown :deep(.md-h2) { font-size: 15px; }
+.markdown :deep(.md-h) { margin: 14px 0 6px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.4; }
+.markdown :deep(.md-h1) { font-size: 16px; }
+.markdown :deep(.md-h2) { font-size: 16px; }
 .markdown :deep(.md-h3) { font-size: 14px; }
-.markdown :deep(.md-h4) { font-size: 13.5px; }
+.markdown :deep(.md-h4) { font-size: 14px; }
 .markdown :deep(.md-list) { margin: 6px 0 10px; padding-left: 20px; }
-.markdown :deep(.md-list li) { margin: 3px 0; }
+.markdown :deep(.md-list li) { margin: 4px 0; }
 .markdown :deep(.md-quote) {
   margin: 8px 0;
-  padding: 6px 12px;
-  border-left: 2.5px solid var(--accent-border);
-  background: var(--surface-recessed);
+  padding: 8px 12px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--surface-card-nested);
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
   color: var(--text-secondary);
 }
@@ -473,10 +480,10 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   margin: 12px 0;
 }
 .markdown :deep(.md-inline-code) {
-  font-size: 12px;
-  padding: 1px 5px;
+  font-size: 13px;
+  padding: 1px 6px;
   border-radius: var(--r-xs);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
 }
@@ -489,24 +496,24 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   margin: 10px 0;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   overflow: hidden;
 }
 .markdown :deep(.md-code-head) {
-  padding: 4px 10px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  padding: 5px 12px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
   color: var(--text-tertiary);
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
 }
 .markdown :deep(.md-pre) {
   margin: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   overflow-x: auto;
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.54;
 }
 .markdown :deep(.md-pre code) {
   white-space: pre;
@@ -514,8 +521,8 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 
 /* 内联错误面板 */
 .error-panel {
-  margin: 10px 0 12px;
-  padding: 11px 12px;
+  margin: 10px 0 14px;
+  padding: 12px 14px;
   border-radius: var(--r-md);
   background: var(--err-bg);
   border: 1px solid var(--err-border);
@@ -529,20 +536,20 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   gap: 8px;
   flex-wrap: wrap;
 }
-.err-ico { color: var(--err-solid); flex: none; }
+.err-ico { color: var(--err-dot); flex: none; }
 .err-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--err-text);
   word-break: break-word;
 }
 .err-raw {
   margin: 0;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border-radius: var(--r-sm);
   background: var(--surface-input);
   border: 1px solid var(--err-border);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--err-text);
   white-space: pre-wrap;
   word-break: break-all;
@@ -552,17 +559,17 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 .err-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .err-actions .el-button + .el-button { margin-left: 0; }
 
 /* 底部单轮观测摘要条 */
 .turn-footer {
-  margin: 0 -14px;
-  padding: 8px 14px;
+  margin: 0 -16px;
+  padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -572,7 +579,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   transition: background-color 120ms var(--ease-quick);
 }
 .turn-footer:hover {
-  background: var(--surface-row-selected);
+  background: var(--surface-recessed);
 }
 
 .footer-metrics {
@@ -580,7 +587,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .f-item {
@@ -589,14 +596,14 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   gap: 5px;
 }
 .channel-name {
-  font-weight: 550;
+  font-weight: 500;
   color: var(--text-primary);
 }
 
 .footer-actions {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-left: auto;
 }
 .foot-link {
@@ -604,8 +611,8 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   padding: 0;
   background: transparent;
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }

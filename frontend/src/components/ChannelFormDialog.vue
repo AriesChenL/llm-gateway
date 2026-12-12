@@ -4,7 +4,6 @@ import type { FormInstance, FormRules, InputInstance } from 'element-plus'
 import {
   PhArrowCounterClockwise,
   PhArrowRight,
-  PhCaretDown,
   PhCaretRight,
   PhCheck,
   PhCheckCircle,
@@ -20,6 +19,8 @@ import {
 import { api, type Channel, type UpstreamModelsRequest } from '../api'
 import { toast } from '../notify'
 import { useLookups } from '../lookups'
+import SegmentedControl from './SegmentedControl.vue'
+import SmoothCollapse from './SmoothCollapse.vue'
 import {
   CHANNEL_TEMPLATES,
   PROTOCOL_OPTIONS,
@@ -70,6 +71,7 @@ const isEdit = computed(() => props.channel != null)
 const formRef = ref<FormInstance>()
 const apiKeyInputRef = ref<InputInstance>()
 const baseUrlInputRef = ref<InputInstance>()
+const protoSegRef = ref<InstanceType<typeof SegmentedControl> | null>(null)
 const saving = ref(false)
 const fetchingUpstream = ref(false)
 const upstreamOptions = ref<string[]>([])
@@ -116,6 +118,15 @@ const isProtocolRestricted = computed(() => isNamedChannelTemplate(selectedTempl
 const isSingleProtocolLocked = computed(() => isSingleProtocolTemplate(activeTemplate.value))
 /** 同厂商双协议模板（OpenAI）：仅解锁 Chat Completions 与 Responses API，其余 4 个非 OpenAI 厂商协议锁定。 */
 const isMultiProtocolRestricted = computed(() => isMultiProtocolTemplate(activeTemplate.value))
+
+const protocolSegmentedOptions = computed(() =>
+  PROTOCOL_OPTIONS.map((opt) => ({
+    value: opt.value,
+    label: opt.label,
+    disabled: isProtocolOptionDisabled(opt.value, activeTemplate.value),
+    title: opt.endpointPath,
+  })),
+)
 
 const pendingEditTemplate = computed<ChannelTemplate | null>(() =>
   pendingEditTemplateId.value ? getChannelTemplate(pendingEditTemplateId.value) : null,
@@ -286,6 +297,7 @@ function initDialog() {
 
   nextTick(() => {
     formRef.value?.clearValidate()
+    protoSegRef.value?.update()
   })
 }
 
@@ -801,26 +813,19 @@ async function save() {
 
       <el-form-item label="协议" required>
         <div class="proto-field" :style="{ '--brand': activeTemplate.brandColor }">
-          <el-radio-group
-            v-model="form.protocol"
-            class="segmented proto-segmented"
+          <SegmentedControl
+            ref="protoSegRef"
+            :model-value="form.protocol"
+            :options="protocolSegmentedOptions"
+            :disabled="isSingleProtocolLocked"
+            class="proto-segmented"
             :class="{
               'is-locked': isSingleProtocolLocked,
               'is-partial-locked': isMultiProtocolRestricted,
             }"
-            :disabled="isSingleProtocolLocked"
-            @change="onProtocolChange"
-          >
-            <el-radio-button
-              v-for="opt in PROTOCOL_OPTIONS"
-              :key="opt.value"
-              :value="opt.value"
-              :disabled="isProtocolOptionDisabled(opt.value, activeTemplate)"
-              :title="opt.endpointPath"
-            >
-              {{ opt.label }}
-            </el-radio-button>
-          </el-radio-group>
+            aria-label="上游协议"
+            @update:model-value="onProtocolChange"
+          />
           <div v-if="isMultiProtocolRestricted" class="proto-meta">
             <PhLock :size="12" class="proto-lock-icon" />
             <span>OpenAI 支持 Chat Completions 与 Responses API 两套标准，其余厂商协议已锁定</span>
@@ -1056,8 +1061,8 @@ async function save() {
       <!-- 高级路由策略：带默认值的优雅折叠/展开条 -->
       <div class="adv-box">
         <div class="adv-head">
-          <button type="button" class="adv-toggle" @click="showAdvanced = !showAdvanced">
-            <component :is="showAdvanced ? PhCaretDown : PhCaretRight" :size="13" />
+          <button type="button" class="adv-toggle" :aria-expanded="showAdvanced" @click="showAdvanced = !showAdvanced">
+            <PhCaretRight :size="13" class="collapse-caret" :class="{ 'is-open': showAdvanced }" />
             <span class="adv-title">路由与启用策略</span>
             <span class="adv-summary num">
               优先级 {{ form.priority }} · 权重 {{ form.weight }} · {{ form.enabled ? '已启用' : '已停用' }} · {{ proxySummaryLabel }}
@@ -1069,17 +1074,19 @@ async function save() {
           </div>
         </div>
 
-        <div v-if="showAdvanced" class="adv-body">
-          <div class="strategy">
-            <span class="lbl">优先级</span>
-            <el-input-number v-model="form.priority" size="small" @change="onRoutingChange" />
-            <span class="lbl">权重</span>
-            <el-input-number v-model="form.weight" :min="1" size="small" @change="onRoutingChange" />
-            <span class="lbl push">启用渠道</span>
-            <el-switch v-model="form.enabled" @change="onRoutingChange" />
+        <SmoothCollapse :open="showAdvanced">
+          <div class="adv-body">
+            <div class="strategy">
+              <span class="lbl">优先级</span>
+              <el-input-number v-model="form.priority" size="small" @change="onRoutingChange" />
+              <span class="lbl">权重</span>
+              <el-input-number v-model="form.weight" :min="1" size="small" @change="onRoutingChange" />
+              <span class="lbl push">启用渠道</span>
+              <el-switch v-model="form.enabled" @change="onRoutingChange" />
+            </div>
+            <div class="adv-tip">数值越大的优先级越先尝试；同优先级内按权重分配不同会话，同一会话保持亲和路由。</div>
           </div>
-          <div class="adv-tip">数值越大的优先级越先尝试；同优先级内按权重分配不同会话，同一会话保持亲和路由。</div>
-        </div>
+        </SmoothCollapse>
       </div>
     </el-form>
 
@@ -1114,10 +1121,10 @@ async function save() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 9999px;
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-primary);
   background: color-mix(in srgb, var(--brand, var(--accent)) 12%, var(--surface-recessed));
   border: 1px solid color-mix(in srgb, var(--brand, var(--accent)) 28%, var(--border-subtle));
@@ -1131,11 +1138,11 @@ async function save() {
 .dlg-sub {
   margin-left: auto;
   margin-right: 26px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
-/* ---------- 厂商模板卡片（契合 L1/L2 液态玻璃，支持亮/暗双模式） ---------- */
+/* ---------- 厂商模板卡片（纯色扁平大圆角，支持亮/暗双模式） ---------- */
 
 .tpl-section {
   margin-bottom: 16px;
@@ -1145,7 +1152,7 @@ async function save() {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 .tpl-bar-left {
   display: flex;
@@ -1154,12 +1161,12 @@ async function save() {
   flex-wrap: wrap;
 }
 .tpl-label {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 .tpl-edit-hint {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .tpl-bar-right {
@@ -1180,11 +1187,11 @@ async function save() {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 10px 11px;
+  padding: 10px 12px;
   text-align: left;
   cursor: pointer;
   border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
   font-family: inherit;
@@ -1195,24 +1202,21 @@ async function save() {
     transform 140ms var(--ease-quick);
 }
 .tpl-card:hover {
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
   border-color: var(--border-strong);
-  box-shadow: var(--glass-l2-rim), var(--glass-l2-shadow);
+  box-shadow: var(--shadow-control);
 }
 .tpl-card:active {
   transform: translateY(0.5px);
 }
 .tpl-card.active {
-  background: color-mix(in srgb, var(--brand, var(--accent)) 8%, var(--glass-l2-bg));
-  border-color: color-mix(in srgb, var(--brand, var(--accent)) 48%, var(--accent-border));
-  box-shadow:
-    var(--glass-l2-rim),
-    0 0 0 1px color-mix(in srgb, var(--brand, var(--accent)) 24%, transparent),
-    var(--glass-l2-shadow);
+  background: color-mix(in srgb, var(--brand, var(--accent)) 8%, var(--surface-card));
+  border-color: color-mix(in srgb, var(--brand, var(--accent)) 48%, var(--border-strong));
+  box-shadow: var(--shadow-control);
 }
 .tpl-card.pending {
-  border-color: var(--warn-solid);
-  background: color-mix(in srgb, var(--warn-bg) 60%, var(--glass-l2-bg));
+  border-color: var(--warn-dot);
+  background: color-mix(in srgb, var(--warn-bg) 60%, var(--surface-card));
 }
 
 .tpl-badge {
@@ -1220,15 +1224,15 @@ async function save() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--r-md);
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--brand, var(--accent));
   background: color-mix(in srgb, var(--brand, var(--accent)) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--brand, var(--accent)) 30%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand, var(--accent)) 28%, transparent);
 }
 .tpl-body {
   min-width: 0;
@@ -1243,17 +1247,17 @@ async function save() {
   gap: 6px;
 }
 .tpl-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
 }
 .tpl-proto {
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 5px;
   border-radius: var(--r-xs);
   color: var(--text-tertiary);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
 }
 .tpl-desc {
   font-size: 11px;
@@ -1264,8 +1268,8 @@ async function save() {
 }
 .tpl-check {
   position: absolute;
-  top: 7px;
-  right: 7px;
+  top: 8px;
+  right: 8px;
   color: var(--brand, var(--accent));
 }
 
@@ -1274,7 +1278,7 @@ async function save() {
   align-items: center;
   gap: 8px;
   margin-top: 8px;
-  padding: 8px 11px;
+  padding: 9px 12px;
   border-radius: var(--r-md);
   font-size: 12px;
   line-height: 1.45;
@@ -1320,48 +1324,32 @@ async function save() {
   max-width: 100%;
   overflow-x: auto;
 }
-.proto-field :deep(.el-radio-group.segmented.proto-segmented .el-radio-button__inner) {
+.proto-segmented :deep(.seg-option) {
   padding: 0 10px;
   font-size: 12px;
   white-space: nowrap;
 }
-.proto-field :deep(.el-radio-group.segmented.proto-segmented.is-locked) {
+.proto-segmented.is-locked {
   background: var(--surface-recessed);
   border-color: var(--border-subtle);
 }
-.proto-field :deep(.el-radio-group.segmented.proto-segmented.is-locked .el-radio-button .el-radio-button__original-radio:disabled + .el-radio-button__inner),
-.proto-field :deep(.el-radio-group.segmented.proto-segmented.is-partial-locked .el-radio-button .el-radio-button__original-radio:disabled + .el-radio-button__inner) {
-  color: var(--text-disabled);
-  opacity: 0.56;
-  cursor: not-allowed;
-}
-.proto-field :deep(.el-radio-group.segmented.proto-segmented.is-partial-locked .el-radio-button .el-radio-button__original-radio:checked:not(:disabled) + .el-radio-button__inner) {
+.proto-segmented.is-locked :deep(.seg-option.is-active),
+.proto-segmented.is-partial-locked :deep(.seg-option.is-active) {
   color: var(--text-primary);
   font-weight: 600;
-  background: color-mix(in srgb, var(--brand, var(--accent)) 10%, var(--glass-l2-bg));
-  box-shadow:
-    var(--glass-l2-rim),
-    0 0 0 1px color-mix(in srgb, var(--brand, var(--accent)) 38%, var(--border-default)),
-    var(--glass-l2-shadow) !important;
 }
-.proto-field :deep(.el-radio-group.segmented.proto-segmented.is-locked .el-radio-button .el-radio-button__original-radio:disabled:checked + .el-radio-button__inner) {
-  opacity: 1;
-  color: var(--text-primary);
-  font-weight: 600;
-  background: color-mix(in srgb, var(--brand, var(--accent)) 10%, var(--glass-l2-bg));
-  box-shadow:
-    var(--glass-l2-rim),
-    0 0 0 1px color-mix(in srgb, var(--brand, var(--accent)) 38%, var(--border-default)),
-    var(--glass-l2-shadow) !important;
-  cursor: default;
+.proto-segmented.is-locked :deep(.seg-thumb),
+.proto-segmented.is-partial-locked :deep(.seg-thumb) {
+  border-color: var(--border-default);
+  box-shadow: var(--shadow-control);
 }
 .proto-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 5px;
-  font-size: 11.5px;
+  margin-top: 6px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--text-tertiary);
 }
@@ -1370,7 +1358,7 @@ async function save() {
   color: var(--brand, var(--accent));
 }
 .proto-unlock-btn {
-  font-size: 11.5px;
+  font-size: 12px;
   height: auto;
   padding: 0 2px;
   line-height: 1.45;
@@ -1382,8 +1370,8 @@ async function save() {
 }
 .url-meta,
 .proxy-meta {
-  margin-top: 4px;
-  font-size: 11.5px;
+  margin-top: 5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--text-tertiary);
 }
@@ -1398,12 +1386,12 @@ async function save() {
 .url-preview code {
   color: var(--text-secondary);
   background: var(--surface-recessed);
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);
 }
 .proxy-clear-btn {
-  font-size: 11.5px;
+  font-size: 12px;
   height: auto;
   padding: 0 2px;
   flex: none;
@@ -1419,9 +1407,9 @@ async function save() {
 
 .deployments {
   width: 100%;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
   box-sizing: border-box;
 }
@@ -1435,7 +1423,7 @@ async function save() {
   border-bottom: 1px solid var(--border-subtle);
 }
 .fetch-guide {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   line-height: 1.45;
 }
@@ -1455,10 +1443,10 @@ async function save() {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  margin-bottom: 7px;
+  margin-bottom: 8px;
 }
 .fetched-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
 }
@@ -1483,12 +1471,13 @@ async function save() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: var(--r-sm);
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   cursor: pointer;
   color: var(--text-secondary);
-  background: var(--surface-input);
+  background: var(--surface-card);
   border: 1px solid var(--border-default);
   transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
 }
@@ -1497,22 +1486,21 @@ async function save() {
   color: var(--text-primary);
 }
 .fetched-chip.selected {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+  color: var(--primary-ink);
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
   font-weight: 500;
 }
 .fetched-new {
-  font-size: 10px;
+  font-size: 11px;
   padding: 0 4px;
   border-radius: var(--r-xs);
   background: var(--warn-bg);
   color: var(--warn-text);
-  border: 1px solid var(--warn-border);
   line-height: 1.4;
 }
 .fetched-empty {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   padding: 4px 0;
 }
@@ -1520,12 +1508,12 @@ async function save() {
 .deploy-head,
 .deploy-row {
   display: grid;
-  grid-template-columns: 1fr 16px 1.2fr 40px;
+  grid-template-columns: 1fr 16px 1.2fr 44px;
   gap: 8px;
   align-items: center;
 }
 .deploy-head {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
   margin-bottom: 6px;
   line-height: 1.4;
@@ -1546,11 +1534,11 @@ async function save() {
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .deploy-actions .hint {
   margin-left: auto;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
@@ -1561,12 +1549,11 @@ async function save() {
   gap: 8px;
 }
 .model-opt-tag {
-  font-size: 10.5px;
+  font-size: 11px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--warn-text);
   background: var(--warn-bg);
-  border: 1px solid var(--warn-border);
 }
 .model-opt-note {
   font-size: 11px;
@@ -1576,14 +1563,14 @@ async function save() {
 .catalog-hint {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
+  gap: 8px;
   margin-top: 10px;
-  padding: 8px 10px;
+  padding: 9px 12px;
   border-radius: var(--r-md);
   background: var(--warn-bg);
   border: 1px solid var(--warn-border);
   color: var(--warn-text);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .catalog-hint svg {
@@ -1599,7 +1586,7 @@ async function save() {
 .adv-box {
   margin-left: 88px;
   border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   border: 1px solid var(--border-subtle);
   overflow: hidden;
 }
@@ -1607,7 +1594,7 @@ async function save() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 9px 14px;
 }
 .adv-toggle {
   display: inline-flex;
@@ -1619,7 +1606,7 @@ async function save() {
   cursor: pointer;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .adv-toggle:hover {
   color: var(--text-primary);
@@ -1628,11 +1615,11 @@ async function save() {
   font-weight: 500;
 }
 .adv-summary {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: var(--r-sm);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
 }
 .adv-quick-switch {
   display: inline-flex;
@@ -1642,7 +1629,7 @@ async function save() {
   color: var(--text-secondary);
 }
 .adv-body {
-  padding: 10px 12px 12px;
+  padding: 12px 14px 14px;
   border-top: 1px solid var(--border-subtle);
 }
 .strategy {
@@ -1652,7 +1639,7 @@ async function save() {
   width: 100%;
 }
 .strategy .lbl {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 .strategy .push {
@@ -1660,9 +1647,9 @@ async function save() {
 }
 .adv-tip {
   margin-top: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 .mono-input :deep(.el-input__inner),
@@ -1678,7 +1665,7 @@ async function save() {
   gap: 12px;
 }
 .foot-tip {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .foot-btns {

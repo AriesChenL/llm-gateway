@@ -35,8 +35,11 @@ import {
   isKeySseEvent,
   type PlaygroundTurn,
 } from '../utils/playgroundSse'
+import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import CodeBlock from './CodeBlock.vue'
 import Money from './Money.vue'
+import SegmentedControl from './SegmentedControl.vue'
+import SmoothCollapse from './SmoothCollapse.vue'
 import StatusBadge, { type BadgeKind } from './StatusBadge.vue'
 import { attemptStatusBadge, statusKind } from './status'
 
@@ -71,11 +74,23 @@ const router = useRouter()
 
 const activeTab = ref<'request' | 'response'>('response')
 const responseView = ref<'merged' | 'sse'>('merged')
+const detailTabsRef = ref<HTMLElement | null>(null)
 const keyFramesOnly = ref(false)
 const sseDisplayLimit = ref(SSE_PAGE_SIZE)
 const reqHeadersOpen = ref(false)
 const resHeadersOpen = ref(false)
 const attemptsOpen = ref(false)
+
+const {
+  style: detailBarStyle,
+  ready: detailBarReady,
+  visible: detailBarVisible,
+} = useSlidingIndicator({
+  container: detailTabsRef,
+  activeKey: activeTab,
+  activeSelector: '.underline-tab.active',
+  axis: 'x',
+})
 
 /** 流式期 SSE 视图节流刷新计数（每 250ms 最多刷一次，且仅在 SSE Tab 激活时触发）。 */
 const sseRenderTick = ref(0)
@@ -191,6 +206,11 @@ const sseTotalCount = computed(() => {
 })
 
 const showSseSwitch = computed(() => Boolean(props.turn && (props.turn.stream || sseTotalCount.value > 0)))
+
+const responseViewOptions = computed(() => [
+  { value: 'merged', label: '合并 JSON' },
+  { value: 'sse', label: `SSE 流 (${fmtInt(sseTotalCount.value)})` },
+])
 
 const isSseTabVisible = computed(() =>
   props.active
@@ -548,148 +568,177 @@ function openTrace() {
         </div>
       </section>
 
-      <!-- 下半区：请求详情 / 响应详情 2 Tab -->
+      <!-- 下半区：请求详情 / 响应详情 下划线二级 Tab -->
       <section class="detail-section">
-        <div class="detail-tabs">
-          <el-radio-group v-model="activeTab" class="segmented">
-            <el-radio-button value="request">请求详情</el-radio-button>
-            <el-radio-button value="response">响应详情</el-radio-button>
-          </el-radio-group>
+        <div class="detail-tabs underline-tabs has-sliding-bar">
+          <div ref="detailTabsRef" class="detail-tab-group" role="tablist" aria-label="报文视图">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'request'"
+              class="underline-tab"
+              :class="{ active: activeTab === 'request' }"
+              @click="activeTab = 'request'"
+            >
+              请求详情
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'response'"
+              class="underline-tab"
+              :class="{ active: activeTab === 'response' }"
+              @click="activeTab = 'response'"
+            >
+              响应详情
+            </button>
+            <span
+              v-show="detailBarVisible"
+              class="underline-tabs__bar"
+              :class="{ 'is-ready': detailBarReady }"
+              :style="detailBarStyle"
+              aria-hidden="true"
+            />
+          </div>
 
-          <el-radio-group
+          <SegmentedControl
             v-if="activeTab === 'response' && showSseSwitch"
             v-model="responseView"
-            class="segmented sub-seg"
-          >
-            <el-radio-button value="merged">合并 JSON</el-radio-button>
-            <el-radio-button value="sse">SSE 流 ({{ fmtInt(sseTotalCount) }})</el-radio-button>
-          </el-radio-group>
-        </div>
-
-        <!-- Tab 1: 请求详情 -->
-        <div v-if="activeTab === 'request'" class="detail-pane">
-          <div class="endpoint-strip">
-            <span class="method-pill mono">{{ turn.request?.method ?? 'POST' }}</span>
-            <code class="path-text mono">{{ turn.request?.path ?? '-' }}</code>
-          </div>
-
-          <div class="headers-fold">
-            <button type="button" class="fold-trigger" @click="reqHeadersOpen = !reqHeadersOpen">
-              <PhCaretDown v-if="reqHeadersOpen" :size="12" />
-              <PhCaretRight v-else :size="12" />
-              <span>Request Headers（已脱敏）</span>
-              <span class="count-pill num">{{ requestHeadersList.length }}</span>
-            </button>
-            <dl v-if="reqHeadersOpen" class="headers-kv mono">
-              <template v-for="[k, v] in requestHeadersList" :key="k">
-                <dt>{{ k }}</dt>
-                <dd>{{ v }}</dd>
-              </template>
-            </dl>
-          </div>
-
-          <CodeBlock
-            lang="json"
-            filename="request.json"
-            :code="formattedRequestBody"
-            placeholder-key=""
-            copied-toast="已复制请求 JSON"
-            compact
+            :options="responseViewOptions"
+            size="sm"
+            class="sub-seg"
+            aria-label="响应格式视图"
           />
         </div>
 
-        <!-- Tab 2: 响应详情 -->
-        <div v-else class="detail-pane">
-          <div class="trace-strip">
-            <StatusBadge :kind="responseStatusBadge.kind" :label="responseStatusBadge.label" />
-            <div v-if="turn.traceId" class="trace-chip">
-              <span class="chip-k mono">x-trace-id</span>
-              <code class="chip-v mono" :title="turn.traceId">{{ turn.traceId }}</code>
-              <button
-                type="button"
-                class="icon-action"
-                title="复制 x-trace-id"
-                @click="copyText(turn.traceId, '已复制 x-trace-id')"
-              >
-                <PhCopy :size="12" />
-              </button>
-              <button
-                v-if="turn.traceStored"
-                type="button"
-                class="icon-action accent"
-                title="在请求 Trace 页打开"
-                @click="openTrace"
-              >
-                <PhArrowSquareOut :size="12" />
-              </button>
+        <Transition name="tab-panel" mode="out-in">
+          <!-- Tab 1: 请求详情 -->
+          <div v-if="activeTab === 'request'" key="request" class="detail-pane">
+            <div class="endpoint-strip">
+              <span class="method-pill mono">{{ turn.request?.method ?? 'POST' }}</span>
+              <code class="path-text mono">{{ turn.request?.path ?? '-' }}</code>
             </div>
-          </div>
 
-          <div v-if="responseHeadersList.length" class="headers-fold">
-            <button type="button" class="fold-trigger" @click="resHeadersOpen = !resHeadersOpen">
-              <PhCaretDown v-if="resHeadersOpen" :size="12" />
-              <PhCaretRight v-else :size="12" />
-              <span>Response Headers</span>
-              <span class="count-pill num">{{ responseHeadersList.length }}</span>
-            </button>
-            <dl v-if="resHeadersOpen" class="headers-kv mono">
-              <template v-for="[k, v] in responseHeadersList" :key="k">
-                <dt>{{ k }}</dt>
-                <dd>{{ v }}</dd>
-              </template>
-            </dl>
-          </div>
+            <div class="headers-fold">
+              <button type="button" class="fold-trigger" :aria-expanded="reqHeadersOpen" @click="reqHeadersOpen = !reqHeadersOpen">
+                <PhCaretRight :size="12" class="collapse-caret" :class="{ 'is-open': reqHeadersOpen }" />
+                <span>Request Headers（已脱敏）</span>
+                <span class="count-pill num">{{ requestHeadersList.length }}</span>
+              </button>
+              <SmoothCollapse :open="reqHeadersOpen">
+                <dl class="headers-kv mono">
+                  <template v-for="[k, v] in requestHeadersList" :key="k">
+                    <dt>{{ k }}</dt>
+                    <dd>{{ v }}</dd>
+                  </template>
+                </dl>
+              </SmoothCollapse>
+            </div>
 
-          <div v-if="isSseTabVisible && turn.status === 'streaming'" class="sse-filter-bar live-bar">
-            <span class="live-dot" aria-hidden="true" />
-            <span>流式接收中（节流预览最新 {{ LIVE_SSE_WINDOW }} 帧，已暂停高亮）</span>
-            <span class="muted num">已收 {{ fmtInt(sseTotalCount) }} 帧</span>
-          </div>
-
-          <div v-else-if="isSseTabVisible && sseStoredEvents.length > 100" class="sse-filter-bar">
-            <el-switch v-model="keyFramesOnly" size="small" />
-            <span>仅看含 usage / 首尾关键帧</span>
-            <span class="muted num">
-              显示 {{ fmtInt(visibleSseEvents.length) }} / {{ fmtInt(sseTotalCount) }} 帧
-              <template v-if="turn.sseOmittedCount > 0">（已裁剪 {{ fmtInt(turn.sseOmittedCount) }} 中间帧）</template>
-            </span>
-          </div>
-
-          <CodeBlock
-            v-if="!showSseSwitch || responseView === 'merged'"
-            lang="json"
-            filename="response.json"
-            :code="formattedResponseBody"
-            placeholder-key=""
-            copied-toast="已复制响应 JSON"
-            compact
-          />
-          <template v-else>
             <CodeBlock
               lang="json"
-              :filename="sseFilename"
-              :code="formattedSseCode"
-              :get-copy-text="getFullSseCopyText"
-              :disable-highlight="turn.status === 'streaming'"
+              filename="request.json"
+              :code="formattedRequestBody"
               placeholder-key=""
-              copied-toast="已复制 SSE 原始帧"
+              copied-toast="已复制请求 JSON"
               compact
             />
-            <div v-if="hasMoreSseFrames" class="sse-pager">
-              <span class="muted num">
-                已渲染前 {{ fmtInt(visibleSseEvents.length) }} / {{ fmtInt(filteredSseEvents.length) }} 帧
-              </span>
-              <div class="sse-pager-actions">
-                <button type="button" class="pager-btn" @click="loadMoreSseFrames">
-                  再加载 {{ Math.min(SSE_LOAD_STEP, filteredSseEvents.length - visibleSseEvents.length) }} 帧
+          </div>
+
+          <!-- Tab 2: 响应详情 -->
+          <div v-else key="response" class="detail-pane">
+            <div class="trace-strip">
+              <StatusBadge :kind="responseStatusBadge.kind" :label="responseStatusBadge.label" />
+              <div v-if="turn.traceId" class="trace-chip">
+                <span class="chip-k mono">x-trace-id</span>
+                <code class="chip-v mono" :title="turn.traceId">{{ turn.traceId }}</code>
+                <button
+                  type="button"
+                  class="icon-action"
+                  title="复制 x-trace-id"
+                  @click="copyText(turn.traceId, '已复制 x-trace-id')"
+                >
+                  <PhCopy :size="12" />
                 </button>
-                <button type="button" class="pager-btn accent" @click="showAllSseFrames">
-                  展开全部（{{ fmtInt(filteredSseEvents.length) }} 帧）
+                <button
+                  v-if="turn.traceStored"
+                  type="button"
+                  class="icon-action accent"
+                  title="在请求 Trace 页打开"
+                  @click="openTrace"
+                >
+                  <PhArrowSquareOut :size="12" />
                 </button>
               </div>
             </div>
-          </template>
-        </div>
+
+            <div v-if="responseHeadersList.length" class="headers-fold">
+              <button type="button" class="fold-trigger" :aria-expanded="resHeadersOpen" @click="resHeadersOpen = !resHeadersOpen">
+                <PhCaretRight :size="12" class="collapse-caret" :class="{ 'is-open': resHeadersOpen }" />
+                <span>Response Headers</span>
+                <span class="count-pill num">{{ responseHeadersList.length }}</span>
+              </button>
+              <SmoothCollapse :open="resHeadersOpen">
+                <dl class="headers-kv mono">
+                  <template v-for="[k, v] in responseHeadersList" :key="k">
+                    <dt>{{ k }}</dt>
+                    <dd>{{ v }}</dd>
+                  </template>
+                </dl>
+              </SmoothCollapse>
+            </div>
+
+            <div v-if="isSseTabVisible && turn.status === 'streaming'" class="sse-filter-bar live-bar">
+              <span class="live-dot" aria-hidden="true" />
+              <span>流式接收中（节流预览最新 {{ LIVE_SSE_WINDOW }} 帧，已暂停高亮）</span>
+              <span class="muted num">已收 {{ fmtInt(sseTotalCount) }} 帧</span>
+            </div>
+
+            <div v-else-if="isSseTabVisible && sseStoredEvents.length > 100" class="sse-filter-bar">
+              <el-switch v-model="keyFramesOnly" size="small" />
+              <span>仅看含 usage / 首尾关键帧</span>
+              <span class="muted num">
+                显示 {{ fmtInt(visibleSseEvents.length) }} / {{ fmtInt(sseTotalCount) }} 帧
+                <template v-if="turn.sseOmittedCount > 0">（已裁剪 {{ fmtInt(turn.sseOmittedCount) }} 中间帧）</template>
+              </span>
+            </div>
+
+            <CodeBlock
+              v-if="!showSseSwitch || responseView === 'merged'"
+              lang="json"
+              filename="response.json"
+              :code="formattedResponseBody"
+              placeholder-key=""
+              copied-toast="已复制响应 JSON"
+              compact
+            />
+            <template v-else>
+              <CodeBlock
+                lang="json"
+                :filename="sseFilename"
+                :code="formattedSseCode"
+                :get-copy-text="getFullSseCopyText"
+                :disable-highlight="turn.status === 'streaming'"
+                placeholder-key=""
+                copied-toast="已复制 SSE 原始帧"
+                compact
+              />
+              <div v-if="hasMoreSseFrames" class="sse-pager">
+                <span class="muted num">
+                  已渲染前 {{ fmtInt(visibleSseEvents.length) }} / {{ fmtInt(filteredSseEvents.length) }} 帧
+                </span>
+                <div class="sse-pager-actions">
+                  <button type="button" class="pager-btn" @click="loadMoreSseFrames">
+                    再加载 {{ Math.min(SSE_LOAD_STEP, filteredSseEvents.length - visibleSseEvents.length) }} 帧
+                  </button>
+                  <button type="button" class="pager-btn accent" @click="showAllSseFrames">
+                    展开全部（{{ fmtInt(filteredSseEvents.length) }} 帧）
+                  </button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </Transition>
       </section>
     </div>
   </div>
@@ -702,6 +751,7 @@ function openTrace() {
   height: 100%;
   min-height: 0;
   min-width: 0;
+  background: var(--surface-card);
 }
 
 .insp-head {
@@ -710,7 +760,7 @@ function openTrace() {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -728,10 +778,10 @@ function openTrace() {
   min-width: 0;
 }
 .step-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-primary);
-  line-height: 1.2;
+  line-height: 1.25;
 }
 .step-time {
   font-size: 11px;
@@ -763,9 +813,9 @@ function openTrace() {
   border-radius: var(--r-lg);
   display: grid;
   place-items: center;
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  color: var(--text-primary);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-default);
   margin-bottom: 12px;
 }
 .insp-empty h3 {
@@ -776,7 +826,7 @@ function openTrace() {
 }
 .insp-empty p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   max-width: 300px;
   color: var(--text-tertiary);
@@ -786,10 +836,10 @@ function openTrace() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   contain: content;
   overflow-anchor: none;
 }
@@ -799,11 +849,11 @@ function openTrace() {
 .obs-card {
   border-radius: var(--r-lg);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
-  padding: 12px;
+  background: var(--surface-card-nested);
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .cache-head {
@@ -816,8 +866,8 @@ function openTrace() {
 .cache-eyebrow {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
+  gap: 8px;
+  font-size: 12px;
   color: var(--text-secondary);
   font-weight: 500;
 }
@@ -826,21 +876,23 @@ function openTrace() {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .cache-rate {
-  font-size: 24px;
-  font-weight: 700;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: 32px;
+  font-weight: 400;
   letter-spacing: -0.03em;
-  line-height: 1.1;
+  line-height: 38px;
 }
 .cache-rate.ok { color: var(--ok-text); }
 .cache-rate.info { color: var(--accent); }
 .cache-rate.neutral { color: var(--text-tertiary); }
 
 .baseline-label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
@@ -851,12 +903,12 @@ function openTrace() {
   gap: 2px;
 }
 .total-in .label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .total-in strong {
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text-primary);
 }
 
@@ -883,9 +935,9 @@ function openTrace() {
 }
 .cache-bar .seg:first-child { border-top-left-radius: 9999px; border-bottom-left-radius: 9999px; }
 .cache-bar .seg:nth-last-child(2) { border-top-right-radius: 9999px; border-bottom-right-radius: 9999px; }
-.cache-bar .seg-read { background: var(--ok-solid); }
+.cache-bar .seg-read { background: var(--ok-dot); }
 .cache-bar .seg-write { background: var(--accent); }
-.cache-bar .seg-uncached { background: var(--neutral-border); }
+.cache-bar .seg-uncached { background: var(--neutral-dot); }
 
 .baseline-marker {
   position: absolute;
@@ -902,17 +954,17 @@ function openTrace() {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .bar-legend span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 .bar-legend b {
   color: var(--text-primary);
-  font-weight: 600;
+  font-weight: 500;
 }
 .bar-legend .dot {
   width: 7px;
@@ -920,21 +972,21 @@ function openTrace() {
   border-radius: 50%;
   display: inline-block;
 }
-.bar-legend .dot.read { background: var(--ok-solid); }
+.bar-legend .dot.read { background: var(--ok-dot); }
 .bar-legend .dot.write { background: var(--accent); }
-.bar-legend .dot.uncached { background: var(--neutral-border); }
+.bar-legend .dot.uncached { background: var(--neutral-dot); }
 
 /* 6 格指标矩阵 */
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
 }
 
 .metric-cell {
-  padding: 7px 9px;
+  padding: 8px 10px;
   border-radius: var(--r-md);
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
@@ -942,12 +994,12 @@ function openTrace() {
   min-width: 0;
 }
 .metric-cell .m-label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .metric-cell .m-val {
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -963,11 +1015,10 @@ function openTrace() {
 }
 .metric-cell.is-info .m-val { color: var(--accent); }
 .metric-cell.is-cost {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
+  background: var(--surface-card);
+  border-color: var(--border-default);
 }
-.metric-cell.is-cost .m-label { color: var(--accent); }
-.metric-cell.is-cost :deep(.money) { color: var(--accent); font-size: 12.5px; }
+.metric-cell.is-cost :deep(.money) { font-size: 13px; }
 
 /* 路由与耗时网格 */
 .route-grid {
@@ -977,24 +1028,24 @@ function openTrace() {
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
   overflow: hidden;
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
 }
 
 .route-cell {
-  padding: 7px 9px;
+  padding: 8px 10px;
   min-width: 0;
 }
 .route-cell:nth-child(odd) { border-right: 1px solid var(--border-subtle); }
 .route-cell:nth-child(n + 3) { border-top: 1px solid var(--border-subtle); }
 .route-cell dt {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-tertiary);
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 .route-cell dd {
   margin: 0;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text-primary);
   display: flex;
   align-items: center;
@@ -1012,13 +1063,13 @@ function openTrace() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .proto-chip {
-  font-size: 10.5px;
-  padding: 1px 5px;
+  font-size: 11px;
+  padding: 2px 6px;
   border-radius: var(--r-xs);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   color: var(--text-secondary);
   font-weight: 500;
 }
@@ -1028,13 +1079,14 @@ function openTrace() {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-default);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 10.5px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
 }
 .mini-toggle:hover {
@@ -1050,10 +1102,10 @@ function openTrace() {
   padding-top: 4px;
 }
 .attempt-row {
-  padding: 7px 9px;
+  padding: 8px 10px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
 }
 .attempt-row.skipped {
   border-style: dashed;
@@ -1064,20 +1116,20 @@ function openTrace() {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   flex-wrap: wrap;
 }
 .attempt-top .idx { color: var(--text-tertiary); }
 .attempt-top .cname { font-weight: 600; color: var(--text-primary); }
-.attempt-top .cproto { font-size: 10.5px; color: var(--text-tertiary); }
+.attempt-top .cproto { font-size: 11px; color: var(--text-tertiary); }
 .attempt-top .clat { margin-left: auto; color: var(--text-secondary); }
 .attempt-err {
-  margin: 5px 0 0;
-  font-size: 11px;
+  margin: 6px 0 0;
+  font-size: 12px;
   color: var(--err-text);
   white-space: pre-wrap;
   word-break: break-all;
-  max-height: 60px;
+  max-height: 64px;
   overflow-y: auto;
 }
 
@@ -1091,22 +1143,26 @@ function openTrace() {
 }
 
 .detail-tabs {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-.sub-seg :deep(.el-radio-button__inner) {
-  padding: 0 9px;
-  font-size: 11.5px;
+.detail-tab-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.sub-seg {
+  margin-bottom: 4px;
 }
 
 .detail-pane {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -1114,22 +1170,21 @@ function openTrace() {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
 }
 .method-pill {
-  font-size: 10.5px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 500;
   padding: 2px 6px;
   border-radius: var(--r-xs);
-  color: var(--accent);
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  color: var(--ok-text);
+  background: var(--ok-bg);
 }
 .path-text {
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1148,20 +1203,20 @@ function openTrace() {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 5px 10px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
 }
 .chip-k {
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--text-tertiary);
 }
 .chip-v {
   flex: 1;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1169,9 +1224,9 @@ function openTrace() {
 }
 .icon-action {
   flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--r-xs);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -1181,7 +1236,7 @@ function openTrace() {
   transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
 }
 .icon-action:hover {
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   color: var(--text-primary);
 }
 .icon-action.accent { color: var(--accent); }
@@ -1190,7 +1245,7 @@ function openTrace() {
 .headers-fold {
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
+  background: var(--surface-card-nested);
   overflow: hidden;
 }
 .fold-trigger {
@@ -1198,37 +1253,37 @@ function openTrace() {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px;
+  padding: 8px 12px;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 11.5px;
-  font-weight: 550;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   text-align: left;
 }
 .fold-trigger:hover {
   color: var(--text-primary);
-  background: var(--surface-row-hover);
+  background: var(--surface-recessed);
 }
 .count-pill {
   margin-left: auto;
-  font-size: 10.5px;
+  font-size: 11px;
   padding: 1px 6px;
   border-radius: 9999px;
-  background: var(--surface-recessed-strong);
+  background: var(--surface-recessed);
   color: var(--text-tertiary);
 }
 
 .headers-kv {
   margin: 0;
-  padding: 8px 10px;
+  padding: 8px 12px;
   border-top: 1px solid var(--border-subtle);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 4px 10px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .headers-kv dt {
   color: var(--text-tertiary);
@@ -1245,11 +1300,11 @@ function openTrace() {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 6px 10px;
+  padding: 7px 12px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
-  font-size: 11.5px;
+  background: var(--surface-card-nested);
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .sse-filter-bar .muted {
@@ -1259,7 +1314,7 @@ function openTrace() {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--ok-solid);
+  background: var(--ok-dot);
   box-shadow: 0 0 0 3px var(--ok-bg);
   flex: none;
 }
@@ -1270,11 +1325,11 @@ function openTrace() {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 7px 10px;
+  padding: 8px 12px;
   border-radius: var(--r-md);
   border: 1px solid var(--border-subtle);
-  background: var(--surface-recessed);
-  font-size: 11.5px;
+  background: var(--surface-card-nested);
+  font-size: 12px;
 }
 .sse-pager-actions {
   display: inline-flex;
@@ -1284,11 +1339,11 @@ function openTrace() {
 .pager-btn {
   border: 1px solid var(--border-default);
   border-radius: var(--r-sm);
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
   color: var(--text-secondary);
-  padding: 3px 9px;
-  font: inherit;
-  font-size: 11.5px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: border-color 120ms var(--ease-quick), color 120ms var(--ease-quick), background-color 120ms var(--ease-quick);
@@ -1296,14 +1351,15 @@ function openTrace() {
 .pager-btn:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
-  background: var(--surface-input-hover);
+  background: var(--surface-card-nested);
 }
 .pager-btn.accent {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
+  color: var(--primary-ink);
+  border-color: var(--primary-bg);
+  background: var(--primary-bg);
 }
 .pager-btn.accent:hover {
-  border-color: var(--accent);
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 </style>

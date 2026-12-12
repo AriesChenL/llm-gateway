@@ -261,36 +261,27 @@ async function onCopy() {
 <style scoped>
 .code-block {
   min-width: 0;
-  border-radius: var(--r-md);
+  border-radius: var(--r-lg);
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  background: rgba(15, 23, 42, 0.042);
+  border: 1px solid var(--code-border);
+  background: var(--code-bg);
   contain: layout style;
 }
 
-:global(html.dark) .code-block {
-  border-color: var(--border-default);
-  background: rgba(6, 9, 14, 0.78);
-}
-
 .code-head {
-  height: 36px;
-  padding: 0 10px 0 12px;
+  height: 38px;
+  padding: 0 12px 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(15, 23, 42, 0.024);
-}
-
-:global(html.dark) .code-head {
-  background: rgba(255, 255, 255, 0.028);
+  background: var(--code-head-bg);
 }
 
 .code-block.compact .code-head {
-  height: 32px;
-  padding: 0 8px 0 10px;
+  height: 34px;
+  padding: 0 10px 0 12px;
 }
 
 .code-meta {
@@ -302,18 +293,19 @@ async function onCopy() {
 
 .lang-tag {
   flex: none;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  letter-spacing: 0.02em;
   padding: 2px 6px;
   border-radius: var(--r-xs);
   color: var(--text-tertiary);
-  background: var(--surface-recessed-strong);
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
 
 .filename {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -322,12 +314,12 @@ async function onCopy() {
 
 .plain-tag {
   flex: none;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--text-tertiary);
-  background: var(--surface-recessed);
+  background: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
 
@@ -336,14 +328,15 @@ async function onCopy() {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 9px;
+  height: 26px;
+  padding: 0 10px;
   border-radius: var(--r-sm);
   border: 1px solid var(--border-default);
-  background: var(--glass-l2-bg);
+  background: var(--surface-card);
   color: var(--text-secondary);
-  font: inherit;
-  font-size: 11.5px;
+  box-shadow: var(--shadow-control);
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
@@ -352,31 +345,34 @@ async function onCopy() {
 .copy-btn:hover {
   border-color: var(--border-strong);
   color: var(--text-primary);
-  background: var(--surface-input-hover);
+  background: var(--surface-card-nested);
 }
 
 .copy-btn.copied {
   color: var(--ok-text);
   background: var(--ok-bg);
   border-color: var(--ok-border);
+  box-shadow: none;
 }
 
 .code-pre {
   margin: 0;
-  padding: 13px 16px;
+  padding: 14px 16px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.65;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.54;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
   tab-size: 2;
 }
 
 .code-block.compact .code-pre {
-  padding: 10px 12px;
-  font-size: 12px;
-  line-height: 1.55;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.54;
   max-height: 520px;
   overflow: auto;
   overscroll-behavior: contain;
@@ -391,23 +387,18 @@ async function onCopy() {
 /* 轻量语法着墨：浅色与深色双主题均保持高可读性与柔和克制 */
 .code-pre :deep(.tok-comment) { color: var(--text-tertiary); font-style: italic; }
 .code-pre :deep(.tok-kw) { color: var(--accent); font-weight: 600; }
-.code-pre :deep(.tok-flag) { color: #7c3aed; font-weight: 500; }
+.code-pre :deep(.tok-flag) { color: var(--tok-flag); font-weight: 500; }
 .code-pre :deep(.tok-section) { color: var(--accent); font-weight: 600; }
-.code-pre :deep(.tok-key) { color: #0284c7; font-weight: 500; }
-.code-pre :deep(.tok-string) { color: #0c7548; }
-.code-pre :deep(.tok-num) { color: #b45309; }
+.code-pre :deep(.tok-key) { color: var(--tok-key); font-weight: 500; }
+.code-pre :deep(.tok-string) { color: var(--tok-string); }
+.code-pre :deep(.tok-num) { color: var(--tok-num); }
 .code-pre :deep(.tok-punct) { color: var(--text-tertiary); }
 .code-pre :deep(.tok-placeholder) {
   color: var(--warn-text);
   background: var(--warn-bg);
   border: 1px solid var(--warn-border);
-  border-radius: 3px;
-  padding: 0 3px;
+  border-radius: 4px;
+  padding: 0 4px;
   font-weight: 600;
 }
-
-:global(html.dark) .code-pre :deep(.tok-flag) { color: #c4b5fd; }
-:global(html.dark) .code-pre :deep(.tok-key) { color: #7dd3fc; }
-:global(html.dark) .code-pre :deep(.tok-string) { color: #34d399; }
-:global(html.dark) .code-pre :deep(.tok-num) { color: #fbbf24; }
 </style>

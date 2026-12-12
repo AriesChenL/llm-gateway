@@ -17,7 +17,7 @@ const parts = computed(() => {
 </template>
 
 <style scoped>
-.money { white-space: nowrap; }
-.money.strong { font-weight: 650; }
+.money { white-space: nowrap; font-weight: 500; }
+.money.strong { font-weight: 600; }
 .tail { color: var(--text-tertiary); font-weight: 400; }
 </style>
