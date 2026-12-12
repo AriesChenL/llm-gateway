@@ -1,25 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { FormInstance, FormRules } from 'element-plus'
 import {
-  PhFlask, PhPlus, PhInfo, PhArrowRight, PhDownloadSimple, PhLock, PhArrowClockwise, PhShieldWarning, PhCheckCircle, PhXCircle, PhWarning,
+  PhFlask, PhPlus, PhInfo, PhArrowRight, PhArrowClockwise, PhShieldWarning, PhCheckCircle, PhXCircle, PhWarning, PhGlobe,
 } from '@phosphor-icons/vue'
-import { api } from '../api'
+import { api, type Channel } from '../api'
+import { formatProxyHostPort } from '../constants/channelTemplates'
+import { getProtocolBadgeLabel, protocolBadgeStyle } from '../constants/protocols'
 import { toast, confirmDanger } from '../notify'
 import { useLookups } from '../lookups'
 import { refreshHealth } from '../health'
+import { useClientPagination } from '../composables/useClientPagination'
+import { useResizableColumns } from '../composables/useResizableColumns'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
+import AppPagination from '../components/AppPagination.vue'
+import ChannelFormDialog from '../components/ChannelFormDialog.vue'
 
-/** deployments：对外模型 → 在这个渠道上游的名字。 */
-interface Channel {
-  id: number; name: string; protocol: 'openai' | 'anthropic'; baseUrl: string
-  deployments: Record<string, string>; priority: number; weight: number; enabled: boolean
-}
-/** 渠道弹窗里的一行：对外模型从目录里选，上游名留空表示和对外名相同。 */
-interface DeploymentRow { model: string; upstreamModel: string }
 /** 渠道的熔断状态，见后端 ChannelHealthStatus。 */
 interface Health {
   channelId: number; state: 'CLOSED' | 'OPEN' | 'HALF_OPEN'; failureRate: number; recentCalls: number
@@ -28,10 +26,12 @@ interface Health {
 
 const route = useRoute()
 const router = useRouter()
-const { lookups, ensure, refresh: refreshLookups } = useLookups()
+const { ensure, refresh: refreshLookups } = useLookups()
 const rows = ref<Channel[]>([])
 const health = ref<Record<number, Health>>({})
 const loading = ref(true)
+const { page, pageSize, total, pagedRows, pageSizes } = useClientPagination(rows)
+const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('channels')
 
 async function load() {
   loading.value = true
@@ -80,7 +80,8 @@ async function resetBreaker(c: Channel) {
 
 async function toggle(c: Channel, enabled: boolean) {
   await api('PUT', `/channels/${c.id}`, {
-    name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, priority: c.priority, weight: c.weight, enabled,
+    name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, proxyUrl: c.proxyUrl ?? null,
+    priority: c.priority, weight: c.weight, enabled,
     deployments: Object.entries(c.deployments).map(([model, upstreamModel]) => ({ model, upstreamModel })),
   })
   c.enabled = enabled
@@ -99,80 +100,21 @@ async function remove(c: Channel) {
 // ---------- 新增 / 编辑 ----------
 
 const dialog = ref(false)
-const saving = ref(false)
-const editingId = ref<number | null>(null)
-const formRef = ref<FormInstance>()
-const form = ref(blank())
-
-function blank() {
-  return { name: '', protocol: 'openai', baseUrl: '', apiKey: '', deployments: [{ model: '', upstreamModel: '' }] as DeploymentRow[],
-    priority: 0, weight: 1, enabled: true }
-}
-
-const rules = computed<FormRules>(() => ({
-  name: [{ required: true, message: '请填写渠道名称', trigger: 'blur' }],
-  baseUrl: [
-    { required: true, message: '请填写上游地址', trigger: 'blur' },
-    { pattern: /^https?:\/\/[^/\s]+/, message: '必须以 https:// 或 http:// 协议开头', trigger: 'blur' },
-  ],
-  apiKey: editingId.value == null ? [{ required: true, message: '新建渠道需要填写上游 API Key', trigger: 'blur' }] : [],
-}))
+const editingChannel = ref<Channel | null>(null)
+const existingChannelNames = computed(() => rows.value.map((r) => r.name))
 
 function openCreate() {
-  editingId.value = null
-  form.value = blank()
-  upstreamOptions.value = []
+  editingChannel.value = null
   dialog.value = true
-  formRef.value?.clearValidate()
 }
 
 function openEdit(c: Channel) {
-  editingId.value = c.id
-  form.value = { name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, apiKey: '',
-    deployments: Object.entries(c.deployments).map(([model, up]) => ({ model, upstreamModel: up === model ? '' : up })),
-    priority: c.priority, weight: c.weight, enabled: c.enabled }
-  upstreamOptions.value = []
+  editingChannel.value = c
   dialog.value = true
-  formRef.value?.clearValidate()
 }
 
-const upstreamOptions = ref<string[]>([])
-const fetchingUpstream = ref(false)
-
-async function fetchUpstreamModels() {
-  fetchingUpstream.value = true
-  try {
-    const res = await api<{ models: string[] }>('POST', '/channels/upstream-models', {
-      protocol: form.value.protocol, baseUrl: form.value.baseUrl, apiKey: form.value.apiKey || null, channelId: editingId.value,
-    })
-    upstreamOptions.value = res.models
-    toast.success(`拉到 ${res.models.length} 个上游模型，可以在「上游模型名」里直接选`)
-  } finally {
-    fetchingUpstream.value = false
-  }
-}
-
-const usedModels = () => new Set(form.value.deployments.map((d) => d.model))
-const deploymentError = ref('')
-
-async function save() {
-  const valid = await formRef.value?.validate().catch(() => false)
-  deploymentError.value = form.value.deployments.some((d) => d.model) ? '' : '至少选一个对外模型'
-  if (!valid || deploymentError.value) return
-  const f = form.value
-  const body = { name: f.name, protocol: f.protocol, baseUrl: f.baseUrl, apiKey: f.apiKey || null,
-    deployments: f.deployments.filter((d) => d.model).map((d) => ({ model: d.model, upstreamModel: d.upstreamModel || null })),
-    priority: f.priority, weight: f.weight, enabled: f.enabled }
-  saving.value = true
-  try {
-    if (editingId.value == null) await api('POST', '/channels', body)
-    else await api('PUT', `/channels/${editingId.value}`, body)
-    dialog.value = false
-    toast.success(`渠道「${f.name}」配置已保存`)
-    await Promise.all([load(), refreshLookups(), refreshHealth()])
-  } finally {
-    saving.value = false
-  }
+async function onChannelSaved() {
+  await Promise.all([load(), refreshLookups(), refreshHealth()])
 }
 
 // ---------- 测试渠道 ----------
@@ -223,29 +165,46 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
     <EmptyState v-else-if="!rows.length" title="还没有渠道" description="渠道是一个上游账号。添加后，在「模型」里登记的对外模型就能路由到它。">
       <el-button type="primary" @click="openCreate"><PhPlus :size="13" />新增渠道</el-button>
     </EmptyState>
-    <el-table v-else :data="rows" :row-class-name="rowClass">
-      <el-table-column prop="id" label="ID" width="54" />
-      <el-table-column label="名称" min-width="120">
-        <template #default="{ row }"><b>{{ row.name }}</b></template>
+    <el-table v-else :data="pagedRows" border :fit="true" :row-class-name="rowClass"
+      :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
+      @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
+      <el-table-column column-key="id" label="ID" :width="colWidth('id')" min-width="58" align="right" header-align="right">
+        <template #default="{ row }"><span class="num">{{ row.id }}</span></template>
       </el-table-column>
-      <el-table-column label="协议" width="104">
-        <template #default="{ row }"><span class="proto mono" :class="row.protocol">{{ row.protocol }}</span></template>
+      <el-table-column column-key="name" label="名称" :width="colWidth('name')" min-width="204" show-overflow-tooltip>
+        <template #default="{ row }"><b class="cell-ellipsis">{{ row.name }}</b></template>
       </el-table-column>
-      <el-table-column label="Base URL" min-width="130" show-overflow-tooltip>
-        <template #default="{ row }"><span class="mono url">{{ row.baseUrl }}</span></template>
+      <el-table-column column-key="protocol" label="协议" :width="colWidth('protocol')" min-width="142">
+        <template #default="{ row }"><span class="proto mono" :style="protocolBadgeStyle(row.protocol)">{{ getProtocolBadgeLabel(row.protocol) }}</span></template>
       </el-table-column>
-      <el-table-column label="提供的模型（对外 → 上游）" min-width="230">
+      <el-table-column column-key="baseUrl" label="Base URL" :width="colWidth('baseUrl')" min-width="280">
         <template #default="{ row }">
-          <div class="chips">
-            <span v-for="(up, m) in row.deployments" :key="m" class="chip mono">
-              {{ m }}<template v-if="up !== m"><PhArrowRight :size="10" />{{ up }}</template>
+          <div class="url-cell">
+            <span class="mono url cell-ellipsis" :title="row.baseUrl">{{ row.baseUrl }}</span>
+            <span v-if="row.proxyUrl" class="proxy-tag mono" :title="`转发代理：${row.proxyUrl}`">
+              <PhGlobe :size="11" class="proxy-tag-icon" />
+              <span class="proxy-tag-text">代理 {{ formatProxyHostPort(row.proxyUrl) }}</span>
             </span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="priority" label="优先级" width="64" align="right" />
-      <el-table-column prop="weight" label="权重" width="56" align="right" />
-      <el-table-column label="熔断状态" width="112">
+      <el-table-column column-key="deployments" label="提供的模型（对外 → 上游）" :width="colWidth('deployments')" min-width="350">
+        <template #default="{ row }">
+          <div class="chips">
+            <span v-for="(up, m) in row.deployments" :key="m" class="chip mono" :title="up !== m ? `${m} → ${up}` : String(m)">
+              <span class="chip-text">{{ m }}</span>
+              <template v-if="up !== m"><PhArrowRight :size="10" class="chip-arrow" /><span class="chip-text">{{ up }}</span></template>
+            </span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column column-key="priority" prop="priority" label="优先级" :width="colWidth('priority')" min-width="76" align="right" header-align="right">
+        <template #default="{ row }"><span class="num">{{ row.priority }}</span></template>
+      </el-table-column>
+      <el-table-column column-key="weight" prop="weight" label="权重" :width="colWidth('weight')" min-width="68" align="right" header-align="right">
+        <template #default="{ row }"><span class="num">{{ row.weight }}</span></template>
+      </el-table-column>
+      <el-table-column column-key="health" label="熔断状态" :width="colWidth('health')" min-width="106">
         <template #default="{ row }">
           <template v-if="health[row.id]">
             <el-popover v-if="health[row.id].state !== 'CLOSED'" placement="bottom-end" :width="280" trigger="hover">
@@ -264,76 +223,37 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
           </template>
         </template>
       </el-table-column>
-      <el-table-column label="启用" width="76">
+      <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="76" align="center" header-align="center">
         <template #default="{ row }">
           <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name}`" @change="(v: string | number | boolean) => toggle(row, Boolean(v))" />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="220" align="right">
+      <el-table-column column-key="actions" label="操作" width="168" align="right" header-align="right" fixed="right" :resizable="false">
         <template #default="{ row }">
-          <el-button v-if="health[row.id] && health[row.id].state !== 'CLOSED'" size="small" class="restore"
-            @click="resetBreaker(row)">恢复</el-button>
-          <el-button link type="primary" @click="openTest(row)">测试</el-button>
-          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-button link type="danger" @click="remove(row)">删除</el-button>
+          <div class="table-ops channel-ops">
+            <el-button v-if="health[row.id] && health[row.id].state !== 'CLOSED'" size="small" class="restore"
+              @click="resetBreaker(row)">恢复</el-button>
+            <el-button link type="primary" @click="openTest(row)">测试</el-button>
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="danger" @click="remove(row)">删除</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
+    <AppPagination
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :page-sizes="pageSizes"
+      :total="total"
+      :loading="loading"
+    />
 
-    <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新增渠道' : '编辑渠道'" width="700px">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="88px" @submit.prevent>
-        <el-form-item label="名称" prop="name"><el-input v-model="form.name" placeholder="比如 anthropic-官方" /></el-form-item>
-        <el-form-item label="协议" required>
-          <el-radio-group v-model="form.protocol" class="segmented">
-            <el-radio-button value="openai">OpenAI</el-radio-button>
-            <el-radio-button value="anthropic">Anthropic</el-radio-button>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="Base URL" prop="baseUrl">
-          <el-input v-model="form.baseUrl" class="mono-input" placeholder="https://api.openai.com（不带 /v1）" />
-        </el-form-item>
-        <el-form-item label="API Key" prop="apiKey">
-          <el-input v-model="form.apiKey" type="password" show-password
-            :placeholder="editingId == null ? '上游账号的 API Key' : '留空则保持原有密钥不变'">
-            <template #prefix><PhLock :size="13" /></template>
-          </el-input>
-        </el-form-item>
-        <el-form-item label="提供的模型" required :error="deploymentError">
-          <div class="deployments">
-            <div class="deploy-head"><span>对外模型（目录统一名）</span><span /><span>上游模型名（可选或手填）</span><span>操作</span></div>
-            <div v-for="(d, i) in form.deployments" :key="i" class="deploy-row">
-              <el-select v-model="d.model" filterable placeholder="选择对外模型" aria-label="对外模型" class="mono-input">
-                <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" :disabled="m !== d.model && usedModels().has(m)" />
-              </el-select>
-              <PhArrowRight :size="13" class="arrow" />
-              <el-select v-model="d.upstreamModel" filterable allow-create default-first-option clearable class="mono-input"
-                :placeholder="d.model ? `和对外名相同（${d.model}）` : '先选对外模型'" aria-label="上游模型名">
-                <el-option v-for="m in upstreamOptions" :key="m" :value="m" :label="m" />
-              </el-select>
-              <el-button link type="danger" :disabled="form.deployments.length === 1" @click="form.deployments.splice(i, 1)">移除</el-button>
-            </div>
-            <div class="deploy-actions">
-              <el-button size="small" @click="form.deployments.push({ model: '', upstreamModel: '' })"><PhPlus :size="12" />添加一行</el-button>
-              <el-button size="small" :loading="fetchingUpstream" @click="fetchUpstreamModels">
-                <PhDownloadSimple v-if="!fetchingUpstream" :size="12" />{{ fetchingUpstream ? '拉取上游模型…' : '从上游拉取模型列表' }}
-              </el-button>
-              <span class="hint">目录未收录的模型请先在「模型」页添加</span>
-            </div>
-          </div>
-        </el-form-item>
-        <el-form-item label="路由策略">
-          <div class="strategy">
-            <span class="lbl">优先级</span><el-input-number v-model="form.priority" size="small" />
-            <span class="lbl">权重</span><el-input-number v-model="form.weight" :min="1" size="small" />
-            <span class="lbl push">启用渠道</span><el-switch v-model="form.enabled" />
-          </div>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存配置</el-button>
-      </template>
-    </el-dialog>
+    <ChannelFormDialog
+      v-model="dialog"
+      :channel="editingChannel"
+      :existing-names="existingChannelNames"
+      @saved="onChannelSaved"
+    />
 
     <el-dialog append-to-body :model-value="testing != null" width="540px" @close="testing = null">
       <template #header>
@@ -370,37 +290,48 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
 </template>
 
 <style scoped>
-.proto { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: var(--r-sm); border: 1px solid; }
-.proto.openai { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border); }
-.proto.anthropic { color: var(--warn-text); background: var(--warn-bg); border-color: var(--warn-border); }
-.url { color: var(--text-secondary); font-size: 12px; }
-.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.proto {
+  display: inline-block; white-space: nowrap; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: var(--r-sm);
+  border: 1px solid var(--proto-border, var(--border-default));
+  color: var(--proto-color, var(--text-secondary));
+  background: var(--proto-bg, var(--surface-recessed));
+}
+:global(html.dark) .proto {
+  color: var(--proto-dark-color, var(--text-secondary));
+  background: var(--proto-dark-bg, var(--surface-recessed));
+  border-color: var(--proto-dark-border, var(--border-default));
+}
+.url-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; max-width: 100%; }
+.url { color: var(--text-secondary); font-size: 12px; max-width: 100%; }
+.proxy-tag {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; box-sizing: border-box;
+  font-size: 11px; line-height: 1.3; padding: 1px 6px; border-radius: var(--r-sm);
+  color: #1d4ed8; background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.22);
+}
+:global(html.dark) .proxy-tag {
+  color: #93c5fd; background: rgba(59, 130, 246, 0.14); border-color: rgba(147, 197, 253, 0.28);
+}
+.proxy-tag-icon { flex: none; opacity: 0.85; }
+.proxy-tag-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .chip {
-  display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; padding: 2px 7px; border-radius: var(--r-sm);
+  display: inline-flex; align-items: center; gap: 3px; max-width: 100%; box-sizing: border-box; overflow: hidden;
+  font-size: 11px; line-height: 1.35; padding: 2px 6px; border-radius: var(--r-sm);
   background: var(--surface-recessed); border: 1px solid var(--border-subtle); color: var(--text-primary);
 }
-.chip svg { color: var(--text-tertiary); }
-.sub { font-size: 11px; color: var(--text-tertiary); margin-top: 4px; }
+.chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-arrow { flex: none; color: var(--text-tertiary); }
+.sub { font-size: 11px; color: var(--text-tertiary); margin-top: 4px; white-space: nowrap; }
+.channel-ops { gap: 6px; }
+.channel-ops .restore { height: 22px; padding: 0 6px; font-size: 11.5px; }
 .restore {
   --el-button-bg-color: var(--warn-bg) !important; --el-button-border-color: var(--warn-border) !important;
   --el-button-text-color: var(--warn-text) !important; --el-button-hover-bg-color: var(--warn-bg) !important;
   --el-button-hover-text-color: var(--warn-text) !important; --el-button-hover-border-color: var(--warn-solid) !important;
-  margin-right: 10px;
 }
 .breaker-pop p { margin: 0 0 4px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
 .breaker-pop .t { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--err-text); margin-bottom: 6px; }
 
-.deployments { width: 100%; padding: 10px 12px; border-radius: var(--r-lg); background: var(--surface-recessed); border: 1px solid var(--border-subtle); box-sizing: border-box; }
-.deploy-head, .deploy-row { display: grid; grid-template-columns: 1fr 16px 1.25fr 40px; gap: 8px; align-items: center; }
-.deploy-head { font-size: 11.5px; color: var(--text-tertiary); margin-bottom: 6px; line-height: 1.4; }
-.deploy-row { margin-bottom: 8px; }
-.arrow { color: var(--text-tertiary); }
-.deploy-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.deploy-actions .el-button + .el-button { margin-left: 0; }
-.deploy-actions .hint { margin-left: auto; font-size: 11.5px; color: var(--text-tertiary); }
-.strategy { display: flex; align-items: center; gap: 10px; width: 100%; }
-.strategy .lbl { font-size: 12.5px; color: var(--text-secondary); }
-.strategy .push { margin-left: auto; }
 .mono-input :deep(.el-input__inner), .mono-input :deep(.el-select__selected-item), :deep(.mono-input .el-input__inner) { font-family: var(--font-mono); }
 
 .test-title { display: flex; align-items: center; gap: 8px; }

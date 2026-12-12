@@ -8,14 +8,13 @@ import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.ChannelSummary;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
-import java.util.List;
+import com.lynn.gateway.upstream.ProxyConfig;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.TreeSet;
-import java.util.stream.Collectors;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,16 +25,15 @@ public class ChannelAdminService {
     private final ModelRepository models;
     private final ChannelHealth health;
     private final ApplicationEventPublisher events;
-    /** 有对应适配器 bean 的协议都可以用；新增协议时这里不用改。 */
-    private final Set<String> protocols;
+    private final ProtocolRegistry protocols;
 
     public ChannelAdminService(ChannelRepository channels, ModelRepository models, ChannelHealth health,
-                               ApplicationEventPublisher events, List<ProtocolAdapter> adapters) {
+                               ApplicationEventPublisher events, ProtocolRegistry protocols) {
         this.channels = channels;
         this.models = models;
         this.health = health;
         this.events = events;
-        this.protocols = adapters.stream().map(ProtocolAdapter::id).collect(Collectors.toCollection(TreeSet::new));
+        this.protocols = protocols;
     }
 
     @Transactional(readOnly = true)
@@ -47,18 +45,20 @@ public class ChannelAdminService {
     public long create(ChannelRequest req) {
         if (isBlank(req.apiKey())) throw GatewayException.badRequest("apiKey is required");
         ChannelEntity channel = new ChannelEntity(req.apiKey());
-        configure(channel, req);
+        String proxyUrl = ProxyConfig.normalize(req.proxyUrl());
+        configure(channel, req, proxyUrl);
         long id = channels.save(channel).getId();
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
         return id;
     }
 
-    /** apiKey 留空就保留原来的，管理员永远不需要看到它。改过配置的渠道从正常状态重新开始统计。 */
+    /** apiKey 留空就保留原来的，管理员永远不需要看到它；proxyUrl 传原脱敏值保留密码、传空清空为直连。改过配置的渠道从正常状态重新开始统计。 */
     @Transactional
     public void update(long id, ChannelRequest req) {
         ChannelEntity channel = channels.findById(id)
                 .orElseThrow(() -> GatewayException.notFound("channel " + id + " not found"));
-        configure(channel, req);
+        String proxyUrl = ProxyConfig.resolveForUpdate(req.proxyUrl(), channel.getProxyUrl());
+        configure(channel, req, proxyUrl);
         if (!isBlank(req.apiKey())) channel.replaceKey(req.apiKey());
         health.reset(id);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
@@ -82,11 +82,10 @@ public class ChannelAdminService {
         health.reset(id);
     }
 
-    private void configure(ChannelEntity channel, ChannelRequest req) {
-        if (!protocols.contains(req.protocol())) {
-            throw GatewayException.badRequest("protocol must be one of " + protocols);
-        }
-        channel.configure(req.name().trim(), req.protocol(), req.baseUrl().replaceAll("/+$", ""),
+    private void configure(ChannelEntity channel, ChannelRequest req, String proxyUrl) {
+        ProtocolAdapter adapter = protocols.require(req.protocol());
+        channel.configure(req.name().trim(), adapter.id(), req.baseUrl().trim().replaceAll("/+$", ""),
+                proxyUrl,
                 deployments(req.deployments()),
                 req.priority() == null ? 0 : req.priority(),
                 req.weight() == null ? 1 : req.weight(),

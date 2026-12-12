@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight } from '@phosphor-icons/vue'
-import { copyText, fmtInt, fmtTime } from '../api'
+import { copyText, fmtInt, fmtMs, fmtTime } from '../api'
 import { useLookups } from '../lookups'
-import StatusBadge, { type BadgeKind } from './StatusBadge.vue'
+import StatusBadge from './StatusBadge.vue'
 import Money from './Money.vue'
-import { statusKind } from './status'
+import { attemptStatusBadge, statusKind } from './status'
 
 export interface Attempt { channelId: number; status: number; error: string | null; ms: number }
 export interface Log {
@@ -22,10 +22,6 @@ const props = defineProps<{ log: Log | null; hasPrev: boolean; hasNext: boolean 
 const emit = defineEmits<{ close: []; prev: []; next: []; filter: [field: FilterField, value: string] }>()
 const { lookups, userName, channelName, keyLabel } = useLookups()
 
-const STATUS_TEXT: Record<number, string> = {
-  200: '成功', 401: '鉴权失败', 402: '余额不足', 403: '无权限', 404: '模型不存在', 429: '限流', 502: '上游失败', 503: '不可用',
-}
-
 /** 渠道尝试按顺序发生，用累计耗时排成时间轴；被熔断跳过的尝试没有耗时。 */
 const timeline = computed(() => {
   if (!props.log) return []
@@ -38,10 +34,7 @@ const timeline = computed(() => {
   })
 })
 
-const attemptBadge = (a: Attempt): { kind: BadgeKind; label: string } =>
-  a.status === -1 ? { kind: 'skip', label: '熔断跳过' }
-    : a.status === 0 ? { kind: 'err', label: '连接失败' }
-      : { kind: statusKind(a.status), label: `${a.status} ${STATUS_TEXT[a.status] ?? ''}`.trim() }
+const attemptBadge = (a: Attempt) => attemptStatusBadge(a.status, true)
 
 const isFinal = (a: Attempt) => props.log != null && a.channelId === props.log.channelId && a.status === props.log.statusCode
 
@@ -110,7 +103,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
           </div>
           <div>
             <dt>首字 / 总耗时</dt>
-            <dd class="num">{{ log.ttftMs == null ? '-' : fmtInt(log.ttftMs) + ' ms' }} / {{ fmtInt(log.durationMs) }} ms</dd>
+            <dd class="num">{{ fmtMs(log.ttftMs) }} / {{ fmtMs(log.durationMs) }}</dd>
           </div>
           <div>
             <dt>最终状态</dt>
@@ -131,7 +124,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
         <section>
           <div class="section-head">
             <h3 class="section-title">渠道尝试时间轴</h3>
-            <span class="hint num">总跨度 {{ fmtInt(log.durationMs) }} ms · 按顺序执行</span>
+            <span class="hint num">总跨度 {{ fmtMs(log.durationMs) }} · 按顺序执行</span>
           </div>
           <p v-if="!timeline.length" class="none">这个请求没有发往任何上游（鉴权、限流、余额或没有可用渠道时会这样）</p>
           <div v-for="a in timeline" :key="a.index" class="attempt" :class="{ skipped: a.status === -1 }">
@@ -141,8 +134,8 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
               <StatusBadge :kind="attemptBadge(a).kind" :label="attemptBadge(a).label" />
               <span class="ms num" :class="{ ok: a.status >= 200 && a.status < 300 }">
                 <template v-if="a.status === -1">0 ms · 未发起连接</template>
-                <template v-else-if="isFinal(a) && log.ttftMs != null">首字 {{ fmtInt(log.ttftMs) }} ms · 耗时 {{ fmtInt(a.ms) }} ms</template>
-                <template v-else>{{ fmtInt(a.ms) }} ms</template>
+                <template v-else-if="isFinal(a) && log.ttftMs != null">首字 {{ fmtMs(log.ttftMs) }} · 耗时 {{ fmtMs(a.ms) }}</template>
+                <template v-else>{{ fmtMs(a.ms) }}</template>
               </span>
             </div>
             <div v-if="a.status !== -1" class="track">

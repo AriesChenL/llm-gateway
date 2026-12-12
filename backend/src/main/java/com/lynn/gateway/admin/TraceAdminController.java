@@ -2,7 +2,7 @@ package com.lynn.gateway.admin;
 
 import com.lynn.gateway.domain.BreakdownRow;
 import com.lynn.gateway.domain.ChannelModelStats;
-import com.lynn.gateway.domain.RequestLog;
+import com.lynn.gateway.domain.LogPage;
 import com.lynn.gateway.domain.SeriesPoint;
 import com.lynn.gateway.domain.StatsSummary;
 import java.time.OffsetDateTime;
@@ -24,19 +24,19 @@ public class TraceAdminController {
         this.analytics = analytics;
     }
 
-    /** {@code traceId} 对应每个转发响应里的 x-trace-id 头；所有条件可以组合使用。 */
+    /** {@code traceId} 对应每个转发响应里的 x-trace-id 头；所有条件可以组合使用，按 page/size 常规分页。 */
     @GetMapping("/logs")
-    public List<RequestLog> logs(@RequestParam(required = false) UUID traceId,
-                                 @RequestParam(required = false) Long userId,
-                                 @RequestParam(required = false) Long apiKeyId,
-                                 @RequestParam(required = false) Long channelId,
-                                 @RequestParam(required = false) String model,
-                                 @RequestParam(required = false) String status,
-                                 @RequestParam(required = false) OffsetDateTime from,
-                                 @RequestParam(required = false) OffsetDateTime to,
-                                 @RequestParam(required = false) OffsetDateTime before,
-                                 @RequestParam(defaultValue = "50") int limit) {
-        return service.find(new LogFilter(traceId, userId, apiKeyId, channelId, model, status, from, to, before), limit);
+    public LogPage logs(@RequestParam(required = false) UUID traceId,
+                        @RequestParam(required = false) Long userId,
+                        @RequestParam(required = false) Long apiKeyId,
+                        @RequestParam(required = false) Long channelId,
+                        @RequestParam(required = false) String model,
+                        @RequestParam(required = false) String status,
+                        @RequestParam(required = false) OffsetDateTime from,
+                        @RequestParam(required = false) OffsetDateTime to,
+                        @RequestParam(defaultValue = "1") int page,
+                        @RequestParam(defaultValue = "50") int size) {
+        return service.find(new LogFilter(traceId, userId, apiKeyId, channelId, model, status, from, to), page, size);
     }
 
     @GetMapping("/stats")

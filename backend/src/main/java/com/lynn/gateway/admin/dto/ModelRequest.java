@@ -1,13 +1,18 @@
 package com.lynn.gateway.admin.dto;
 
+import com.lynn.gateway.domain.PricingRules;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * 新建或整体更新一个对外模型。四个价格（美元 / 百万 token）要么都填、要么都不填；不填表示未定价，调用会被拒绝。
+ * 新建或整体更新一个对外模型。
  *
+ * <p>标准统一定价时，四个价格（美元 / 百万 token）要么都填、要么都不填（未定价，调用会被拒绝）；
+ * 开启上下文长度阶梯时，第 1 档单价会自动同步落入四个基础单价列。
+ *
+ * @param pricingRules 可选进阶定价规则（上下文长度阶梯、分时峰谷）
  * @param aliases 客户端别名，调用方用别名请求时按这个模型处理
  */
 public record ModelRequest(
@@ -16,4 +21,6 @@ public record ModelRequest(
         @PositiveOrZero BigDecimal outputPrice,
         @PositiveOrZero BigDecimal cacheReadPrice,
         @PositiveOrZero BigDecimal cacheWritePrice,
-        List<String> aliases) {}
+        PricingRules pricingRules,
+        List<String> aliases) {
+}

@@ -30,11 +30,12 @@ export function useLookups() {
   }
 
   const userName = (id: number | null | undefined) =>
-    id == null ? '-' : state.users.find((u) => u.id === id)?.name ?? `#${id}`
+    id == null ? '-' : id === 0 ? '模型调试台' : state.users.find((u) => u.id === id)?.name ?? `#${id}`
   const channelName = (id: number | null | undefined) =>
     id == null ? '-' : state.channels.find((c) => c.id === id)?.name ?? `#${id}（已删除）`
   const keyLabel = (id: number | null | undefined) => {
     if (id == null) return '-'
+    if (id === 0) return 'Admin Playground'
     const k = state.keys.find((x) => x.id === id)
     return k ? (k.name || `${k.keyPrefix}…`) : `#${id}`
   }

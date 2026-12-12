@@ -165,7 +165,10 @@ class RelayIntegrationTest {
     @BeforeEach
     void seed() {
         // 测试直接写库准备数据，不经过后台接口，所以先清掉上一个测试留下的缓存
-        caches.getCacheNames().forEach(name -> caches.getCache(name).clear());
+        caches.getCacheNames().forEach(name -> {
+            var cache = caches.getCache(name);
+            if (cache != null) cache.clear();
+        });
         requestLogs.deleteAll();
         channels.deleteAll();
         apiKeys.deleteAll();
@@ -478,9 +481,9 @@ class RelayIntegrationTest {
     @Test
     void admin_validatesChannelInput() throws Exception {
         HttpResponse<String> r = admin("POST", "/admin/channels",
-                "{\"name\":\"c\",\"protocol\":\"gemini\",\"baseUrl\":\"http://x\",\"apiKey\":\"k\",\"deployments\":[{\"model\":\"gpt-x\"}]}", ADMIN);
+                "{\"name\":\"c\",\"protocol\":\"unknown\",\"baseUrl\":\"http://x\",\"apiKey\":\"k\",\"deployments\":[{\"model\":\"gpt-x\"}]}", ADMIN);
         assertThat(r.statusCode()).isEqualTo(400);
-        assertThat(r.body()).contains("protocol must be one of [anthropic, openai]");
+        assertThat(r.body()).contains("protocol must be one of [anthropic, deepseek, gemini, glm, openai, openai_responses]");
     }
 
     @Test
@@ -509,7 +512,7 @@ class RelayIntegrationTest {
         assertThat(r.statusCode()).isEqualTo(200);
         assertThat(u.headers.getFirst()).containsEntry("authorization", "Bearer upstream-secret");
 
-        JsonNode logs = json.readTree(admin("GET", "/admin/logs?userId=" + newUser, null).body());
+        JsonNode logs = json.readTree(admin("GET", "/admin/logs?userId=" + newUser, null).body()).path("items");
         assertThat(logs).hasSize(1);
         assertThat(logs.get(0).path("channelId").asLong()).isEqualTo(ch);
         assertThat(logs.get(0).path("attempts").get(0).path("status").asInt()).isEqualTo(200);
@@ -761,7 +764,7 @@ class RelayIntegrationTest {
         String traceId = target.headers().firstValue("x-trace-id").orElseThrow();
         log(target);
 
-        JsonNode found = json.readTree(admin("GET", "/admin/logs?traceId=" + traceId, null).body());
+        JsonNode found = json.readTree(admin("GET", "/admin/logs?traceId=" + traceId, null).body()).path("items");
 
         assertThat(found).hasSize(1);
         assertThat(found.get(0).path("traceId").asString()).isEqualTo(traceId);
@@ -795,15 +798,22 @@ class RelayIntegrationTest {
         log(chatWith(b, "nobody"));
         long keyA = log(chatWith(a, "gpt-x")).apiKeyId();
 
-        assertThat(json.readTree(admin("GET", "/admin/logs?apiKeyId=" + keyA, null).body())).hasSize(3);
-        JsonNode errors = json.readTree(admin("GET", "/admin/logs?status=error", null).body());
+        JsonNode byKey = json.readTree(admin("GET", "/admin/logs?apiKeyId=" + keyA, null).body());
+        assertThat(byKey.path("total").asLong()).isEqualTo(3);
+        assertThat(byKey.path("items")).hasSize(3);
+        JsonNode page2 = json.readTree(admin("GET", "/admin/logs?apiKeyId=" + keyA + "&page=2&size=2", null).body());
+        assertThat(page2.path("total").asLong()).isEqualTo(3);
+        assertThat(page2.path("page").asInt()).isEqualTo(2);
+        assertThat(page2.path("size").asInt()).isEqualTo(2);
+        assertThat(page2.path("items")).hasSize(1);
+        JsonNode errors = json.readTree(admin("GET", "/admin/logs?status=error", null).body()).path("items");
         assertThat(errors).hasSize(1);
         assertThat(errors.get(0).path("statusCode").asInt()).isEqualTo(503);
-        assertThat(json.readTree(admin("GET", "/admin/logs?status=503", null).body())).hasSize(1);
-        assertThat(json.readTree(admin("GET", "/admin/logs?status=ok&apiKeyId=" + keyA, null).body())).hasSize(3);
+        assertThat(json.readTree(admin("GET", "/admin/logs?status=503", null).body()).path("items")).hasSize(1);
+        assertThat(json.readTree(admin("GET", "/admin/logs?status=ok&apiKeyId=" + keyA, null).body()).path("items")).hasSize(3);
         String future = java.time.OffsetDateTime.now().plusHours(1).toString().replace("+", "%2B");
-        assertThat(json.readTree(admin("GET", "/admin/logs?from=" + future, null).body())).isEmpty();
-        assertThat(json.readTree(admin("GET", "/admin/logs?to=" + future, null).body())).hasSize(4);
+        assertThat(json.readTree(admin("GET", "/admin/logs?from=" + future, null).body()).path("items")).isEmpty();
+        assertThat(json.readTree(admin("GET", "/admin/logs?to=" + future, null).body()).path("items")).hasSize(4);
         assertThat(admin("GET", "/admin/logs?status=bad", null, ADMIN).statusCode()).isEqualTo(400);
     }
 
@@ -921,7 +931,7 @@ class RelayIntegrationTest {
                 .requestedModel()).isNull();
 
         // 对外模型列表只列统一名
-        String listed = get("/v1/models").body();
+        String listed = getModels().body();
         assertThat(listed).contains("\"claude-x\"").doesNotContain("cx\"").doesNotContain("claude-real");
     }
 
@@ -1005,8 +1015,8 @@ class RelayIntegrationTest {
         assertThat(failed.body()).contains("HTTP 401").contains("bad key");
     }
 
-    HttpResponse<String> get(String path) throws Exception {
-        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+    HttpResponse<String> getModels() throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/models"))
                 .header("Authorization", "Bearer " + KEY).GET().build(), HttpResponse.BodyHandlers.ofString());
     }
 
@@ -1124,5 +1134,174 @@ class RelayIntegrationTest {
                  "quotaExhausted":{"enabled":true,"openSeconds":3600},
                  "retryAfter":{"enabled":true,"openSeconds":600}}""", ADMIN).statusCode()).isEqualTo(400);
         assertThat(admin("DELETE", "/admin/breaker/rules/999999", null, ADMIN).statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void responsesApi_sameProtocolPassthroughPreservesAdvancedFieldsAndExtractsCachedUsage() throws Exception {
+        Upstream u = upstream();
+        String sse = """
+                event: response.created
+                data: {"type":"response.created","response":{"id":"resp_pt_1","status":"in_progress","usage":null}}
+
+                event: response.output_text.delta
+                data: {"type":"response.output_text.delta","delta":"hello"}
+
+                event: response.completed
+                data: {"type":"response.completed","response":{"id":"resp_pt_1","status":"completed","usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":700},"output_tokens":30,"output_tokens_details":{"reasoning_tokens":10},"total_tokens":1030}}}
+
+                """;
+        u.response = sse;
+        long ch = channel("openai_responses", u, "up-resp-key", "gpt-x", Map.of("gpt-x", "gpt-4.1-resp"), 0);
+
+        HttpResponse<String> r = post("/v1/responses", """
+                {
+                  "model": "gpt-x",
+                  "stream": true,
+                  "previous_response_id": "resp_prev_99",
+                  "tools": [{"type": "web_search_preview"}],
+                  "input": "continue"
+                }""", "Authorization", "Bearer " + KEY);
+
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.body()).isEqualTo(sse);
+        assertThat(u.headers.getFirst())
+                .containsEntry("path", "/v1/responses")
+                .containsEntry("authorization", "Bearer up-resp-key");
+        JsonNode sent = json.readTree(u.bodies.getFirst());
+        assertThat(sent.path("model").asString()).isEqualTo("gpt-4.1-resp");
+        assertThat(sent.path("previous_response_id").asString()).isEqualTo("resp_prev_99");
+        assertThat(sent.path("tools").get(0).path("type").asString()).isEqualTo("web_search_preview");
+
+        RequestLog log = log(r);
+        assertThat(log.channelId()).isEqualTo(ch);
+        assertThat(log.protocol()).isEqualTo("openai_responses");
+        assertThat(log.upstreamModel()).isEqualTo("gpt-4.1-resp");
+        assertThat(log.inputTokens()).isEqualTo(300);
+        assertThat(log.cacheReadTokens()).isEqualTo(700);
+        assertThat(log.outputTokens()).isEqualTo(30);
+    }
+
+    @Test
+    void responsesApi_crossProtocolRoutesToAnthropicGeminiAndOpenAiChat() throws Exception {
+        // 1. /v1/responses -> Anthropic 上游
+        Upstream an = jsonUpstream(200, """
+                {
+                  "id": "msg_an_1",
+                  "type": "message",
+                  "role": "assistant",
+                  "model": "claude-x",
+                  "content": [{"type": "text", "text": "from anthropic"}],
+                  "stop_reason": "end_turn",
+                  "stop_sequence": null,
+                  "usage": {"input_tokens": 50, "output_tokens": 12, "cache_read_input_tokens": 200}
+                }""");
+        channel("anthropic", an, "ant-key", "claude-x", Map.of(), 10);
+
+        HttpResponse<String> rAn = post("/v1/responses",
+                "{\"model\":\"claude-x\",\"instructions\":\"Be brief\",\"input\":\"hi\"}",
+                "Authorization", "Bearer " + KEY);
+        assertThat(rAn.statusCode()).isEqualTo(200);
+        JsonNode anResp = json.readTree(rAn.body());
+        assertThat(anResp.path("object").asString()).isEqualTo("response");
+        assertThat(anResp.path("output").get(0).path("content").get(0).path("text").asString()).isEqualTo("from anthropic");
+        assertThat(anResp.path("usage").path("input_tokens_details").path("cached_tokens").asLong()).isEqualTo(200);
+        assertThat(log(rAn).cacheReadTokens()).isEqualTo(200);
+
+        // 2. /v1/responses -> Gemini 上游
+        price("gemini-x", "1", "2", "0.2", "1");
+        Upstream gm = jsonUpstream(200, """
+                {
+                  "responseId": "gem-1",
+                  "candidates": [{"content": {"role": "model", "parts": [{"text": "from gemini"}]}, "finishReason": "STOP"}],
+                  "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 10, "cachedContentTokenCount": 40}
+                }""");
+        channel("gemini", gm, "gm-key", "gemini-x", Map.of(), 10);
+
+        HttpResponse<String> rGm = post("/v1/responses",
+                "{\"model\":\"gemini-x\",\"input\":\"hi gemini\"}",
+                "Authorization", "Bearer " + KEY);
+        assertThat(rGm.statusCode()).isEqualTo(200);
+        JsonNode gmResp = json.readTree(rGm.body());
+        assertThat(gmResp.path("output").get(0).path("content").get(0).path("text").asString()).isEqualTo("from gemini");
+        assertThat(log(rGm).inputTokens()).isEqualTo(60);
+        assertThat(log(rGm).cacheReadTokens()).isEqualTo(40);
+
+        // 3. /v1/responses -> OpenAI Chat Completions 上游（含流式 SSE 转换）
+        Upstream oaChat = upstream();
+        oaChat.response = """
+                data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1700000000,"model":"gpt-x","choices":[{"index":0,"delta":{"role":"assistant","content":"from chat"}}]}
+
+                data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1700000000,"model":"gpt-x","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+                data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1700000000,"model":"gpt-x","choices":[],"usage":{"prompt_tokens":90,"completion_tokens":7,"total_tokens":97,"prompt_tokens_details":{"cached_tokens":30}}}
+
+                data: [DONE]
+
+                """;
+        channel("openai", oaChat, "oa-key", "gpt-x", Map.of(), 10);
+
+        HttpResponse<String> rChat = post("/v1/responses",
+                "{\"model\":\"gpt-x\",\"stream\":true,\"input\":\"hi chat\"}",
+                "Authorization", "Bearer " + KEY);
+        assertThat(rChat.statusCode()).isEqualTo(200);
+        assertThat(rChat.body())
+                .contains("event: response.created")
+                .contains("event: response.output_text.delta")
+                .contains("from chat")
+                .contains("event: response.completed")
+                .contains("\"cached_tokens\":30");
+        assertThat(log(rChat).inputTokens()).isEqualTo(60);
+        assertThat(log(rChat).cacheReadTokens()).isEqualTo(30);
+    }
+
+    @Test
+    void chatCompletionsAndAnthropicMessages_routeToOpenAiResponsesUpstream() throws Exception {
+        Upstream respUp = jsonUpstream(200, """
+                {
+                  "id": "resp_up_1",
+                  "object": "response",
+                  "created_at": 1700000000,
+                  "status": "completed",
+                  "model": "gpt-x",
+                  "output": [
+                    {
+                      "id": "msg_1",
+                      "type": "message",
+                      "role": "assistant",
+                      "status": "completed",
+                      "content": [{"type": "output_text", "text": "from responses upstream", "annotations": []}]
+                    }
+                  ],
+                  "usage": {
+                    "input_tokens": 120,
+                    "input_tokens_details": {"cached_tokens": 50},
+                    "output_tokens": 15,
+                    "output_tokens_details": {"reasoning_tokens": 0},
+                    "total_tokens": 135
+                  }
+                }""");
+        channel("openai_responses", respUp, "resp-key", "gpt-x", Map.of(), 10);
+
+        // 1. /v1/chat/completions -> openai_responses 上游
+        HttpResponse<String> rChat = post("/v1/chat/completions",
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}",
+                "Authorization", "Bearer " + KEY);
+        assertThat(rChat.statusCode()).isEqualTo(200);
+        JsonNode chatJson = json.readTree(rChat.body());
+        assertThat(chatJson.path("choices").get(0).path("message").path("content").asString())
+                .isEqualTo("from responses upstream");
+        assertThat(respUp.headers.getFirst()).containsEntry("path", "/v1/responses");
+        assertThat(log(rChat).inputTokens()).isEqualTo(70);
+        assertThat(log(rChat).cacheReadTokens()).isEqualTo(50);
+
+        // 2. /v1/messages -> openai_responses 上游
+        HttpResponse<String> rAn = post("/v1/messages",
+                "{\"model\":\"gpt-x\",\"max_tokens\":64,\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}",
+                "x-api-key", KEY);
+        assertThat(rAn.statusCode()).isEqualTo(200);
+        JsonNode anJson = json.readTree(rAn.body());
+        assertThat(anJson.path("content").get(0).path("text").asString())
+                .isEqualTo("from responses upstream");
+        assertThat(anJson.path("usage").path("cache_read_input_tokens").asLong()).isEqualTo(50);
     }
 }

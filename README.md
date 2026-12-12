@@ -188,7 +188,7 @@ public class ConsecutiveTimeoutRule implements BreakerRule {
 | `GET/POST /admin/users`，`PUT /admin/users/{id}` | 用户 |
 | `POST /admin/users/{id}/topup` | 充值，负数为冲正 |
 | `GET/POST /admin/users/{id}/keys`，`PUT/DELETE /admin/keys/{id}` | API Key：新建、改备注和每分钟上限（`rpmLimit`，为空表示不限）、停用 |
-| `GET /admin/logs` | 请求 Trace，可按 `traceId`、`userId`、`apiKeyId`、`channelId`、`model`、`status`（`ok` / `error` / 状态码）、`from` / `to`、`before` 筛选 |
+| `GET /admin/logs` | 请求 Trace（分页返回 `items` / `total`），可按 `traceId`、`userId`、`apiKeyId`、`channelId`、`model`、`status`（`ok` / `error` / 状态码）、`from` / `to`、`page` / `size` 筛选翻页 |
 | `GET /admin/stats/series` | 趋势：`hours`、`bucket`（hour / day）、`zone`（时区）、`groupBy`（none / model / channel / apiKey / user） |
 | `GET /admin/stats/breakdown` | 排行：`hours`、`groupBy`、`limit`，按费用排序 |
 | `GET /admin/keys` | 全部 API Key，带最近使用时间和近 24 小时用量，可按 `userId`、`q` 筛选 |

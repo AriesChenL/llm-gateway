@@ -2,9 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  PhChartLineUp, PhListMagnifyingGlass, PhPlugs, PhCurrencyDollar, PhUsers, PhKey, PhPlus, PhMagnifyingGlass, PhFunnel, PhShieldWarning,
+  PhChartLineUp, PhListMagnifyingGlass, PhFlask, PhPlugs, PhCurrencyDollar, PhUsers, PhKey, PhBookOpenText, PhPlus, PhMagnifyingGlass, PhFunnel, PhShieldWarning,
+  PhSun, PhMoon, PhDesktop,
 } from '@phosphor-icons/vue'
 import { gateway } from '../health'
+import { setTheme, themePreference } from '../theme'
 
 /** 全局命令面板（⌘K / Ctrl+K）：跳转页面、快速新建、按 Trace ID 打开。 */
 interface Command { id: string; label: string; group: string; icon: Component; keywords: string; run: () => void; hint?: string }
@@ -21,11 +23,13 @@ const go = (path: string, q: Record<string, string> = {}) => () => router.push({
 const base: Command[] = [
   { id: 'stats', label: '监控统计', group: '跳转', icon: PhChartLineUp, keywords: 'stats dashboard 看板 监控', run: go('/stats'), hint: '/stats' },
   { id: 'logs', label: '请求 Trace', group: '跳转', icon: PhListMagnifyingGlass, keywords: 'logs trace 日志 请求', run: go('/logs'), hint: '/logs' },
+  { id: 'playground', label: '模型调试', group: '跳转', icon: PhFlask, keywords: 'playground debug chat test cache 模型 调试 对话 缓存', run: go('/playground'), hint: '/playground' },
   { id: 'channels', label: '渠道', group: '跳转', icon: PhPlugs, keywords: 'channels 渠道 上游', run: go('/channels'), hint: '/channels' },
   { id: 'models', label: '模型', group: '跳转', icon: PhCurrencyDollar, keywords: 'models price alias 价格 模型 别名 目录', run: go('/models'), hint: '/models' },
   { id: 'breaker', label: '熔断策略', group: '跳转', icon: PhShieldWarning, keywords: 'breaker circuit 熔断 降级 规则', run: go('/breaker'), hint: '/breaker' },
   { id: 'keys', label: 'API Key', group: '跳转', icon: PhKey, keywords: 'keys api key 密钥', run: go('/keys'), hint: '/keys' },
   { id: 'users', label: '用户', group: '跳转', icon: PhUsers, keywords: 'users 用户 充值', run: go('/users'), hint: '/users' },
+  { id: 'guide', label: '接入指南', group: '跳转', icon: PhBookOpenText, keywords: 'guide docs sdk curl claude codex cursor 接入 指南 文档 示例', run: go('/guide'), hint: '/guide' },
   { id: 'new-channel', label: '新增渠道', group: '新建', icon: PhPlus, keywords: 'new channel 新建 渠道', run: go('/channels', { action: 'new' }) },
   { id: 'new-key', label: '新建密钥', group: '新建', icon: PhPlus, keywords: 'new key 新建 密钥', run: go('/keys', { action: 'new' }) },
   { id: 'new-user', label: '新增用户', group: '新建', icon: PhPlus, keywords: 'new user 新建 用户', run: go('/users', { action: 'new' }) },
@@ -34,7 +38,15 @@ const base: Command[] = [
   { id: 'errors', label: '近 24 小时失败请求（非 200）', group: '常用查询', icon: PhFunnel, keywords: 'error 失败 报错', run: go('/logs', { status: 'error' }) },
   { id: 'limited', label: '被限流的请求', group: '常用查询', icon: PhFunnel, keywords: '429 限流 rate', run: go('/logs', { status: '429', range: '7d' }) },
   { id: 'broken', label: '查看当前熔断中的渠道', group: '常用查询', icon: PhShieldWarning, keywords: 'breaker 熔断 渠道', run: go('/channels') },
+  { id: 'theme-light', label: '切换浅色模式', group: '外观', icon: PhSun, keywords: 'theme light 浅色 亮色 主题 外观', run: () => setTheme('light') },
+  { id: 'theme-dark', label: '切换深色模式', group: '外观', icon: PhMoon, keywords: 'theme dark 深色 暗黑 主题 外观', run: () => setTheme('dark') },
+  { id: 'theme-system', label: '跟随系统外观', group: '外观', icon: PhDesktop, keywords: 'theme system auto 系统 自动 主题 外观', run: () => setTheme('system') },
 ]
+
+const isActiveTheme = (id: string) =>
+  (id === 'theme-light' && themePreference.value === 'light')
+  || (id === 'theme-dark' && themePreference.value === 'dark')
+  || (id === 'theme-system' && themePreference.value === 'system')
 
 const commands = computed<Command[]>(() => {
   const q = query.value.trim()
@@ -102,6 +114,7 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
                 <span>{{ c.label }}</span>
                 <span v-if="c.id === 'broken' && gateway.brokenChannels" class="count num">{{ gateway.brokenChannels }} 个</span>
                 <span v-if="i === active" class="go">跳转<kbd>↵</kbd></span>
+                <span v-else-if="isActiveTheme(c.id)" class="hint">当前</span>
                 <span v-else-if="c.hint" class="hint mono">{{ c.hint }}</span>
               </li>
             </template>

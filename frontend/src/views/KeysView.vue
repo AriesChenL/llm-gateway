@@ -1,18 +1,28 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
-import { PhCopy, PhPlus, PhMagnifyingGlass, PhCheckCircle, PhShieldWarning } from '@phosphor-icons/vue'
+import { PhArrowRight, PhCopy, PhPlus, PhMagnifyingGlass, PhCheckCircle, PhShieldWarning } from '@phosphor-icons/vue'
 import { api, copyText, fmtAgo, fmtInt, fmtTime } from '../api'
 import { toast, confirmDanger } from '../notify'
 import { useLookups } from '../lookups'
+import { useClientPagination } from '../composables/useClientPagination'
+import { useResizableColumns } from '../composables/useResizableColumns'
 import StatusBadge from '../components/StatusBadge.vue'
 import Money from '../components/Money.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
+import AppPagination from '../components/AppPagination.vue'
+import CodeBlock from '../components/CodeBlock.vue'
+import {
+  buildQuickKeySnippet,
+  getDefaultGatewayBaseUrl,
+  pickDefaultModel,
+  type QuickKeySnippetId,
+} from '../utils/guideSnippets'
 
 interface KeyRow {
-  id: number; name: string | null; keyPrefix: string; enabled: boolean; rpmLimit: number | null; createdAt: string
+  id: number; name: string | null; keyPrefix: string; keySuffix?: string | null; enabled: boolean; rpmLimit: number | null; createdAt: string
   userId: number; userName: string; lastUsedAt: string | null; requests24h: number; cost24h: number
 }
 
@@ -23,6 +33,8 @@ const rows = ref<KeyRow[]>([])
 const loading = ref(true)
 const search = ref('')
 const userId = ref(typeof route.query.userId === 'string' ? route.query.userId : '')
+const { page, pageSize, total, pagedRows, resetPage, pageSizes } = useClientPagination(rows)
+const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('keys')
 
 /** 新建或编辑；rpmLimit 为 null 表示不限。 */
 const dialog = ref(false)
@@ -31,6 +43,29 @@ const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
 const form = ref({ userId: '', name: '', limited: false, rpmLimit: 60 })
 const created = ref<{ key: string; userId: string; name: string; rpmLimit: number | null } | null>(null)
+const quickTab = ref<QuickKeySnippetId>('curl')
+const QUICK_TABS: readonly { id: QuickKeySnippetId; label: string }[] = [
+  { id: 'curl', label: 'curl' },
+  { id: 'claude_code', label: 'Claude Code' },
+  { id: 'codex_cli', label: 'Codex CLI' },
+  { id: 'openai_sdk', label: 'OpenAI SDK' },
+]
+const defaultGatewayUrl = getDefaultGatewayBaseUrl()
+
+const quickSnippet = computed(() => {
+  if (!created.value) return null
+  const prefer = quickTab.value === 'claude_code' ? 'anthropic' : 'openai'
+  return buildQuickKeySnippet(quickTab.value, {
+    baseUrl: defaultGatewayUrl,
+    model: pickDefaultModel(lookups.models, prefer),
+    apiKey: created.value.key,
+  })
+})
+
+function openGuideFromCreated() {
+  created.value = null
+  router.push('/guide')
+}
 
 const rules: FormRules = {
   userId: [{ required: true, message: '请选择这个密钥属于哪个用户', trigger: 'change' }],
@@ -50,7 +85,13 @@ async function load() {
   }
 }
 
+function onSearch() {
+  resetPage()
+  load()
+}
+
 function onUserChange() {
+  resetPage()
   router.replace({ query: userId.value ? { userId: userId.value } : {} })
   load()
 }
@@ -77,6 +118,7 @@ async function save() {
   try {
     if (editingId.value == null) {
       const res = await api<{ key: string }>('POST', `/users/${f.userId}/keys`, body)
+      quickTab.value = 'curl'
       created.value = { key: res.key, userId: f.userId, name: body.name ?? '', rpmLimit: body.rpmLimit }
     } else {
       await api('PUT', `/keys/${editingId.value}`, body)
@@ -107,8 +149,15 @@ const viewTraces = (k: KeyRow) => router.push({ path: '/logs', query: { apiKeyId
 onMounted(async () => {
   await ensure()
   await load()
-  // 命令面板「新建密钥」带过来的
+  // 命令面板或接入指南「新建密钥」带过来的
   if (route.query.action === 'new') {
+    router.replace({ query: { ...route.query, action: undefined } })
+    openCreate()
+  }
+})
+
+watch(() => route.query.action, (action) => {
+  if (action === 'new') {
     router.replace({ query: { ...route.query, action: undefined } })
     openCreate()
   }
@@ -125,7 +174,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
     </Teleport>
 
     <div class="panel-toolbar">
-      <el-input v-model="search" placeholder="搜索备注、Key 前缀或用户…" clearable class="w-search" @keyup.enter="load" @clear="load">
+      <el-input v-model="search" placeholder="搜索备注、Key 前缀或用户…" clearable class="w-search" @keyup.enter="onSearch" @clear="onSearch">
         <template #prefix><PhMagnifyingGlass :size="13" /></template>
       </el-input>
       <el-select v-model="userId" placeholder="全部用户" clearable filterable class="w-user" :class="{ 'filter-active': userId }" @change="onUserChange">
@@ -138,38 +187,55 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
     <EmptyState v-else-if="!rows.length" title="还没有密钥" description="给用户发一个 API Key，调用方用它访问网关；可以单独设置每分钟上限。">
       <el-button type="primary" @click="openCreate"><PhPlus :size="13" />新建密钥</el-button>
     </EmptyState>
-    <el-table v-else :data="rows" :row-class-name="rowClass">
-      <el-table-column label="密钥前缀" width="130">
-        <template #default="{ row }"><span class="prefix mono">{{ row.keyPrefix }}…</span></template>
-      </el-table-column>
-      <el-table-column label="备注" min-width="120">
-        <template #default="{ row }">{{ row.name || '-' }}</template>
-      </el-table-column>
-      <el-table-column prop="userName" label="所属用户" min-width="110" />
-      <el-table-column label="每分钟上限" width="100" align="right">
-        <template #default="{ row }"><span v-if="row.rpmLimit != null" class="num">{{ row.rpmLimit }} / 分</span><span v-else class="muted">不限</span></template>
-      </el-table-column>
-      <el-table-column label="状态" width="96">
-        <template #default="{ row }"><StatusBadge :kind="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '启用' : '已停用'" /></template>
-      </el-table-column>
-      <el-table-column label="最近使用" width="110">
+    <el-table v-else :data="pagedRows" border :fit="true" :row-class-name="rowClass"
+      :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
+      @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
+      <el-table-column column-key="prefix" label="密钥" :width="colWidth('prefix')" min-width="176">
         <template #default="{ row }">
-          <el-tooltip v-if="row.lastUsedAt" :content="fmtTime(row.lastUsedAt)"><span>{{ fmtAgo(row.lastUsedAt) }}</span></el-tooltip>
-          <span v-else class="muted">从未使用</span>
+          <span class="prefix mono" :title="row.keySuffix ? `${row.keyPrefix}••••••••${row.keySuffix}` : `${row.keyPrefix}••••••••（系统仅保存哈希，不存储明文）`">
+            <span>{{ row.keyPrefix }}</span><span class="mask">••••••••</span><span v-if="row.keySuffix">{{ row.keySuffix }}</span>
+          </span>
         </template>
       </el-table-column>
-      <el-table-column label="近 24 小时用量 / 花费" min-width="170" align="right">
-        <template #default="{ row }"><span class="num">{{ fmtInt(row.requests24h) }} 次 · </span><Money :value="row.cost24h" strong /></template>
+      <el-table-column column-key="name" label="备注" :width="colWidth('name')" min-width="190" show-overflow-tooltip>
+        <template #default="{ row }"><span class="cell-ellipsis">{{ row.name || '-' }}</span></template>
       </el-table-column>
-      <el-table-column label="操作" width="200" align="right">
+      <el-table-column column-key="userName" prop="userName" label="所属用户" :width="colWidth('userName')" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }"><span class="cell-ellipsis">{{ row.userName }}</span></template>
+      </el-table-column>
+      <el-table-column column-key="rpmLimit" label="每分钟上限" :width="colWidth('rpmLimit')" min-width="108" align="right" header-align="right">
+        <template #default="{ row }"><span v-if="row.rpmLimit != null" class="num nowrap">{{ row.rpmLimit }} / 分</span><span v-else class="muted nowrap">不限</span></template>
+      </el-table-column>
+      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="98">
+        <template #default="{ row }"><StatusBadge :kind="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '启用' : '已停用'" /></template>
+      </el-table-column>
+      <el-table-column column-key="lastUsedAt" label="最近使用" :width="colWidth('lastUsedAt')" min-width="104">
         <template #default="{ row }">
-          <el-button link type="primary" @click="viewTraces(row)">查看 Trace</el-button>
-          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-button v-if="row.enabled" link type="danger" @click="disable(row)">停用</el-button>
-          <el-button v-else link type="primary" @click="enable(row)">启用</el-button>
+          <el-tooltip v-if="row.lastUsedAt" :content="fmtTime(row.lastUsedAt)"><span class="nowrap">{{ fmtAgo(row.lastUsedAt) }}</span></el-tooltip>
+          <span v-else class="muted nowrap">从未使用</span>
+        </template>
+      </el-table-column>
+      <el-table-column column-key="usage24h" label="近 24 小时用量 / 花费" :width="colWidth('usage24h')" min-width="188" align="right" header-align="right">
+        <template #default="{ row }"><span class="usage-cell nowrap"><span class="num">{{ fmtInt(row.requests24h) }} 次 · </span><Money :value="row.cost24h" strong /></span></template>
+      </el-table-column>
+      <el-table-column column-key="actions" label="操作" width="172" align="right" header-align="right" fixed="right" :resizable="false">
+        <template #default="{ row }">
+          <div class="table-ops">
+            <el-button link type="primary" @click="viewTraces(row)">查看 Trace</el-button>
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="row.enabled" link type="danger" @click="disable(row)">停用</el-button>
+            <el-button v-else link type="primary" @click="enable(row)">启用</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
+    <AppPagination
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :page-sizes="pageSizes"
+      :total="total"
+      :loading="loading"
+    />
 
     <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新建密钥' : '编辑密钥'" width="460px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" @submit.prevent>
@@ -196,7 +262,13 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       </template>
     </el-dialog>
 
-    <el-dialog append-to-body :model-value="!!created" width="540px" @close="created = null">
+    <el-dialog
+      append-to-body
+      :model-value="!!created"
+      width="min(600px, calc(100vw - 32px))"
+      :close-on-click-modal="false"
+      @close="created = null"
+    >
       <template #header><span class="el-dialog__title created-title"><PhCheckCircle :size="17" />密钥已创建</span></template>
       <template v-if="created">
         <div class="once">
@@ -210,8 +282,46 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
         <p class="meta">
           用户：<b>{{ userName(+created.userId) }}</b><i>·</i>备注：<b>{{ created.name || '-' }}</b><i>·</i>上限：<b class="num">{{ created.rpmLimit == null ? '不限' : created.rpmLimit + ' / 分' }}</b>
         </p>
+
+        <div v-if="quickSnippet" class="quick-snippet">
+          <div class="quick-head">
+            <div class="quick-title">
+              <span>即用接入片段</span>
+              <span class="quick-badge">已填入新密钥</span>
+            </div>
+            <div class="quick-tabs" role="tablist" aria-label="快捷代码片段">
+              <button
+                v-for="tab in QUICK_TABS"
+                :key="tab.id"
+                type="button"
+                role="tab"
+                :aria-selected="quickTab === tab.id"
+                class="quick-tab"
+                :class="{ active: quickTab === tab.id }"
+                @click="quickTab = tab.id"
+              >
+                {{ tab.label }}
+              </button>
+            </div>
+          </div>
+          <CodeBlock
+            compact
+            :code="quickSnippet.code"
+            :lang="quickSnippet.lang"
+            :filename="quickSnippet.filename"
+            copied-toast="已复制接入片段（含新密钥）"
+          />
+        </div>
       </template>
-      <template #footer><el-button @click="created = null">我已保存</el-button></template>
+      <template #footer>
+        <div class="created-footer">
+          <button type="button" class="guide-link" @click="openGuideFromCreated">
+            <span>查看完整接入指南</span>
+            <PhArrowRight :size="13" />
+          </button>
+          <el-button @click="created = null">我已保存</el-button>
+        </div>
+      </template>
     </el-dialog>
   </section>
 </template>
@@ -220,8 +330,12 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 .w-search { width: 240px; }
 .w-user { width: 136px; }
 .count { margin-left: auto; font-size: 12px; color: var(--text-secondary); }
-.prefix { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: var(--r-sm);
-  background: var(--surface-recessed-strong); border: 1px solid var(--border-subtle); }
+.prefix { display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; overflow: hidden;
+  font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: var(--r-sm);
+  background: var(--surface-recessed-strong); border: 1px solid var(--border-subtle); white-space: nowrap; }
+.prefix .mask { color: var(--text-tertiary); font-weight: 500; letter-spacing: 0.04em; margin: 0 1px; }
+.nowrap { white-space: nowrap; }
+.usage-cell { display: inline-flex; align-items: baseline; justify-content: flex-end; }
 .switch-text { margin-left: 10px; font-size: 12.5px; color: var(--text-secondary); }
 .created-title { display: inline-flex; align-items: center; gap: 7px; }
 .created-title svg { color: var(--ok-solid); }
@@ -234,4 +348,88 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 .meta { margin: 0; font-size: 12px; color: var(--text-tertiary); }
 .meta b { color: var(--text-primary); font-weight: 600; }
 .meta i { font-style: normal; margin: 0 8px; }
+.quick-snippet {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.quick-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.quick-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  color: var(--ok-text);
+  background: var(--ok-bg);
+  border: 1px solid var(--ok-border);
+}
+.quick-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.quick-tab {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+}
+.quick-tab:hover {
+  color: var(--text-primary);
+  background: var(--surface-recessed-strong);
+}
+.quick-tab.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  font-weight: 600;
+}
+.created-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent);
+  cursor: pointer;
+}
+.guide-link:hover { text-decoration: underline; }
 </style>

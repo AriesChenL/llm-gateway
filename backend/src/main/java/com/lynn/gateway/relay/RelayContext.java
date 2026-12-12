@@ -9,6 +9,7 @@ import com.lynn.gateway.protocol.ProtocolAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -20,6 +21,7 @@ public class RelayContext {
     private final HttpServletRequest request;
     private final HttpServletResponse response;
     private final UUID traceId = UUID.randomUUID();
+    private final Instant startedAt = Instant.now();
     private final long startNanos = System.nanoTime();
     private final List<Attempt> attempts = new ArrayList<>();
     private final Usage usage = new Usage();
@@ -46,6 +48,7 @@ public class RelayContext {
     public HttpServletRequest request() { return request; }
     public HttpServletResponse response() { return response; }
     public UUID traceId() { return traceId; }
+    public Instant startedAt() { return startedAt; }
     public Usage usage() { return usage; }
     public ApiKey apiKey() { return apiKey; }
     public ObjectNode body() { return body; }

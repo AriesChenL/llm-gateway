@@ -1,5 +1,13 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { adminToken } from './api'
+import { adminToken, setUnauthorizedHandler } from './api'
+import LogsView from './views/LogsView.vue'
+import PlaygroundView from './views/PlaygroundView.vue'
+import ChannelsView from './views/ChannelsView.vue'
+import ModelsView from './views/ModelsView.vue'
+import BreakerView from './views/BreakerView.vue'
+import KeysView from './views/KeysView.vue'
+import UsersView from './views/UsersView.vue'
+import GuideView from './views/GuideView.vue'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -8,23 +16,39 @@ declare module 'vue-router' {
   }
 }
 
+const loadStats = () => import('./views/StatsView.vue')
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', component: () => import('./views/LoginView.vue'), meta: { title: '登录' } },
     { path: '/', redirect: '/stats' },
-    { path: '/stats', component: () => import('./views/StatsView.vue'), meta: { title: '监控统计', subtitle: '按渠道和模型看请求量、错误、耗时和缓存命中' } },
-    { path: '/logs', component: () => import('./views/LogsView.vue'), meta: { title: '请求 Trace', subtitle: '每个请求的渠道尝试、耗时、用量和费用' } },
-    { path: '/channels', component: () => import('./views/ChannelsView.vue'), meta: { title: '渠道', subtitle: '上游账号、模型映射、路由优先级和熔断状态' } },
-    { path: '/models', component: () => import('./views/ModelsView.vue'), meta: { title: '模型', subtitle: '对外统一的模型名、别名、价格，以及各渠道上游的叫法' } },
-    { path: '/breaker', component: () => import('./views/BreakerView.vue'), meta: { title: '熔断策略', subtitle: '渠道出错时什么情况下暂停使用、暂停多久，保存后立即生效' } },
-    { path: '/keys', component: () => import('./views/KeysView.vue'), meta: { title: 'API Key', subtitle: '所有密钥的用户、上限、最近使用和近 24 小时用量' } },
-    { path: '/users', component: () => import('./views/UsersView.vue'), meta: { title: '用户', subtitle: '余额、倍率和充值' } },
+    { path: '/stats', component: loadStats, meta: { title: '监控统计', subtitle: '按渠道和模型看请求量、错误、耗时和缓存命中' } },
+    { path: '/logs', component: LogsView, meta: { title: '请求 Trace', subtitle: '每个请求的渠道尝试、耗时、用量和费用' } },
+    { path: '/playground', component: PlaygroundView, meta: { title: '模型调试', subtitle: '多轮对话调试模型 · 实时观测请求响应、路由渠道与 Prompt Caching 命中' } },
+    { path: '/channels', component: ChannelsView, meta: { title: '渠道', subtitle: '上游账号、模型映射、路由优先级和熔断状态' } },
+    { path: '/models', component: ModelsView, meta: { title: '模型', subtitle: '对外统一的模型名、别名、价格，以及各渠道上游的叫法' } },
+    { path: '/breaker', component: BreakerView, meta: { title: '熔断策略', subtitle: '渠道出错时什么情况下暂停使用、暂停多久，保存后立即生效' } },
+    { path: '/keys', component: KeysView, meta: { title: 'API Key', subtitle: '所有密钥的用户、上限、最近使用和近 24 小时用量' } },
+    { path: '/users', component: UsersView, meta: { title: '用户', subtitle: '余额、倍率和充值' } },
+    { path: '/guide', component: GuideView, meta: { title: '接入指南', subtitle: '使用任意标准协议接入网关，一份 Key 透明调用全部上游模型' } },
   ],
 })
 
 router.beforeEach((to) => {
   if (to.path !== '/login' && !adminToken.get()) return '/login'
+})
+
+setUnauthorizedHandler(() => {
+  router.push('/login')
+})
+
+// 登录后在浏览器空闲时预加载监控统计页（含 ECharts），切回看板时秒开
+router.afterEach((to) => {
+  if (to.path !== '/login' && to.path !== '/stats') {
+    const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 200))
+    idle(() => { loadStats().catch(() => {}) })
+  }
 })
 
 export default router

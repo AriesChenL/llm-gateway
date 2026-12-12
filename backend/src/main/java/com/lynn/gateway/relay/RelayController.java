@@ -3,6 +3,7 @@ package com.lynn.gateway.relay;
 import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.protocol.AnthropicMessagesAdapter;
 import com.lynn.gateway.protocol.OpenAiChatAdapter;
+import com.lynn.gateway.protocol.OpenAiResponsesAdapter;
 import com.lynn.gateway.catalog.RelayCatalog;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -18,13 +19,15 @@ import org.springframework.web.bind.annotation.RestController;
 public class RelayController {
     private final RelayService relay;
     private final OpenAiChatAdapter openai;
+    private final OpenAiResponsesAdapter openaiResponses;
     private final AnthropicMessagesAdapter anthropic;
     private final RelayCatalog catalog;
 
-    public RelayController(RelayService relay, OpenAiChatAdapter openai, AnthropicMessagesAdapter anthropic,
-                           RelayCatalog catalog) {
+    public RelayController(RelayService relay, OpenAiChatAdapter openai, OpenAiResponsesAdapter openaiResponses,
+                           AnthropicMessagesAdapter anthropic, RelayCatalog catalog) {
         this.relay = relay;
         this.openai = openai;
+        this.openaiResponses = openaiResponses;
         this.anthropic = anthropic;
         this.catalog = catalog;
     }
@@ -32,6 +35,11 @@ public class RelayController {
     @PostMapping("/v1/chat/completions")
     public void chatCompletions(HttpServletRequest req, HttpServletResponse res) throws IOException {
         relay.handle(openai, req, res);
+    }
+
+    @PostMapping("/v1/responses")
+    public void responses(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        relay.handle(openaiResponses, req, res);
     }
 
     @PostMapping("/v1/messages")

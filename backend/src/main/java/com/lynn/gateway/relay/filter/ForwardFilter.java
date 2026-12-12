@@ -4,11 +4,15 @@ import com.lynn.gateway.breaker.CallOutcome;
 import com.lynn.gateway.breaker.ChannelHealth;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.breaker.RetryAfter;
-import com.lynn.gateway.breaker.Trip;
 import com.lynn.gateway.catalog.RelayCatalog;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.Attempt;
 import com.lynn.gateway.domain.Channel;
+import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.protocol.ProtocolRegistry;
+import com.lynn.gateway.protocol.ir.CanonicalRequest;
+import com.lynn.gateway.protocol.ir.CanonicalResponse;
+import com.lynn.gateway.relay.ChannelExecutionSupport;
 import com.lynn.gateway.relay.ClientDisconnectedException;
 import com.lynn.gateway.relay.FilterOrder;
 import com.lynn.gateway.relay.RelayChain;
@@ -19,62 +23,86 @@ import com.lynn.gateway.relay.UpstreamStreamException;
 import com.lynn.gateway.routing.ChannelSelector;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamResponse;
+import com.lynn.gateway.upstream.sdk.SdkInvocationException;
+import com.lynn.gateway.upstream.sdk.VendorSdkExecutor;
+import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 最后一个过滤器：按 {@link ChannelSelector} 给出的顺序尝试渠道，跳过熔断中的渠道。
- * 渠道故障（连接失败、超时、401/403、429、5xx）或命中熔断规则时换下一个渠道；
- * 其他错误属于调用方的请求问题，原样返回。每次调用的结果都交给 {@link ChannelHealth}。
+ * <ul>
+ *   <li>入口协议与目标渠道协议一致（如 OpenAI Chat → OpenAI Chat、OpenAI Responses → OpenAI Responses、
+ *       Anthropic → Anthropic）时，走零损耗直通路径</li>
+ *   <li>跨协议或原生厂商渠道（OpenAI Chat / OpenAI Responses / Anthropic / Gemini / DeepSeek / GLM）
+ *       经统一 IR 调用各自厂商官方 Java SDK（{@link VendorSdkRegistry}）完成双向适配</li>
+ * </ul>
+ * 渠道故障（连接失败、超时、401/403、429、5xx）或命中熔断规则时自动切换下一个渠道；
+ * 每次调用结果均上报 {@link ChannelHealth}。
  */
 @Component
 @Order(FilterOrder.FORWARD)
 public class ForwardFilter implements RelayFilter {
     /** trace 里表示「渠道熔断中，被跳过」的状态码。 */
-    public static final int SKIPPED_BY_BREAKER = -1;
+    public static final int SKIPPED_BY_BREAKER = ChannelExecutionSupport.SKIPPED_BY_BREAKER;
 
     private final RelayCatalog catalog;
     private final ChannelSelector selector;
     private final ChannelHealth health;
     private final UpstreamClient upstream;
     private final ResponseStreamer streamer;
+    private final ProtocolRegistry protocols;
+    private final VendorSdkRegistry sdkRegistry;
     private final JsonMapper json;
 
     public ForwardFilter(RelayCatalog catalog, ChannelSelector selector, ChannelHealth health,
-                         UpstreamClient upstream, ResponseStreamer streamer, JsonMapper json) {
+                         UpstreamClient upstream, ResponseStreamer streamer, ProtocolRegistry protocols,
+                         VendorSdkRegistry sdkRegistry, JsonMapper json) {
         this.catalog = catalog;
         this.selector = selector;
         this.health = health;
         this.upstream = upstream;
         this.streamer = streamer;
+        this.protocols = protocols;
+        this.sdkRegistry = sdkRegistry;
         this.json = json;
     }
 
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
         String affinityKey = ctx.apiKey().id() + "\n" + ctx.model() + "\n" + ctx.protocol().conversationPrefix(ctx.body());
-        List<Channel> ordered = selector.order(catalog.servingChannels(ctx.protocol().id(), ctx.model()), affinityKey);
+        List<Channel> ordered = selector.order(catalog.servingChannels(ctx.model()), affinityKey);
         if (ordered.isEmpty()) {
             throw new GatewayException(503, "model_not_available", "no channel serves model " + ctx.model());
         }
-        ctx.protocol().prepare(ctx.body(), ctx.stream());
+
+        CanonicalRequest decodedIr = null;
         boolean triedAny = false;
         for (Channel channel : ordered) {
             if (!health.tryAcquire(channel.id())) {
                 ChannelHealthStatus status = health.status(channel.id());
-                ctx.attempted(new Attempt(channel.id(), SKIPPED_BY_BREAKER, "熔断中：" + status.reason(), 0));
+                ctx.attempted(new Attempt(channel.id(), SKIPPED_BY_BREAKER,
+                        ChannelExecutionSupport.breakerSkipReason(status), 0));
                 continue;
             }
             triedAny = true;
-            if (tryChannel(ctx, channel)) return;
+            ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
+            boolean sameProtocol = ctx.protocol().id().equals(upstreamAdapter.id());
+            if (sameProtocol) {
+                if (tryPassthroughChannel(ctx, channel, upstreamAdapter)) return;
+            } else {
+                if (decodedIr == null) {
+                    decodedIr = ctx.protocol().decodeRequest(ctx.body(), ctx.model(), ctx.stream());
+                }
+                if (trySdkChannel(ctx, channel, upstreamAdapter, decodedIr)) return;
+            }
         }
         if (!triedAny) {
             throw new GatewayException(503, "upstream_unavailable",
@@ -83,24 +111,22 @@ public class ForwardFilter implements RelayFilter {
         throw new GatewayException(502, "upstream_error", "all upstream channels failed, trace " + ctx.traceId());
     }
 
-    /**
-     * 调用一个已拿到熔断许可的渠道。每条出口都必须 record 或 release 一次，否则半开名额会被占住。
-     *
-     * @return 这个渠道的响应已经返回给调用方时为 true
-     */
-    private boolean tryChannel(RelayContext ctx, Channel channel) throws IOException {
+    /** 同协议直通调用。每条出口都必须 record 或 release 一次，否则半开名额会被占住。 */
+    private boolean tryPassthroughChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter)
+            throws IOException {
         long started = System.nanoTime();
         String upstreamModel = channel.upstreamModel(ctx.model());
-        ctx.body().put("model", upstreamModel);
+        ObjectNode outgoingBody = upstreamAdapter.preparePassthroughBody(ctx.body(), upstreamModel, ctx.stream());
 
         UpstreamResponse res;
         try {
-            res = upstream.send(channel, ctx.protocol(), json.writeValueAsBytes(ctx.body()), ctx.stream(), ctx.request());
+            res = upstream.send(channel, upstreamAdapter, upstreamModel,
+                    json.writeValueAsBytes(outgoingBody), ctx.stream(), ctx.request());
         } catch (IOException e) {
-            CallOutcome.Failure failure = e instanceof HttpTimeoutException
-                    ? CallOutcome.Failure.TIMEOUT : CallOutcome.Failure.CONNECT;
-            health.record(CallOutcome.failed(channel.id(), failure, e.toString(), since(started)));
-            ctx.attempted(new Attempt(channel.id(), 0, e.toString(), since(started).toMillis()));
+            Duration lat = ChannelExecutionSupport.elapsedSince(started);
+            CallOutcome.Failure failure = ChannelExecutionSupport.classifyIoFailure(e);
+            health.record(CallOutcome.failed(channel.id(), failure, e.toString(), lat));
+            ctx.attempted(new Attempt(channel.id(), 0, e.toString(), lat.toMillis()));
             return false;
         } catch (InterruptedException e) {
             health.release(channel.id());
@@ -112,16 +138,17 @@ public class ForwardFilter implements RelayFilter {
         }
 
         int status = res.status();
-        if (status >= 400) return handleError(ctx, channel, res, upstreamModel, started);
+        if (status >= 400) return handleError(ctx, channel, upstreamAdapter, res, upstreamModel, started);
 
-        ctx.attempted(new Attempt(channel.id(), status, null, since(started).toMillis()));
+        Duration lat = ChannelExecutionSupport.elapsedSince(started);
+        ctx.attempted(new Attempt(channel.id(), status, null, lat.toMillis()));
         ctx.servedBy(channel.id(), upstreamModel, status);
         try {
-            streamer.relay(ctx, res);
-            health.record(CallOutcome.response(channel.id(), status, null, null, since(started)));
+            streamer.relay(ctx, upstreamAdapter, res);
+            health.record(CallOutcome.response(channel.id(), status, null, null, ChannelExecutionSupport.elapsedSince(started)));
         } catch (UpstreamStreamException e) {
-            // 已经开始给调用方转发了，没法再换渠道，只能断开并记为渠道故障
-            health.record(CallOutcome.failed(channel.id(), streamFailure(e), e.getMessage(), since(started)));
+            health.record(CallOutcome.failed(channel.id(), ChannelExecutionSupport.classifyStreamFailure(e),
+                    e.getMessage(), ChannelExecutionSupport.elapsedSince(started)));
             throw e;
         } catch (ClientDisconnectedException | RuntimeException e) {
             health.release(channel.id());
@@ -130,36 +157,91 @@ public class ForwardFilter implements RelayFilter {
         return true;
     }
 
-    /** 上游返回 4xx/5xx：交给熔断器判断，渠道故障就换下一个渠道，否则原样返回给调用方。 */
-    private boolean handleError(RelayContext ctx, Channel channel, UpstreamResponse res,
-                                String upstreamModel, long started) throws IOException {
+    /** 通过目标厂商官方 Java SDK 调用上游并经统一 IR 双向适配。 */
+    private boolean trySdkChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
+                                  CanonicalRequest canonicalRequest) throws IOException {
+        long started = System.nanoTime();
+        String upstreamModel = channel.upstreamModel(ctx.model());
+        VendorSdkExecutor sdk = sdkRegistry.require(upstreamAdapter.protocol());
+        CanonicalRequest upstreamRequest = canonicalRequest.withModel(upstreamModel);
+
+        try {
+            if (ctx.stream()) {
+                streamer.streamFromSdk(ctx, sdk, channel, upstreamRequest);
+                Duration lat = ChannelExecutionSupport.elapsedSince(started);
+                ctx.attempted(new Attempt(channel.id(), 200, null, lat.toMillis()));
+                ctx.servedBy(channel.id(), upstreamModel, 200);
+                health.record(CallOutcome.response(channel.id(), 200, null, null, lat));
+            } else {
+                CanonicalResponse canonicalRes = sdk.complete(channel, upstreamRequest, ctx.request());
+                Duration lat = ChannelExecutionSupport.elapsedSince(started);
+                ctx.attempted(new Attempt(channel.id(), 200, null, lat.toMillis()));
+                ctx.servedBy(channel.id(), upstreamModel, 200);
+                streamer.writeCanonicalResponse(ctx, canonicalRes);
+                health.record(CallOutcome.response(channel.id(), 200, null, null, ChannelExecutionSupport.elapsedSince(started)));
+            }
+            return true;
+        } catch (SdkInvocationException e) {
+            return handleSdkError(ctx, channel, upstreamModel, e, started);
+        } catch (UpstreamStreamException e) {
+            Duration lat = ChannelExecutionSupport.elapsedSince(started);
+            ctx.attempted(new Attempt(channel.id(), 200, e.getMessage(), lat.toMillis()));
+            ctx.servedBy(channel.id(), upstreamModel, 200);
+            health.record(CallOutcome.failed(channel.id(), ChannelExecutionSupport.classifyStreamFailure(e),
+                    e.getMessage(), lat));
+            throw e;
+        } catch (ClientDisconnectedException | RuntimeException e) {
+            health.release(channel.id());
+            throw e;
+        }
+    }
+
+    private boolean handleSdkError(RelayContext ctx, Channel channel, String upstreamModel,
+                                   SdkInvocationException e, long started) throws IOException {
+        Duration lat = ChannelExecutionSupport.elapsedSince(started);
+        if (!e.isHttpError()) {
+            CallOutcome.Failure failure = e.failure() != null ? e.failure() : CallOutcome.Failure.CONNECT;
+            health.record(CallOutcome.failed(channel.id(), failure, e.getMessage(), lat));
+            ctx.attempted(new Attempt(channel.id(), 0, e.getMessage(), lat.toMillis()));
+            return false;
+        }
+        int status = e.statusCode();
+        String snippet = e.errorBody();
+        ChannelExecutionSupport.HttpErrorDisposition disp = ChannelExecutionSupport.recordHttpError(
+                health, channel.id(), status, snippet, e.retryAfter(), lat, true);
+        ctx.attempted(new Attempt(channel.id(), status, snippet, lat.toMillis()));
+        if (disp.shouldFailover()) return false;
+
+        ctx.servedBy(channel.id(), upstreamModel, status);
+        streamer.writeSdkClientError(ctx, status, snippet);
+        return true;
+    }
+
+    /** 上游返回 4xx/5xx：交给熔断器判断，渠道故障就换下一个渠道，否则返回给调用方。 */
+    private boolean handleError(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
+                                UpstreamResponse res, String upstreamModel, long started) throws IOException {
         int status = res.status();
         byte[] body;
         try (InputStream in = res.body()) {
             body = ResponseStreamer.readAll(in);
         } catch (UpstreamStreamException e) {
-            health.record(CallOutcome.failed(channel.id(), streamFailure(e), e.getMessage(), since(started)));
-            ctx.attempted(new Attempt(channel.id(), status, e.getMessage(), since(started).toMillis()));
+            Duration lat = ChannelExecutionSupport.elapsedSince(started);
+            health.record(CallOutcome.failed(channel.id(), ChannelExecutionSupport.classifyStreamFailure(e),
+                    e.getMessage(), lat));
+            ctx.attempted(new Attempt(channel.id(), status, e.getMessage(), lat.toMillis()));
             return false;
         }
+        Duration lat = ChannelExecutionSupport.elapsedSince(started);
         String snippet = ResponseStreamer.snippet(body);
         Duration retryAfter = RetryAfter.parse(res.header("retry-after"), Instant.now());
-        CallOutcome outcome = CallOutcome.response(channel.id(), status, snippet, retryAfter, since(started));
-        Optional<Trip> trip = health.record(outcome);
-        ctx.attempted(new Attempt(channel.id(), status, snippet, since(started).toMillis()));
-        if (outcome.channelFault() || trip.isPresent()) return false;
+        ChannelExecutionSupport.HttpErrorDisposition disp = ChannelExecutionSupport.recordHttpError(
+                health, channel.id(), status, snippet, retryAfter, lat, true);
+        ctx.attempted(new Attempt(channel.id(), status, snippet, lat.toMillis()));
+        if (disp.shouldFailover()) return false;
 
         ctx.servedBy(channel.id(), upstreamModel, status);
         String contentType = res.header("content-type");
-        streamer.relayError(ctx, status, contentType != null ? contentType : "application/json", body);
+        streamer.relayError(ctx, upstreamAdapter, status, contentType != null ? contentType : "application/json", body);
         return true;
-    }
-
-    private static CallOutcome.Failure streamFailure(UpstreamStreamException e) {
-        return e.timedOut() ? CallOutcome.Failure.TIMEOUT : CallOutcome.Failure.STREAM_BROKEN;
-    }
-
-    private static Duration since(long startNanos) {
-        return Duration.ofNanos(System.nanoTime() - startNanos);
     }
 }

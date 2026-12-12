@@ -55,6 +55,8 @@ const option = computed(() => {
   const topStacked = stacked[stacked.length - 1]?.name
   const hasBar = props.series.some((s) => s.type === 'bar')
   return {
+    animationDuration: 240,
+    animationDurationUpdate: 180,
     color: palette.value,
     textStyle: { fontFamily: 'Geist Variable, PingFang SC, sans-serif' },
     grid: { left: 4, right: 10, top: 14, bottom: 2, containLabel: true },
@@ -146,8 +148,12 @@ header { display: flex; align-items: baseline; justify-content: space-between; g
 .hint { font-size: 11.5px; color: var(--text-tertiary); }
 .legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; }
 .legend li { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
-.legend i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); }
-.legend i.hollow { background: transparent; border: 2px solid var(--c); border-radius: 50%; width: 6px; height: 6px; }
+.legend i { --c: var(--accent); width: 8px; height: 8px; border-radius: 2px; background: var(--c, var(--accent)); }
+.legend i.hollow { background: transparent; border: 2px solid var(--c, var(--accent)); border-radius: 50%; width: 6px; height: 6px; }
 .chart { height: 228px; margin-top: 4px; }
 .empty { height: 228px; display: grid; place-items: center; color: var(--text-tertiary); font-size: 12.5px; }
+
+@media (min-width: 1800px) {
+  .chart, .empty { height: 268px; }
+}
 </style>

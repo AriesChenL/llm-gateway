@@ -4,6 +4,7 @@ import com.lynn.gateway.common.GatewayException;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -22,6 +23,12 @@ public class AdminExceptionHandler {
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ResponseEntity<Map<String, String>> onTypeMismatch(MethodArgumentTypeMismatchException e) {
         return ResponseEntity.badRequest().body(Map.of("error", e.getName() + " has an invalid format: " + e.getValue()));
+    }
+
+    /** JSON 请求体语法或字段类型非法。 */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, String>> onUnreadable() {
+        return ResponseEntity.badRequest().body(Map.of("error", "请求体 JSON 格式或字段类型非法"));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

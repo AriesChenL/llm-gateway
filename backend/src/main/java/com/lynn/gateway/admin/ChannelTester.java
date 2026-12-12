@@ -7,16 +7,18 @@ import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.repository.ChannelRepository;
+import com.lynn.gateway.upstream.ProxyConfig;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamResponse;
+import com.lynn.gateway.upstream.sdk.SdkInvocationException;
+import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -31,14 +33,16 @@ public class ChannelTester {
     private final ChannelRepository channels;
     private final UpstreamClient upstream;
     private final JsonMapper json;
-    private final Map<String, ProtocolAdapter> adapters;
+    private final ProtocolRegistry protocols;
+    private final VendorSdkRegistry sdkRegistry;
 
     public ChannelTester(ChannelRepository channels, UpstreamClient upstream, JsonMapper json,
-                         List<ProtocolAdapter> adapters) {
+                         ProtocolRegistry protocols, VendorSdkRegistry sdkRegistry) {
         this.channels = channels;
         this.upstream = upstream;
         this.json = json;
-        this.adapters = adapters.stream().collect(Collectors.toMap(ProtocolAdapter::id, Function.identity()));
+        this.protocols = protocols;
+        this.sdkRegistry = sdkRegistry;
     }
 
     public ChannelTestResult test(long channelId, String requestedModel) {
@@ -48,12 +52,16 @@ public class ChannelTester {
         List<String> models = List.copyOf(entity.getDeployments().keySet());
         String model = requestedModel == null || requestedModel.isBlank() ? models.getFirst() : requestedModel;
         if (!models.contains(model)) throw GatewayException.badRequest("channel does not serve model " + model);
-        ProtocolAdapter protocol = adapters.get(channel.protocol());
+        ProtocolAdapter protocol = protocols.require(channel.protocol());
         String upstreamModel = channel.upstreamModel(model);
+
+        if (protocol.usesSdkForAdminProbe()) {
+            return sdkRegistry.require(protocol.protocol()).probe(channel, model, upstreamModel);
+        }
 
         long started = System.nanoTime();
         try {
-            UpstreamResponse res = upstream.send(channel, protocol,
+            UpstreamResponse res = upstream.send(channel, protocol, upstreamModel,
                     json.writeValueAsBytes(protocol.probeBody(upstreamModel)), false, null);
             String body;
             try (InputStream in = res.body()) {
@@ -72,21 +80,39 @@ public class ChannelTester {
         return (System.nanoTime() - startNanos) / 1_000_000;
     }
 
-    /** 用渠道配置调上游的「列出模型」接口，按名字排序返回；上游报错时把状态码和内容带回给管理员。 */
+    /** 用渠道配置调上游的「列出模型」接口，按名字排序返回；上游报错时把状态码和清晰提示带回给管理员。 */
     public UpstreamModels upstreamModels(UpstreamModelsRequest req) {
         ChannelEntity stored = req.channelId() == null ? null : channels.findById(req.channelId())
                 .orElseThrow(() -> GatewayException.notFound("channel " + req.channelId() + " not found"));
-        String protocolId = req.protocol() != null ? req.protocol() : stored == null ? null : stored.toChannel().protocol();
-        ProtocolAdapter protocol = adapters.get(protocolId);
-        if (protocol == null) throw GatewayException.badRequest("protocol must be one of " + adapters.keySet());
+        String protocolId = req.protocol() != null && !req.protocol().isBlank()
+                ? req.protocol() : stored == null ? null : stored.toChannel().protocol();
+        ProtocolAdapter protocol = protocols.require(protocolId);
         String baseUrl = req.baseUrl() != null && !req.baseUrl().isBlank() ? req.baseUrl().trim().replaceAll("/+$", "")
                 : stored == null ? null : stored.toChannel().baseUrl();
         String key = req.apiKey() != null && !req.apiKey().isBlank() ? req.apiKey().trim()
                 : stored == null ? null : stored.toChannel().apiKey();
-        if (baseUrl == null || !baseUrl.matches("https?://[^/\\s]+.*")) throw GatewayException.badRequest("baseUrl must be an http(s) URL");
+        if (baseUrl == null || !baseUrl.matches("https?://[^/\\s]+.*")) {
+            throw GatewayException.badRequest("baseUrl must be an http(s) URL");
+        }
         if (key == null) throw GatewayException.badRequest("apiKey is required");
 
-        Channel probe = new Channel(0, "probe", protocolId, baseUrl, key, Map.of(), 0, 1);
+        String storedProxy = stored == null ? null : stored.toChannel().proxyUrl();
+        String proxyUrl = ProxyConfig.resolveForProbe(req.proxyUrl(), storedProxy);
+
+        Channel probe = new Channel(0, "probe", protocol.id(), baseUrl, key, proxyUrl, Map.of(), 0, 1);
+        if (protocol.usesSdkForAdminProbe()) {
+            try {
+                List<String> ids = sdkRegistry.require(protocol.protocol()).listModels(probe);
+                return new UpstreamModels(ids.stream().distinct().sorted().toList());
+            } catch (SdkInvocationException e) {
+                String msg = e.isHttpError()
+                        ? (e.errorBody().contains("HTTP") ? e.errorBody()
+                                : protocol.formatUpstreamModelsError(e.statusCode(), e.errorBody()))
+                        : "cannot reach upstream: " + e.getMessage();
+                throw new GatewayException(502, "upstream_error", msg);
+            }
+        }
+
         try {
             UpstreamResponse res = upstream.get(probe, protocol, protocol.modelsPath());
             byte[] body;
@@ -94,8 +120,9 @@ public class ChannelTester {
                 body = in.readAllBytes();
             }
             if (res.status() / 100 != 2) {
-                throw new GatewayException(502, "upstream_error", "upstream returned HTTP " + res.status() + ": "
-                        + new String(body, 0, Math.min(body.length, SNIPPET), StandardCharsets.UTF_8));
+                String snippet = new String(body, 0, Math.min(body.length, SNIPPET), StandardCharsets.UTF_8);
+                throw new GatewayException(502, "upstream_error",
+                        protocol.formatUpstreamModelsError(res.status(), snippet));
             }
             return new UpstreamModels(protocol.parseModelIds(json.readTree(body)).stream().distinct().sorted().toList());
         } catch (IOException e) {

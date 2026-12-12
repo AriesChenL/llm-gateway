@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { PhHexagon, PhLock, PhArrowRight } from '@phosphor-icons/vue'
+import { PhHexagon, PhLock, PhArrowRight, PhSun, PhMoon } from '@phosphor-icons/vue'
 import { adminToken, api } from '../api'
+import { isDark, toggleTheme } from '../theme'
 
 const router = useRouter()
 const token = ref('')
@@ -26,6 +27,18 @@ async function login() {
 
 <template>
   <main class="login">
+    <button
+      type="button"
+      class="theme-btn glass-l2"
+      :title="isDark ? '当前深色模式，点击切换浅色' : '当前浅色模式，点击切换深色'"
+      :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'"
+      @click="toggleTheme"
+    >
+      <transition name="theme-icon" mode="out-in">
+        <PhMoon v-if="isDark" key="moon" :size="16" weight="fill" class="theme-btn__icon moon" />
+        <PhSun v-else key="sun" :size="16" weight="fill" class="theme-btn__icon sun" />
+      </transition>
+    </button>
     <section class="card glass-l3">
       <span class="mark" aria-hidden="true"><PhHexagon :size="22" weight="bold" /></span>
       <h1>LLM Gateway</h1>
@@ -48,6 +61,21 @@ async function login() {
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 24px; box-sizing: border-box;
   background-image: linear-gradient(var(--border-subtle) 1px, transparent 1px), linear-gradient(90deg, var(--border-subtle) 1px, transparent 1px);
   background-size: 48px 48px; }
+.theme-btn {
+  position: fixed; top: 16px; right: 16px; width: 32px; height: 32px; padding: 0; border-radius: var(--r-md);
+  display: grid; place-items: center; cursor: pointer; color: var(--text-primary);
+  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
+}
+.theme-btn:hover { background: var(--surface-input-hover); border-color: var(--border-strong); }
+.theme-btn:focus-visible { outline: none; box-shadow: var(--accent-ring); }
+.theme-btn .sun { color: var(--warn-solid); }
+.theme-btn .moon { color: var(--pager-active-text); }
+.theme-icon-enter-active,
+.theme-icon-leave-active {
+  transition: opacity 150ms var(--ease-quick), transform 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+.theme-icon-enter-from { opacity: 0; transform: scale(0.72) rotate(-25deg); }
+.theme-icon-leave-to { opacity: 0; transform: scale(0.72) rotate(25deg); }
 .card { width: min(390px, 100%); border-radius: var(--r-modal); padding: 32px 30px 20px; box-sizing: border-box; }
 .mark { width: 42px; height: 42px; border-radius: var(--r-lg); display: grid; place-items: center; color: var(--accent-ink); background: var(--accent); }
 h1 { margin: 18px 0 6px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; }

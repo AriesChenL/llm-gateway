@@ -3,20 +3,22 @@ package com.lynn.gateway.billing;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.domain.Usage;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
-import org.springframework.stereotype.Component;
+import java.time.Instant;
 
-/** 每种 token 按各自的百万 token 单价计费，再乘以用户倍率，保留 10 位小数。 */
-@Component
+/**
+ * 向后兼容的 {@link PricingPolicy} 入口，内部完全委托给统一计费引擎 {@link PricingCalculator}。
+ * Spring 容器中统一由 {@link PricingCalculator} 作为唯一主 Bean 注入，确保全站算费 100% 一致。
+ */
 public class PerTokenPricing implements PricingPolicy {
-    private static final BigDecimal MILLION = BigDecimal.valueOf(1_000_000);
+    private final PricingCalculator delegate = new PricingCalculator();
 
     @Override
     public BigDecimal cost(ModelPrice price, BigDecimal groupRatio, Usage usage) {
-        BigDecimal perMillion = price.inputPrice().multiply(BigDecimal.valueOf(usage.input))
-                .add(price.outputPrice().multiply(BigDecimal.valueOf(usage.output)))
-                .add(price.cacheReadPrice().multiply(BigDecimal.valueOf(usage.cacheRead)))
-                .add(price.cacheWritePrice().multiply(BigDecimal.valueOf(usage.cacheWrite)));
-        return perMillion.multiply(groupRatio).divide(MILLION, 10, RoundingMode.HALF_UP);
+        return delegate.cost(price, groupRatio, usage);
+    }
+
+    @Override
+    public BigDecimal cost(ModelPrice price, BigDecimal groupRatio, Usage usage, Instant timestamp) {
+        return delegate.cost(price, groupRatio, usage, timestamp);
     }
 }

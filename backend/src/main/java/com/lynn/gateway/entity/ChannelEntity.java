@@ -2,7 +2,9 @@ package com.lynn.gateway.entity;
 
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.ChannelSummary;
+import com.lynn.gateway.security.EncryptedProxyUrlConverter;
 import com.lynn.gateway.security.EncryptedStringConverter;
+import com.lynn.gateway.upstream.ProxyConfig;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -29,12 +31,15 @@ public class ChannelEntity {
     private String baseUrl;
     @Convert(converter = EncryptedStringConverter.class)
     private String apiKey;
+    @Column(name = "proxy_url")
+    @Convert(converter = EncryptedProxyUrlConverter.class)
+    private String proxyUrl;
     /** 这个渠道提供的对外模型 → 它在该渠道上游的名字（存在 channel_models 表）。 */
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "channel_models", joinColumns = @JoinColumn(name = "channel_id"))
     @MapKeyColumn(name = "model")
     @Column(name = "upstream_model")
-    private Map<String, String> deployments = new TreeMap<>();
+    private final Map<String, String> deployments = new TreeMap<>();
     private int priority;
     private int weight;
     private boolean enabled;
@@ -49,16 +54,25 @@ public class ChannelEntity {
 
     public String getName() { return name; }
 
+    public String getProxyUrl() { return proxyUrl; }
+
     public boolean isEnabled() { return enabled; }
 
     public Map<String, String> getDeployments() { return Map.copyOf(deployments); }
 
-    /** @param deployments 对外模型 → 上游模型名 */
+    /** 兼容无代理配置签名（默认直连）。 */
     public void configure(String name, String protocol, String baseUrl, Map<String, String> deployments,
                           int priority, int weight, boolean enabled) {
+        configure(name, protocol, baseUrl, null, deployments, priority, weight, enabled);
+    }
+
+    /** @param deployments 对外模型 → 上游模型名 */
+    public void configure(String name, String protocol, String baseUrl, String proxyUrl,
+                          Map<String, String> deployments, int priority, int weight, boolean enabled) {
         this.name = name;
         this.protocol = protocol;
         this.baseUrl = baseUrl;
+        this.proxyUrl = proxyUrl;
         this.deployments.clear();
         this.deployments.putAll(deployments);
         this.priority = priority;
@@ -68,12 +82,13 @@ public class ChannelEntity {
 
     public void replaceKey(String upstreamKey) { this.apiKey = upstreamKey; }
 
-    /** 路由用的视图，带解密后的上游 Key；不会返回给调用方或管理员。 */
+    /** 路由用的视图，带解密后的上游 Key 与代理 URL；不会返回给调用方或管理员。 */
     public Channel toChannel() {
-        return new Channel(id, name, protocol, baseUrl, apiKey, Map.copyOf(deployments), priority, weight);
+        return new Channel(id, name, protocol, baseUrl, apiKey, proxyUrl, Map.copyOf(deployments), priority, weight);
     }
 
     public ChannelSummary toSummary() {
-        return new ChannelSummary(id, name, protocol, baseUrl, new TreeMap<>(deployments), priority, weight, enabled);
+        return new ChannelSummary(id, name, protocol, baseUrl, ProxyConfig.mask(proxyUrl),
+                new TreeMap<>(deployments), priority, weight, enabled);
     }
 }

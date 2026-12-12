@@ -47,7 +47,7 @@ public class RelayService {
     }
 
     private void settle(RelayContext ctx) {
-        BigDecimal cost = ctx.quote() == null ? BigDecimal.ZERO : billing.cost(ctx.quote(), ctx.usage());
+        BigDecimal cost = ctx.quote() == null ? BigDecimal.ZERO : billing.cost(ctx.quote(), ctx.usage(), ctx.startedAt());
         try {
             billing.settle(ctx.toLog(cost));
         } catch (RuntimeException e) {

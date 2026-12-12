@@ -53,10 +53,10 @@ public class RelayCatalog {
         return keys.findByKeyHashAndEnabledTrue(keyHash).map(ApiKeyEntity::toApiKey);
     }
 
-    /** 某协议下支持某模型的已启用渠道（上游 Key 已解密）。 */
+    /** 支持某模型的已启用渠道（不限上游协议，跨协议由网关统一 IR 适配，上游 Key 已解密）。 */
     @Cacheable(CHANNELS)
-    public List<Channel> servingChannels(String protocol, String model) {
-        return channels.findServing(protocol, model).stream().map(ChannelEntity::toChannel).toList();
+    public List<Channel> servingChannels(String model) {
+        return channels.findServingByModel(model).stream().map(ChannelEntity::toChannel).toList();
     }
 
     /** 未定价或不在目录里时为 empty。 */

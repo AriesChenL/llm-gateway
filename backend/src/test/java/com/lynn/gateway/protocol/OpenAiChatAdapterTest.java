@@ -67,4 +67,19 @@ class OpenAiChatAdapterTest {
         var node = json.readTree(adapter.errorBody("upstream_error", "bad \"thing\" \\ here"));
         assertThat(node.path("error").path("message").asString()).isEqualTo("bad \"thing\" \\ here");
     }
+
+    @Test
+    void decodeRequestHandlesMissingAndAlternativeMaxTokenFieldsWithoutUnboxingNpe() {
+        var withoutMax = adapter.decodeRequest(
+                body("{\"model\":\"gpt-4o\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"),
+                "gpt-4o",
+                false);
+        assertThat(withoutMax.maxTokens()).isNull();
+
+        var withCompletionMax = adapter.decodeRequest(
+                body("{\"model\":\"gpt-4o\",\"max_completion_tokens\":256,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"),
+                "gpt-4o",
+                false);
+        assertThat(withCompletionMax.maxTokens()).isEqualTo(256);
+    }
 }

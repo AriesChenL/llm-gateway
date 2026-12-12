@@ -1,31 +1,120 @@
 package com.lynn.gateway.protocol;
 
 import com.lynn.gateway.domain.Usage;
+import com.lynn.gateway.protocol.ir.CanonicalRequest;
+import com.lynn.gateway.protocol.ir.CanonicalResponse;
+import com.lynn.gateway.protocol.ir.StopReason;
+import com.lynn.gateway.protocol.ir.StreamDecoder;
+import com.lynn.gateway.protocol.ir.StreamEncoder;
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.http.HttpRequest;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 不同协议之间所有有差异的地方都收在这里（策略模式）。请求原样透传、不做格式转换，
- * 所以某种协议的请求只会路由到 {@link #id()} 相同的渠道。
- * 支持新协议：新增一个实现本接口的 Spring 组件，再给它的路径加一个转发入口。
+ * 厂商原生协议适配器（策略模式）。
+ *
+ * <p>入口端统一对外暴露 OpenAI Chat Completions {@code /v1/chat/completions}、OpenAI Responses {@code /v1/responses}
+ * 与 Anthropic {@code /v1/messages}：同协议转发时走零损耗直通路径；跨协议转发时经网关内部统一 IR
+ * （{@link CanonicalRequest} / {@link CanonicalResponse} /
+ * {@link com.lynn.gateway.protocol.ir.CanonicalStreamEvent}）双向适配到全部 6 套官方标准上游协议。
  */
 public interface ProtocolAdapter {
 
-    /** 对应 {@code channels.protocol} 列的取值。 */
-    String id();
+    /** 一等公民协议枚举。 */
+    Protocol protocol();
 
-    /** 请求路径，网关和上游一致（拼在渠道 base URL 后面）。 */
+    /** 对应 {@code channels.protocol} 列的取值（规范小写）。 */
+    default String id() {
+        return protocol().id();
+    }
+
+    /** 是否作为对外标准入口协议（支持 {@code /v1/*} 入口解码、编码以及 Playground 入口调试）。 */
+    default boolean supportsIngress() {
+        return false;
+    }
+
+    /**
+     * 后台「测试渠道」与「拉取上游模型」是否优先通过官方 SDK 执行器完成。
+     * 默认仅非入口直通协议（如 Gemini / DeepSeek / GLM 及未来新增的纯上游厂商协议）走官方 SDK，
+     * 新增厂商协议无需修改 {@code ChannelTester}。
+     */
+    default boolean usesSdkForAdminProbe() {
+        return !supportsIngress();
+    }
+
+    /** 协议默认请求路径（静态路径或模板路径）。 */
     String path();
+
+    /**
+     * 实际发往上游的相对请求路径（可含查询参数）。
+     * 支持模型名位于 URL 路径、且流式与非流式端点不同的协议（如 Gemini GenerateContent）。
+     */
+    default String upstreamPath(String upstreamModel, boolean stream) {
+        return path();
+    }
 
     /** 调用方带的网关 API Key，没有则返回 null。 */
     String clientKey(HttpServletRequest request);
 
-    /** 发往上游前调整请求体，比如要求流式响应返回用量。每个请求只调用一次。 */
+    /** 同协议直通或发往上游前调整请求体，比如要求流式响应返回用量。 */
     default void prepare(ObjectNode body, boolean stream) {}
+
+    /**
+     * 同协议直通时浅拷贝顶层字段（避免拷贝大体积图片字节，同时防止多渠道 failover 互相污染原请求体），
+     * 替换上游模型名并执行 {@link #prepare(ObjectNode, boolean)}。
+     */
+    default ObjectNode preparePassthroughBody(ObjectNode originalBody, String upstreamModel, boolean stream) {
+        ObjectNode copy = JsonNodeFactory.instance.objectNode();
+        for (Map.Entry<String, JsonNode> e : originalBody.properties()) {
+            JsonNode val = "stream_options".equals(e.getKey()) && e.getValue().isObject()
+                    ? e.getValue().deepCopy() : e.getValue();
+            copy.set(e.getKey(), val);
+        }
+        copy.put("model", upstreamModel);
+        prepare(copy, stream);
+        return copy;
+    }
+
+    /** Playground 观测面板展示用的脱敏入口请求头（绝不含真实密钥）。 */
+    default Map<String, String> sanitizedIngressHeaders(boolean stream) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("Content-Type", "application/json");
+        headers.put("Accept", stream ? "text/event-stream" : "application/json");
+        headers.put("Authorization", "Bearer sk-****playground");
+        return headers;
+    }
+
+    /** 按本协议标准入口线格式构造 Playground 调试请求体（默认复用 {@link #encodeRequest(CanonicalRequest)}）。 */
+    default ObjectNode buildPlaygroundRequest(CanonicalRequest request, boolean enablePromptCaching) {
+        return encodeRequest(request);
+    }
+
+    /** 从本协议非流式原始响应体提取厂商原生结束原因（提取不到返回 null）。 */
+    default String extractNativeFinishReason(JsonNode responseNode) {
+        return null;
+    }
+
+    /** 从本协议流式 SSE 单帧 JSON 提取厂商原生结束原因（提取不到返回 null）。 */
+    default String extractNativeStreamFinishReason(JsonNode eventNode) {
+        return null;
+    }
+
+    /** 将内部统一 {@link StopReason} 映射为本协议对外呈现的结束原因字符串。 */
+    default String formatStopReason(StopReason stopReason) {
+        return switch (stopReason == null ? StopReason.STOP : stopReason) {
+            case LENGTH -> "length";
+            case TOOL_CALLS -> "tool_calls";
+            case CONTENT_FILTER -> "content_filter";
+            default -> "stop";
+        };
+    }
 
     /** 后台「测试渠道」用的最小请求体：一句话、尽量少的输出。 */
     ObjectNode probeBody(String upstreamModel);
@@ -42,12 +131,12 @@ public interface ProtocolAdapter {
     /** 从完整响应或一个流式事件里读取用量写入 {@code usage}；没有用量的节点直接忽略。 */
     void readUsage(JsonNode node, Usage usage);
 
-    /** 上游「列出可用模型」的路径；OpenAI 和 Anthropic 都是 GET /v1/models。 */
+    /** 上游「列出可用模型」的路径。 */
     default String modelsPath() {
         return "/v1/models";
     }
 
-    /** 从「列出可用模型」的响应里取模型名；两家都是 {"data":[{"id":"..."}]}。 */
+    /** 从「列出可用模型」的响应里取模型名；默认兼容 {"data":[{"id":"..."}]}。 */
     default List<String> parseModelIds(JsonNode body) {
         List<String> ids = new ArrayList<>();
         for (JsonNode m : body.path("data")) {
@@ -57,10 +146,49 @@ public interface ProtocolAdapter {
         return ids;
     }
 
+    /** 拉取上游模型列表返回非 2xx 时生成面向管理员的可读错误说明。 */
+    default String formatUpstreamModelsError(int status, String responseSnippet) {
+        return "upstream returned HTTP " + status + ": " + responseSnippet;
+    }
+
     /** 按本协议格式生成的错误响应体。 */
     String errorBody(String type, String message);
 
+    /** 从本协议的上游错误响应体里提取简洁错误信息（用于跨协议错误转换）。 */
+    default String extractErrorMessage(byte[] body) {
+        if (body == null || body.length == 0) return "upstream returned an error";
+        String text = new String(body, StandardCharsets.UTF_8).trim();
+        return text.isEmpty() ? "upstream returned an error" : text;
+    }
+
+    // ---------- 网关内部统一 IR 双向适配 ----------
+
+    /** 将入口请求 JSON 解码为网关内部统一请求模型。 */
+    default CanonicalRequest decodeRequest(ObjectNode body, String upstreamModel, boolean stream) {
+        throw new UnsupportedOperationException(id() + " does not support ingress request decoding");
+    }
+
+    /** 将网关内部统一请求模型编码为本协议的标准上游请求 JSON。 */
+    ObjectNode encodeRequest(CanonicalRequest request);
+
+    /** 将本协议的上游非流式响应 JSON 解码为网关内部统一响应模型。 */
+    CanonicalResponse decodeResponse(JsonNode body, String externalModel);
+
+    /** 将网关内部统一响应模型编码为入口协议的非流式响应 JSON。 */
+    default ObjectNode encodeResponse(CanonicalResponse response) {
+        throw new UnsupportedOperationException(id() + " does not support ingress response encoding");
+    }
+
+    /** 创建有状态的上游 SSE 流式解码器。 */
+    StreamDecoder newStreamDecoder(String externalModel);
+
+    /** 创建有状态的入口 SSE 流式编码器。 */
+    default StreamEncoder newStreamEncoder(String externalModel) {
+        throw new UnsupportedOperationException(id() + " does not support ingress stream encoding");
+    }
+
     static String bearerToken(HttpServletRequest request) {
+        if (request == null) return null;
         String auth = request.getHeader("Authorization");
         return auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7) ? auth.substring(7).trim() : null;
     }

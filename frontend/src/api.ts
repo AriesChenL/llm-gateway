@@ -1,7 +1,128 @@
 import { toast } from './notify'
-import router from './router'
+import type { IngressProtocolId, Protocol } from './constants/protocols'
+
+export type { Protocol }
+export { copyText, copyToClipboard } from './utils/clipboard'
+export { fmtAgo, fmtClock, fmtDurationHuman, fmtInt, fmtMs, fmtPercent, fmtShortTime, fmtTime, fmtUsd } from './utils/format'
+
+export interface ChannelDeployment {
+  model: string
+  upstreamModel?: string | null
+}
+
+export interface Channel {
+  id: number
+  name: string
+  protocol: Protocol
+  baseUrl: string
+  proxyUrl?: string | null
+  deployments: Record<string, string>
+  priority: number
+  weight: number
+  enabled: boolean
+}
+
+export interface ChannelCreate {
+  name: string
+  protocol: Protocol
+  baseUrl: string
+  apiKey: string
+  proxyUrl?: string | null
+  deployments: ChannelDeployment[]
+  priority?: number
+  weight?: number
+  enabled?: boolean
+}
+
+export interface ChannelUpdate {
+  name: string
+  protocol: Protocol
+  baseUrl: string
+  apiKey?: string | null
+  proxyUrl?: string | null
+  deployments: ChannelDeployment[]
+  priority?: number
+  weight?: number
+  enabled?: boolean
+}
+
+export interface UpstreamModelsRequest {
+  protocol: Protocol
+  baseUrl: string
+  apiKey?: string | null
+  proxyUrl?: string | null
+  channelId?: number | null
+}
+
+/* ---------- 模型目录与进阶定价规则类型 ---------- */
+
+export type LengthTierMode = 'whole' | 'progressive'
+export type TimeWindowMode = 'multiplier' | 'override'
+
+export interface LengthTier {
+  maxPromptTokens: number | null
+  inputPrice: number
+  outputPrice: number
+  cacheReadPrice: number
+  cacheWritePrice: number
+}
+
+export interface TimeWindowRule {
+  name: string
+  startTime: string
+  endTime: string
+  daysOfWeek: number[]
+  mode: TimeWindowMode
+  multiplier?: number | null
+  inputPrice?: number | null
+  outputPrice?: number | null
+  cacheReadPrice?: number | null
+  cacheWritePrice?: number | null
+}
+
+export interface PricingRules {
+  lengthTierMode?: LengthTierMode | null
+  lengthTiers?: LengthTier[] | null
+  timeZone?: string | null
+  timeWindows?: TimeWindowRule[] | null
+}
+
+export interface ModelDeployment {
+  channelId: number
+  channelName: string
+  upstreamModel: string
+  enabled: boolean
+}
+
+export interface Model {
+  name: string
+  inputPrice: number | null
+  outputPrice: number | null
+  cacheReadPrice: number | null
+  cacheWritePrice: number | null
+  pricingRules?: PricingRules | null
+  aliases: string[]
+  deployments: ModelDeployment[]
+}
+
+export interface ModelUpsert {
+  name: string
+  inputPrice?: number | null
+  outputPrice?: number | null
+  cacheReadPrice?: number | null
+  cacheWritePrice?: number | null
+  pricingRules?: PricingRules | null
+  aliases: string[]
+}
 
 const TOKEN_KEY = 'gateway-admin-token'
+
+let unauthorizedHandler: (() => void) | null = null
+
+/** 由 router.ts 注册 401 跳转回调，避免 api.ts 与 router.ts 之间形成循环依赖触发 Vite HMR 异常。 */
+export function setUnauthorizedHandler(handler: () => void) {
+  unauthorizedHandler = handler
+}
 
 export const adminToken = {
   get: () => localStorage.getItem(TOKEN_KEY) ?? '',
@@ -17,10 +138,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (res.status === 401) {
-    adminToken.clear()
-    toast.error('管理员 token 无效，请重新登录')
-    router.push('/login')
-    throw new Error('管理员 token 无效')
+    handleAdminUnauthorized()
   }
   const text = await res.text()
   const data = text ? JSON.parse(text) : null
@@ -32,29 +150,356 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return data as T
 }
 
-export const fmtTime = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false })
-export const fmtUsd = (v: number | string) => '$' + Number(v).toFixed(6).replace(/\.?0+$/, '')
-export const fmtInt = (v: number | string | null) => (v == null ? '-' : Number(v).toLocaleString('en-US'))
+/* ---------- Playground（模型调试台）类型与流式/非流式调用 ---------- */
 
-/** 「3 分钟前」这样的相对时间，超过一周显示日期。 */
-export function fmtAgo(iso: string | null) {
-  if (!iso) return '从未使用'
-  const s = (Date.now() - new Date(iso).getTime()) / 1000
-  if (s < 60) return '刚刚'
-  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`
-  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} 天前`
-  return new Date(iso).toLocaleDateString('zh-CN')
+export type PlaygroundIngressProtocol = IngressProtocolId
+
+export interface PlaygroundMessage {
+  role: 'user' | 'assistant'
+  content: string
 }
 
-export async function copyText(text: string, what = '已复制') {
-  await navigator.clipboard.writeText(text)
-  toast.success(what)
+export interface PlaygroundChatRequest {
+  model: string
+  ingressProtocol: PlaygroundIngressProtocol
+  channelId?: number | null
+  stream: boolean
+  systemPrompt?: string | null
+  messages: PlaygroundMessage[]
+  temperature?: number | null
+  maxTokens?: number | null
+  enablePromptCaching?: boolean
 }
 
-/** 表格里的短时间：12/11 16:44:40。 */
-export const fmtShortTime = (iso: string) => {
-  const d = new Date(iso)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+export interface PlaygroundRequestSnapshot {
+  method: string
+  path: string
+  headers: Record<string, string>
+  body: unknown
+}
+
+export interface PlaygroundSseEvent {
+  index: number
+  elapsedMs: number
+  event: string | null
+  data: string
+}
+
+export interface PlaygroundResponseSnapshot {
+  status: number
+  headers: Record<string, string>
+  body: unknown
+  rawSseEvents: PlaygroundSseEvent[]
+}
+
+export interface PlaygroundAttempt {
+  channelId: number
+  channelName: string
+  protocol: string
+  upstreamModel: string | null
+  status: number
+  latencyMs: number
+  error: string | null
+}
+
+export interface PlaygroundRouting {
+  channelId: number | null
+  channelName: string | null
+  upstreamProtocol: string | null
+  upstreamModel: string | null
+  proxyUsed: boolean
+  failoverCount: number
+  attempts: PlaygroundAttempt[]
+}
+
+export interface PlaygroundTiming {
+  ttftMs: number | null
+  totalMs: number
+}
+
+export interface PlaygroundUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
+  reasoningTokens: number
+  uncachedInputTokens: number
+  totalInputTokens: number
+  cacheHitRate: number
+  costUsd: number | string
+}
+
+export interface PlaygroundAssistant {
+  content: string
+  reasoningContent: string | null
+  finishReason: string | null
+}
+
+export interface PlaygroundMetaEvent {
+  traceId: string
+  request: PlaygroundRequestSnapshot
+}
+
+export interface PlaygroundChunkEvent {
+  textDelta: string
+  reasoningDelta: string
+  sseEvent: PlaygroundSseEvent
+}
+
+export interface PlaygroundChatResult {
+  traceId: string
+  traceStored: boolean
+  request: PlaygroundRequestSnapshot
+  response: PlaygroundResponseSnapshot
+  routing: PlaygroundRouting
+  timing: PlaygroundTiming
+  usage: PlaygroundUsage
+  assistant: PlaygroundAssistant
+}
+
+export interface PlaygroundErrorPayload {
+  error: true
+  status: number
+  errorType: string
+  message: string
+  rawError: string
+  traceId: string | null
+  traceStored: boolean
+  request: PlaygroundRequestSnapshot | null
+  response?: PlaygroundResponseSnapshot | null
+  routing: PlaygroundRouting | null
+  timing: PlaygroundTiming | null
+}
+
+export interface PlaygroundStreamCallbacks {
+  onMeta?: (meta: PlaygroundMetaEvent) => void
+  onChunk?: (chunk: PlaygroundChunkEvent) => void
+  /** 可选批量分片回调：同一轮网络读包内的多条 SSE chunk 合并为单次交付，降低响应式调度与微任务开销。 */
+  onChunks?: (chunks: PlaygroundChunkEvent[]) => void
+  onDone?: (done: PlaygroundChatResult) => void
+  onError?: (err: PlaygroundErrorPayload) => void
+}
+
+function handleAdminUnauthorized(): never {
+  adminToken.clear()
+  toast.error('管理员 token 无效，请重新登录')
+  if (unauthorizedHandler) {
+    unauthorizedHandler()
+  } else if (location.pathname !== '/login') {
+    location.assign('/login')
+  }
+  throw new Error('管理员 token 无效')
+}
+
+function fallbackErrorPayload(status: number, message: string, rawError?: string): PlaygroundErrorPayload {
+  return {
+    error: true,
+    status,
+    errorType: 'playground_error',
+    message,
+    rawError: rawError ?? message,
+    traceId: null,
+    traceStored: false,
+    request: null,
+    response: null,
+    routing: null,
+    timing: null,
+  }
+}
+
+/** 非流式调用 POST /admin/playground/chat；失败时返回结构化错误而非吞掉明细。 */
+export async function playgroundChat(
+  req: PlaygroundChatRequest,
+  signal?: AbortSignal,
+): Promise<{ ok: true; data: PlaygroundChatResult } | { ok: false; error: PlaygroundErrorPayload }> {
+  const res = await fetch('/admin/playground/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${adminToken.get()}`,
+    },
+    body: JSON.stringify({ ...req, stream: false }),
+    signal,
+  })
+  // 只有没有 x-trace-id 的 401 才表示管理员 Token 失效（上游 401 会走结构化错误体）
+  if (res.status === 401 && !res.headers.get('x-trace-id')) {
+    handleAdminUnauthorized()
+  }
+  const text = await res.text()
+  let parsed: any = null
+  try {
+    parsed = text ? JSON.parse(text) : null
+  } catch {
+    parsed = null
+  }
+  if (!res.ok || parsed?.error === true) {
+    if (parsed && typeof parsed === 'object' && 'status' in parsed && 'message' in parsed) {
+      return { ok: false, error: parsed as PlaygroundErrorPayload }
+    }
+    const msg = parsed?.error ?? parsed?.message ?? `请求失败（HTTP ${res.status}）`
+    return { ok: false, error: fallbackErrorPayload(res.status, String(msg), text || String(msg)) }
+  }
+  return { ok: true, data: parsed as PlaygroundChatResult }
+}
+
+/** 流式调用 POST /admin/playground/chat，解析标准 SSE（meta / chunk / done / error）并支持 AbortSignal 中断。 */
+export async function playgroundChatStream(
+  req: PlaygroundChatRequest,
+  callbacks: PlaygroundStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const res = await fetch('/admin/playground/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      Authorization: `Bearer ${adminToken.get()}`,
+    },
+    body: JSON.stringify({ ...req, stream: true }),
+    signal,
+  })
+  if (res.status === 401 && !res.headers.get('x-trace-id')) {
+    handleAdminUnauthorized()
+  }
+
+  const contentType = res.headers.get('content-type') ?? ''
+  if (!res.ok || !contentType.includes('text/event-stream')) {
+    const text = await res.text()
+    try {
+      const parsed = JSON.parse(text)
+      if (parsed && typeof parsed === 'object' && 'status' in parsed && 'message' in parsed) {
+        callbacks.onError?.(parsed as PlaygroundErrorPayload)
+        return
+      }
+      callbacks.onError?.(fallbackErrorPayload(res.status, String(parsed?.error ?? `HTTP ${res.status}`), text))
+    } catch {
+      callbacks.onError?.(fallbackErrorPayload(res.status, `请求失败（HTTP ${res.status}）`, text))
+    }
+    return
+  }
+
+  const reader = res.body?.getReader()
+  if (!reader) {
+    callbacks.onError?.(fallbackErrorPayload(502, '浏览器未返回可读响应流'))
+    return
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let scanPos = 0
+  let eventName = ''
+  let dataLines: string[] = []
+  let terminalReceived = false
+  let pendingChunks: PlaygroundChunkEvent[] = []
+
+  const flushPendingChunks = () => {
+    if (!pendingChunks.length) return
+    const batch = pendingChunks
+    pendingChunks = []
+    if (callbacks.onChunks) {
+      callbacks.onChunks(batch)
+    } else if (callbacks.onChunk) {
+      for (let i = 0; i < batch.length; i++) {
+        callbacks.onChunk(batch[i])
+      }
+    }
+  }
+
+  const dispatch = () => {
+    if (!dataLines.length) {
+      eventName = ''
+      return
+    }
+    const rawData = dataLines.length === 1 ? dataLines[0] : dataLines.join('\n')
+    const ev = eventName || 'message'
+    eventName = ''
+    dataLines = []
+    let parsed: any
+    try {
+      parsed = JSON.parse(rawData)
+    } catch {
+      return
+    }
+    if (ev === 'chunk') {
+      pendingChunks.push(parsed as PlaygroundChunkEvent)
+      return
+    }
+    flushPendingChunks()
+    if (ev === 'meta') {
+      callbacks.onMeta?.(parsed as PlaygroundMetaEvent)
+    } else if (ev === 'done') {
+      terminalReceived = true
+      callbacks.onDone?.(parsed as PlaygroundChatResult)
+    } else if (ev === 'error') {
+      terminalReceived = true
+      callbacks.onError?.(parsed as PlaygroundErrorPayload)
+    }
+  }
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (line === '') {
+      dispatch()
+    } else if (line.startsWith('event:')) {
+      eventName = line.slice(6).trim()
+    } else if (line.startsWith('data:')) {
+      const v = line.slice(5)
+      dataLines.push(v.startsWith(' ') ? v.slice(1) : v)
+    }
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      const decoded = decoder.decode(value, { stream: true })
+      if (!decoded) continue
+      buffer += decoded
+
+      let lineStart = 0
+      let nl = buffer.indexOf('\n', scanPos)
+      let yieldedInRead = 0
+      while (nl !== -1) {
+        processLine(buffer.slice(lineStart, nl))
+        lineStart = nl + 1
+        nl = buffer.indexOf('\n', lineStart)
+        if (pendingChunks.length >= 256) {
+          flushPendingChunks()
+          yieldedInRead += 256
+          if (yieldedInRead >= 512) {
+            yieldedInRead = 0
+            // 极端突发大包时让出一次宏任务，防止长时间独占主线程造成页面交互掉帧
+            await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            if (signal?.aborted) break
+          }
+        }
+      }
+      if (signal?.aborted) break
+      if (lineStart > 0) {
+        buffer = buffer.slice(lineStart)
+        scanPos = 0
+      } else {
+        scanPos = buffer.length
+      }
+      flushPendingChunks()
+    }
+    buffer += decoder.decode()
+    if (buffer && !signal?.aborted) {
+      for (const line of buffer.split(/\r?\n/)) {
+        processLine(line)
+      }
+    }
+    dispatch()
+    flushPendingChunks()
+    if (!terminalReceived && !signal?.aborted) {
+      callbacks.onError?.(fallbackErrorPayload(502, '流式连接意外结束，未收到完整结束事件'))
+    }
+  } finally {
+    try {
+      reader.releaseLock()
+    } catch {
+      // ignore
+    }
+  }
 }

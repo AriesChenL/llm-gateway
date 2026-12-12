@@ -8,11 +8,11 @@ import org.springframework.data.repository.query.Param;
 
 public interface ChannelRepository extends JpaRepository<ChannelEntity, Long> {
 
-    /** 某协议下提供某个对外模型的已启用渠道。 */
+    /** 提供某个对外模型的全部已启用渠道（跨协议由网关内部统一 IR 双向适配）。 */
     @Query(value = """
             select c.* from channels c join channel_models cm on cm.channel_id = c.id
-            where c.enabled and c.protocol = :protocol and cm.model = :model""", nativeQuery = true)
-    List<ChannelEntity> findServing(@Param("protocol") String protocol, @Param("model") String model);
+            where c.enabled and cm.model = :model""", nativeQuery = true)
+    List<ChannelEntity> findServingByModel(@Param("model") String model);
 
     List<ChannelEntity> findAllByOrderByPriorityDescIdAsc();
 

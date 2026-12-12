@@ -11,6 +11,7 @@ import com.lynn.gateway.entity.UserEntity;
 import com.lynn.gateway.repository.RequestLogRepository;
 import com.lynn.gateway.repository.UserRepository;
 import java.math.BigDecimal;
+import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,7 +47,11 @@ public class BillingService {
     }
 
     public BigDecimal cost(Quote quote, Usage usage) {
-        return pricing.cost(quote.price(), quote.account().groupRatio(), usage);
+        return cost(quote, usage, Instant.now());
+    }
+
+    public BigDecimal cost(Quote quote, Usage usage, Instant timestamp) {
+        return pricing.cost(quote.price(), quote.account().groupRatio(), usage, timestamp);
     }
 
     /** 扣费和写 trace 在同一个事务里，余额和日志始终对得上。 */

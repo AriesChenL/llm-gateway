@@ -1,50 +1,63 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { PhPlus, PhInfo, PhWarning } from '@phosphor-icons/vue'
-import { api } from '../api'
+import { api, type Model, type ModelUpsert } from '../api'
 import { toast, confirmDanger } from '../notify'
 import { useLookups } from '../lookups'
+import { useClientPagination } from '../composables/useClientPagination'
+import { useResizableColumns } from '../composables/useResizableColumns'
+import {
+  fmtMultiplier,
+  formatDaysSummary,
+  formatTierRange,
+  formatUsdPrice,
+  getPricingBadges,
+  hasAdvancedPricing,
+  isCrossMidnight,
+} from '../utils/pricing'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
+import AppPagination from '../components/AppPagination.vue'
+import ModelPricingEditor, { type PricingEditorData } from '../components/ModelPricingEditor.vue'
 
-/** 模型目录的一项：统一的对外模型名、价格（未定价时为 null）、别名，以及由哪些渠道提供。 */
-interface Deployment { channelId: number; channelName: string; upstreamModel: string; enabled: boolean }
-interface CatalogModel {
-  name: string; inputPrice: number | null; outputPrice: number | null; cacheReadPrice: number | null
-  cacheWritePrice: number | null; aliases: string[]; deployments: Deployment[]
-}
-
-const PRICE_FIELDS = [
-  { key: 'inputPrice', label: '输入 (Input)' },
-  { key: 'outputPrice', label: '输出 (Output)' },
-  { key: 'cacheReadPrice', label: '缓存读 (Cache Read)' },
-  { key: 'cacheWritePrice', label: '缓存写 (Cache Write)' },
-] as const
+type CatalogModel = Model
 
 const route = useRoute()
 const router = useRouter()
 const { refresh: refreshLookups } = useLookups()
 const rows = ref<CatalogModel[]>([])
 const loading = ref(true)
+const { page, pageSize, total, pagedRows, pageSizes } = useClientPagination(rows)
+const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('models')
 const dialog = ref(false)
 const saving = ref(false)
 const editing = ref(false)
 const formRef = ref<FormInstance>()
+const pricingEditorRef = ref<InstanceType<typeof ModelPricingEditor> | null>(null)
+const pendingEditorData = ref<PricingEditorData | null>(null)
+const pricingExpanded = ref(false)
 const form = ref(blank())
 
+const dialogWidth = computed(() =>
+  form.value.priced && pricingExpanded.value ? 'min(760px, calc(100vw - 32px))' : '560px',
+)
+
+watch(pricingEditorRef, (editor) => {
+  if (editor && pendingEditorData.value) {
+    editor.load(pendingEditorData.value)
+    pendingEditorData.value = null
+  }
+})
+
 function blank() {
-  return { name: '', aliases: [] as string[], priced: true,
-    inputPrice: '0', outputPrice: '0', cacheReadPrice: '0', cacheWritePrice: '0' }
+  return { name: '', aliases: [] as string[], priced: true }
 }
 
-const priceRule = { validator: (_: unknown, v: string, cb: (e?: Error) => void) =>
-  (!form.value.priced || (v !== '' && Number(v) >= 0) ? cb() : cb(new Error('请输入不小于 0 的价格'))), trigger: 'blur' }
 const rules: FormRules = {
   name: [{ required: true, message: '请填写对外模型名', trigger: 'blur' }],
-  inputPrice: [priceRule], outputPrice: [priceRule], cacheReadPrice: [priceRule], cacheWritePrice: [priceRule],
 }
 
 async function load() {
@@ -65,30 +78,69 @@ onMounted(async () => {
   }
 })
 
+function initEditor(data: PricingEditorData) {
+  pendingEditorData.value = data
+  nextTick(() => {
+    if (pricingEditorRef.value && pendingEditorData.value) {
+      pricingEditorRef.value.load(pendingEditorData.value)
+      pendingEditorData.value = null
+    }
+  })
+}
+
 function openCreate() {
   editing.value = false
   form.value = blank()
+  pricingExpanded.value = false
   dialog.value = true
   formRef.value?.clearValidate()
+  initEditor({
+    inputPrice: 0,
+    outputPrice: 0,
+    cacheReadPrice: 0,
+    cacheWritePrice: 0,
+    pricingRules: null,
+  })
 }
 
 function openEdit(m: CatalogModel) {
   editing.value = true
-  const s = (v: number | null) => String(Number(v ?? 0))
-  form.value = { name: m.name, aliases: [...m.aliases], priced: m.inputPrice != null,
-    inputPrice: s(m.inputPrice), outputPrice: s(m.outputPrice), cacheReadPrice: s(m.cacheReadPrice), cacheWritePrice: s(m.cacheWritePrice) }
+  const isPriced = m.inputPrice != null || hasAdvancedPricing(m.pricingRules)
+  form.value = { name: m.name, aliases: [...m.aliases], priced: isPriced }
+  pricingExpanded.value = hasAdvancedPricing(m.pricingRules)
   dialog.value = true
   formRef.value?.clearValidate()
+  initEditor({
+    inputPrice: m.inputPrice,
+    outputPrice: m.outputPrice,
+    cacheReadPrice: m.cacheReadPrice,
+    cacheWritePrice: m.cacheWritePrice,
+    pricingRules: m.pricingRules ?? null,
+  })
 }
 
 async function save() {
   if (!(await formRef.value?.validate().catch(() => false))) return
   const f = form.value
-  const prices = f.priced ? { inputPrice: Number(f.inputPrice), outputPrice: Number(f.outputPrice),
-    cacheReadPrice: Number(f.cacheReadPrice), cacheWritePrice: Number(f.cacheWritePrice) } : {}
+  let payload: ModelUpsert = {
+    name: f.name.trim(),
+    aliases: f.aliases.map((a) => a.trim()).filter(Boolean),
+    pricingRules: null,
+  }
+
+  if (f.priced && pricingEditorRef.value) {
+    const check = pricingEditorRef.value.validate()
+    if (!check.valid) {
+      toast.error(check.firstError ?? '请检查定价规则配置')
+      return
+    }
+    const pricing = pricingEditorRef.value.getPayload()
+    payload = { ...payload, ...pricing }
+  }
+
   saving.value = true
   try {
-    await api('PUT', '/models', { name: f.name.trim(), aliases: f.aliases.map((a) => a.trim()).filter(Boolean), ...prices })
+    await api('PUT', '/models', payload)
     dialog.value = false
     toast.success(`模型「${f.name.trim()}」已保存，立即生效`)
     await Promise.all([load(), refreshLookups()])
@@ -104,11 +156,15 @@ async function remove(m: CatalogModel) {
   await Promise.all([load(), refreshLookups()])
 }
 
-/** 价格最多保留到有意义的位数：$3.00、$0.125、$0.375。 */
-const usd = (v: number | null) => {
-  const n = Number(v ?? 0)
-  const digits = Math.max(2, (String(n).split('.')[1] ?? '').length)
-  return '$' + n.toFixed(Math.min(digits, 4))
+const usd = (v: number | null) => formatUsdPrice(v)
+
+function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']>['timeWindows']>[number]): string {
+  const parts: string[] = []
+  if (w.inputPrice != null) parts.push(`入 ${usd(w.inputPrice)}`)
+  if (w.outputPrice != null) parts.push(`出 ${usd(w.outputPrice)}`)
+  if (w.cacheReadPrice != null) parts.push(`缓读 ${usd(w.cacheReadPrice)}`)
+  if (w.cacheWritePrice != null) parts.push(`缓写 ${usd(w.cacheWritePrice)}`)
+  return parts.length ? parts.join(' · ') : '沿用基础/阶梯价'
 }
 </script>
 
@@ -119,54 +175,157 @@ const usd = (v: number | null) => {
     </Teleport>
 
     <div class="info-strip">
-      <PhInfo :size="14" />调用方统一使用此处定义的模型名或别名；不同上游渠道的差异化命名在「渠道」页分别映射。价格单位为美元 / 百万 Token。
+      <PhInfo :size="14" />调用方统一使用此处定义的模型名或别名；不同上游渠道的差异化命名在「渠道」页分别映射。价格单位为美元 / 百万 Token，支持上下文长度阶梯与分时峰谷定价。
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="4" :rows="4" />
     <EmptyState v-else-if="!rows.length" title="模型目录是空的" description="先添加一个对外模型（统一名），再到「渠道」里配置哪些上游提供它。">
       <el-button type="primary" @click="openCreate"><PhPlus :size="13" />新增模型</el-button>
     </EmptyState>
-    <el-table v-else :data="rows">
-      <el-table-column label="对外模型 / 别名" min-width="230">
+    <el-table v-else :data="pagedRows" border :fit="true"
+      :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
+      @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
+      <el-table-column column-key="name" label="对外模型 / 别名" :width="colWidth('name')" min-width="230">
         <template #default="{ row }">
-          <div class="name"><b class="mono">{{ row.name }}</b></div>
-          <StatusBadge v-if="row.inputPrice == null" kind="warn" label="未定价" class="unpriced" />
+          <div class="name"><b class="mono cell-ellipsis" :title="row.name">{{ row.name }}</b></div>
+          <StatusBadge v-if="row.inputPrice == null && !hasAdvancedPricing(row.pricingRules)" kind="warn" label="未定价" class="unpriced" />
           <div v-if="row.aliases.length" class="aliases">
             <span class="lbl">别名</span><span v-for="a in row.aliases" :key="a" class="alias mono">{{ a }}</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="价格（美元 / 1M Token）" min-width="250">
-        <template #default="{ row }">
-          <div v-if="row.inputPrice != null" class="prices">
-            <span class="k">输入</span><b class="num">{{ usd(row.inputPrice) }}</b>
-            <span class="k">输出</span><b class="num">{{ usd(row.outputPrice) }}</b>
-            <span class="k">缓存读</span><span class="num">{{ usd(row.cacheReadPrice) }}</span>
-            <span class="k">缓存写</span><span class="num">{{ usd(row.cacheWritePrice) }}</span>
-          </div>
+      <el-table-column column-key="prices" label="价格（美元 / 1M Token）" :width="colWidth('prices')" min-width="290">
+        <template #default="{ row }: { row: CatalogModel }">
+          <template v-if="row.inputPrice != null || hasAdvancedPricing(row.pricingRules)">
+            <div class="prices">
+              <span class="k">输入</span><b class="num">{{ usd(row.inputPrice) }}</b>
+              <span class="k">输出</span><b class="num">{{ usd(row.outputPrice) }}</b>
+              <span class="k">缓存读</span><span class="num">{{ usd(row.cacheReadPrice) }}</span>
+              <span class="k">缓存写</span><span class="num">{{ usd(row.cacheWritePrice) }}</span>
+            </div>
+
+            <!-- 仅含进阶定价规则时在价格下方呈现紧凑 20px 微徽章 + L3 玻璃悬停明细弹层 -->
+            <el-popover
+              v-if="hasAdvancedPricing(row.pricingRules)"
+              trigger="hover"
+              placement="top-start"
+              :width="390"
+              :show-after="120"
+              popper-class="pricing-rule-popover"
+            >
+              <template #reference>
+                <div class="rule-badges">
+                  <span
+                    v-for="b in getPricingBadges(row)"
+                    :key="b.label"
+                    class="rule-badge mono"
+                    :class="`badge-${b.kind}`"
+                  >
+                    {{ b.label }}
+                  </span>
+                </div>
+              </template>
+
+              <div class="pop-content">
+                <div v-if="row.pricingRules?.lengthTiers?.length" class="pop-section">
+                  <div class="pop-sec-head">
+                    <span class="pop-sec-title">上下文长度阶梯</span>
+                    <span class="pop-pill pop-pill-tier">
+                      {{ row.pricingRules.lengthTierMode === 'progressive' ? '超额累进' : '全量按档' }}
+                    </span>
+                  </div>
+                  <div class="pop-tier-table mono">
+                    <div class="pop-tier-row pop-tier-head">
+                      <span>Prompt 区间</span><span>输入</span><span>输出</span><span>缓读</span><span>缓写</span>
+                    </div>
+                    <div
+                      v-for="(t, i) in row.pricingRules.lengthTiers"
+                      :key="i"
+                      class="pop-tier-row"
+                    >
+                      <span class="pop-range">{{ formatTierRange(row.pricingRules.lengthTiers, i) }}</span>
+                      <span>{{ usd(t.inputPrice) }}</span>
+                      <span>{{ usd(t.outputPrice) }}</span>
+                      <span>{{ usd(t.cacheReadPrice) }}</span>
+                      <span>{{ usd(t.cacheWritePrice) }}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div v-if="row.pricingRules?.timeWindows?.length" class="pop-section">
+                  <div class="pop-sec-head">
+                    <span class="pop-sec-title">分时峰谷定价</span>
+                    <span class="pop-pill pop-pill-tz mono">{{ row.pricingRules.timeZone || 'UTC' }}</span>
+                  </div>
+                  <div class="pop-win-list">
+                    <div v-for="(w, i) in row.pricingRules.timeWindows" :key="i" class="pop-win-item">
+                      <div class="pop-win-main">
+                        <span class="pop-win-name">{{ w.name || `时段 ${i + 1}` }}</span>
+                        <span class="pop-win-time mono">
+                          {{ w.startTime }}–{{ isCrossMidnight(w.startTime, w.endTime) ? `次日 ${w.endTime}` : w.endTime }}
+                        </span>
+                        <span class="pop-win-days">{{ formatDaysSummary(w.daysOfWeek) }}</span>
+                      </div>
+                      <div class="pop-win-effect mono">
+                        <template v-if="w.mode === 'multiplier'">
+                          <span class="pop-mult" :class="{ surcharge: (w.multiplier ?? 1) > 1 }">{{ fmtMultiplier(w.multiplier) }}×</span>
+                        </template>
+                        <template v-else>
+                          <span class="pop-override">{{ overrideSummary(w) }}</span>
+                        </template>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  v-if="row.pricingRules?.lengthTiers?.length && row.pricingRules?.timeWindows?.length"
+                  class="pop-stack-foot"
+                >
+                  叠加规则：先按总 Prompt Token 长度命中阶梯，再叠加首个命中的分时窗口。
+                </div>
+              </div>
+            </el-popover>
+          </template>
           <span v-else class="unpriced-text"><PhWarning :size="13" />未定价（调用会被拒绝）</span>
         </template>
       </el-table-column>
-      <el-table-column label="提供渠道（渠道名 · 上游名）" min-width="320">
+      <el-table-column column-key="deployments" label="提供渠道（渠道名 · 上游名）" :width="colWidth('deployments')" min-width="320">
         <template #default="{ row }">
           <span v-if="!row.deployments.length" class="muted small">暂无渠道提供，请前往「渠道」页绑定</span>
           <div class="chips">
-            <span v-for="d in row.deployments" :key="d.channelId" class="chip" :class="{ off: !d.enabled }">
-              <i class="dot" />{{ d.channelName }} · <span class="mono">{{ d.upstreamModel }}</span>
-              <span v-if="!d.enabled" class="small">已停用</span>
+            <span v-for="d in row.deployments" :key="d.channelId" class="chip" :class="{ off: !d.enabled }"
+              :title="`${d.channelName} · ${d.upstreamModel}${d.enabled ? '' : '（已停用）'}`">
+              <i class="dot" /><span class="chip-text">{{ d.channelName }} · <span class="mono">{{ d.upstreamModel }}</span></span>
+              <span v-if="!d.enabled" class="small nowrap">已停用</span>
             </span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="110" align="right">
+      <el-table-column column-key="actions" label="操作" width="116" align="right" header-align="right" fixed="right" :resizable="false">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-button link type="danger" @click="remove(row)">删除</el-button>
+          <div class="table-ops">
+            <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="danger" @click="remove(row)">删除</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
+    <AppPagination
+      v-model:page="page"
+      v-model:page-size="pageSize"
+      :page-sizes="pageSizes"
+      :total="total"
+      :loading="loading"
+    />
 
-    <el-dialog append-to-body v-model="dialog" :title="editing ? '编辑模型' : '新增模型'" width="540px">
+    <el-dialog
+      append-to-body
+      v-model="dialog"
+      :title="editing ? '编辑模型' : '新增模型'"
+      :width="dialogWidth"
+      class="model-dialog"
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="88px" @submit.prevent>
         <el-form-item label="对外模型名" prop="name">
           <el-input v-model="form.name" :disabled="editing" class="mono-input" placeholder="比如 claude-sonnet-4.5" />
@@ -176,21 +335,19 @@ const usd = (v: number | null) => {
             placeholder="输入别名按回车添加…" class="mono-input" style="width: 100%" aria-label="别名" />
           <div class="form-hint">请求传入任意别名时，网关将自动映射至该对外模型并记录原请求名</div>
         </el-form-item>
-        <el-form-item label="启用定价">
+        <el-form-item label="启用定价" class="priced-switch-item">
           <el-switch v-model="form.priced" />
-          <span class="switch-text">{{ form.priced ? '按每百万 Token（USD）计费' : '未定价的模型调用会被拒绝' }}</span>
-        </el-form-item>
-        <el-form-item v-if="form.priced" label="单价配置">
-          <div class="price-box">
-            <el-form-item v-for="f in PRICE_FIELDS" :key="f.key" :prop="f.key" :label="f.label" label-position="top">
-              <el-input v-model="form[f.key]" class="mono-input" inputmode="decimal">
-                <template #prefix>$</template>
-                <template #suffix>/1M</template>
-              </el-input>
-            </el-form-item>
-          </div>
+          <span class="switch-text">{{ form.priced ? '按每百万 Token（USD）计费，支持长度阶梯与分时峰谷' : '未定价的模型调用会被拒绝' }}</span>
         </el-form-item>
       </el-form>
+
+      <div v-show="form.priced" class="editor-divider">
+        <ModelPricingEditor
+          ref="pricingEditorRef"
+          @expanded-change="pricingExpanded = $event"
+        />
+      </div>
+
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存模型</el-button>
@@ -208,18 +365,193 @@ const usd = (v: number | null) => {
 .prices { display: grid; grid-template-columns: auto 64px auto 64px; gap: 4px 12px; align-items: baseline; font-size: 12.5px; }
 .prices .k { color: var(--text-tertiary); font-size: 12px; }
 .prices .num { text-align: right; }
+
+/* 价格列下方紧凑 20px 高级定价微徽章 */
+.rule-badges {
+  margin-top: 6px;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  cursor: pointer;
+}
+.rule-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+}
+.badge-tier {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+.badge-window-discount,
+.badge-window-override {
+  background: var(--ok-bg);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-text);
+}
+.badge-window-surcharge {
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+}
+
 .unpriced-text { display: inline-flex; align-items: center; gap: 6px; color: var(--warn-text); font-size: 12.5px; }
-.chips { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 8px; border-radius: var(--r-sm);
+.chips { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; box-sizing: border-box; overflow: hidden; font-size: 12px; padding: 3px 8px; border-radius: var(--r-sm);
   background: var(--surface-recessed); border: 1px solid var(--border-subtle); }
-.chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok-solid); }
+.chip .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--ok-solid); }
+.chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nowrap { white-space: nowrap; flex: none; }
 .chip.off { color: var(--text-tertiary); border-style: dashed; }
 .chip.off .dot { background: var(--text-disabled); }
 .small { font-size: 11px; }
 .form-hint { font-size: 11.5px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
 .switch-text { margin-left: 10px; font-size: 12.5px; color: var(--text-secondary); }
-.price-box { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; padding: 12px 12px 0; border-radius: var(--r-lg);
-  background: var(--surface-recessed); border: 1px solid var(--border-subtle); box-sizing: border-box; }
-.price-box :deep(.el-form-item__label) { font-size: 11.5px; padding-bottom: 4px; line-height: 1.3; }
+.priced-switch-item { margin-bottom: 12px; }
+.editor-divider {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
 .mono-input :deep(.el-input__inner), .mono-input :deep(.el-select__selected-item) { font-family: var(--font-mono); }
+</style>
+
+<style>
+/* 弹窗动态拓宽平滑过渡 + 滚动体限制 */
+.model-dialog.el-dialog {
+  transition: width 200ms var(--ease-out);
+}
+.model-dialog .el-dialog__body {
+  max-height: 76vh;
+  overflow-y: auto;
+}
+
+/* L3 玻璃价格规则详情 Popover */
+.pricing-rule-popover.el-popper.is-light {
+  padding: 12px 14px !important;
+  border-radius: var(--r-lg) !important;
+}
+.pricing-rule-popover .pop-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pricing-rule-popover .pop-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pricing-rule-popover .pop-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pricing-rule-popover .pop-sec-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.pricing-rule-popover .pop-pill {
+  font-size: 10.5px;
+  font-weight: 550;
+  padding: 1px 6px;
+  border-radius: 9999px;
+}
+.pricing-rule-popover .pop-pill-tier {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+}
+.pricing-rule-popover .pop-pill-tz {
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+.pricing-rule-popover .pop-tier-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+}
+.pricing-rule-popover .pop-tier-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 1.35fr) repeat(4, minmax(46px, 1fr));
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: var(--r-xs);
+  color: var(--text-primary);
+  text-align: right;
+}
+.pricing-rule-popover .pop-tier-row > span:first-child {
+  text-align: left;
+}
+.pricing-rule-popover .pop-tier-head {
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  background: var(--surface-recessed);
+}
+.pricing-rule-popover .pop-range {
+  color: var(--text-secondary);
+  font-weight: 550;
+}
+.pricing-rule-popover .pop-win-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.pricing-rule-popover .pop-win-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+}
+.pricing-rule-popover .pop-win-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.pricing-rule-popover .pop-win-name {
+  font-weight: 550;
+  color: var(--text-primary);
+}
+.pricing-rule-popover .pop-win-time {
+  color: var(--text-secondary);
+}
+.pricing-rule-popover .pop-win-days {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.pricing-rule-popover .pop-mult {
+  font-weight: 650;
+  color: var(--ok-text);
+}
+.pricing-rule-popover .pop-mult.surcharge {
+  color: var(--warn-text);
+}
+.pricing-rule-popover .pop-override {
+  font-size: 11px;
+  color: var(--ok-text);
+}
+.pricing-rule-popover .pop-stack-foot {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border-default);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.45;
+}
 </style>

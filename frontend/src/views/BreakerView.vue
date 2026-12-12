@@ -4,11 +4,16 @@ import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { PhPlus, PhInfo, PhArrowCounterClockwise, PhFloppyDisk } from '@phosphor-icons/vue'
 import { api } from '../api'
+import { QUOTA_RULE_VENDOR_SUMMARY } from '../constants/protocols'
+import { fmtDurationHuman } from '../utils/format'
 import { toast, confirmDanger } from '../notify'
+import { useClientPagination } from '../composables/useClientPagination'
+import { useResizableColumns } from '../composables/useResizableColumns'
 import DurationInput from '../components/DurationInput.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
+import AppPagination from '../components/AppPagination.vue'
 
 /** 时长都是秒，和后端 /admin/breaker 一致。 */
 interface Toggle { enabled: boolean; openSeconds: number }
@@ -20,7 +25,7 @@ interface Rule { id: number; name: string; statusCodes: number[]; keyword: strin
 
 const BUILT_IN = [
   { key: 'authFailure', name: '上游鉴权失败', when: '上游返回 401 / 403，通常是渠道 Key 失效或没权限', verb: '熔断' },
-  { key: 'quotaExhausted', name: '上游账号额度用完', when: '按错误信息识别 OpenAI、Anthropic 的余额不足提示', verb: '熔断' },
+  { key: 'quotaExhausted', name: '上游账号额度用完', when: `按错误信息识别 ${QUOTA_RULE_VENDOR_SUMMARY} 的余额不足提示`, verb: '熔断' },
   { key: 'retryAfter', name: '上游要求稍后重试', when: '429 / 503 带 Retry-After 头时照上游要求冷却', verb: '最长冷却' },
 ] as const
 const COMMON_CODES = [429, 500, 502, 503, 504, 529]
@@ -33,6 +38,8 @@ const usingDefaults = ref(true)
 const saved = ref<Settings>()
 const form = ref<Settings>()
 const rules = ref<Rule[]>([])
+const { page, pageSize, total: rulesTotal, pagedRows: pagedRules, pageSizes } = useClientPagination(rules)
+const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('breaker-rules')
 
 const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(saved.value))
 const minCallsTooMany = computed(() => !!form.value && form.value.minimumCalls > form.value.windowSize)
@@ -81,12 +88,6 @@ async function restoreDefaults() {
   await confirmDanger('恢复默认熔断配置？', '错误率阈值和三条内置规则会回到部署配置文件里的值；自定义规则不受影响。', '恢复默认')
   applyView(await api('DELETE', '/breaker/settings'))
   toast.success('已恢复默认配置')
-}
-
-/** 「10 分钟」「1 小时 30 分钟」这样的白话时长。 */
-function human(s: number) {
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60
-  return [h && `${h} 小时`, m && `${m} 分钟`, sec && `${sec} 秒`].filter(Boolean).join(' ') || '0 秒'
 }
 
 // ---------- 自定义规则 ----------
@@ -194,7 +195,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
         <p v-if="minCallsTooMany" class="err">「至少有几次调用」不能多于「统计最近几次」</p>
         <p v-else class="summary">
           效果：某个渠道最近 <b>{{ form.windowSize }}</b> 次调用里（至少 <b>{{ form.minimumCalls }}</b> 次时），出错比例达到
-          <b>{{ form.failureRateThreshold }}%</b> 就暂停使用 <b>{{ human(form.openSeconds) }}</b>，之后放
+          <b>{{ form.failureRateThreshold }}%</b> 就暂停使用 <b>{{ fmtDurationHuman(form.openSeconds) }}</b>，之后放
           <b>{{ form.halfOpenCalls }}</b> 个请求试探。
         </p>
       </section>
@@ -223,12 +224,16 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
           description="比如：上游返回 529，或错误里出现 overloaded 时熔断 5 分钟。上游出了新的错误格式时，在这里加一条就行。">
           <el-button type="primary" @click="openCreate"><PhPlus :size="13" />添加规则</el-button>
         </EmptyState>
-        <el-table v-else :data="rules" :row-class-name="rowClass">
-          <el-table-column label="启用" width="70">
+        <el-table v-else :data="pagedRules" border :fit="true" :row-class-name="rowClass"
+          :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
+          @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
+          <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="76" align="center" header-align="center">
             <template #default="{ row }"><el-switch :model-value="row.enabled" :aria-label="'启用 ' + row.name" @change="(v: boolean) => toggleRule(row, v)" /></template>
           </el-table-column>
-          <el-table-column label="名称" min-width="140"><template #default="{ row }"><b>{{ row.name }}</b></template></el-table-column>
-          <el-table-column label="条件" min-width="300">
+          <el-table-column column-key="name" label="名称" :width="colWidth('name')" min-width="184" show-overflow-tooltip>
+            <template #default="{ row }"><b class="cell-ellipsis">{{ row.name }}</b></template>
+          </el-table-column>
+          <el-table-column column-key="conditions" label="条件" :width="colWidth('conditions')" min-width="350">
             <template #default="{ row }">
               <div class="cond">
                 <template v-if="row.statusCodes.length">
@@ -239,16 +244,25 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="熔断时长" width="130" align="right">
-            <template #default="{ row }"><span class="num">{{ human(row.openSeconds) }}</span></template>
+          <el-table-column column-key="openSeconds" label="熔断时长" :width="colWidth('openSeconds')" min-width="126" align="right" header-align="right">
+            <template #default="{ row }"><span class="num nowrap">{{ fmtDurationHuman(row.openSeconds) }}</span></template>
           </el-table-column>
-          <el-table-column label="操作" width="120" align="right">
+          <el-table-column column-key="actions" label="操作" width="116" align="right" header-align="right" fixed="right" :resizable="false">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button link type="danger" @click="removeRule(row)">删除</el-button>
+              <div class="table-ops">
+                <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                <el-button link type="danger" @click="removeRule(row)">删除</el-button>
+              </div>
             </template>
           </el-table-column>
         </el-table>
+        <AppPagination
+          v-model:page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="pageSizes"
+          :total="rulesTotal"
+          :loading="loading"
+        />
       </section>
     </template>
 
@@ -291,15 +305,15 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 .panel-head .section-title { margin: 0; }
 .panel-head .hint { font-size: 12px; color: var(--text-tertiary); }
 .panel-head .add { margin-left: auto; align-self: center; }
-.rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px 24px; padding: 16px; }
+.rate-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px 24px; padding: 16px; max-width: 1120px; box-sizing: border-box; }
 .rate-grid label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
 .rate-grid label.bad :deep(.el-input__wrapper) { box-shadow: 0 0 0 1px var(--err-solid) inset; }
 .rate-grid :deep(.el-input-number) { width: 104px; }
-.summary, .err { margin: 0; padding: 0 16px 16px; font-size: 12.5px; }
+.summary, .err { margin: 0; padding: 0 16px 16px; font-size: 12.5px; max-width: 1120px; box-sizing: border-box; }
 .summary { color: var(--text-secondary); }
 .summary b { color: var(--text-primary); font-family: var(--font-mono); font-weight: 600; }
 .err { color: var(--err-text); }
-.builtins { list-style: none; margin: 0; padding: 4px 0; }
+.builtins { list-style: none; margin: 0; padding: 4px 0; max-width: 1120px; box-sizing: border-box; }
 .builtins li { display: flex; align-items: center; gap: 14px; padding: 12px 16px; }
 .builtins li + li { border-top: 1px solid var(--border-subtle); }
 .builtins .desc { flex: 1; display: flex; flex-direction: column; gap: 2px; }
@@ -310,6 +324,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 .cond .k { font-size: 12px; color: var(--text-tertiary); margin-right: 2px; }
 .cond .and { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0 4px; }
 .chip { font-size: 11.5px; padding: 2px 7px; border-radius: var(--r-sm); background: var(--surface-recessed); border: 1px solid var(--border-subtle); }
+.nowrap { white-space: nowrap; }
 .form-hint { font-size: 11.5px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
 .mono-input :deep(.el-input__inner) { font-family: var(--font-mono); }
 </style>
