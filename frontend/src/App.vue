@@ -2,29 +2,21 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  PhBell,
   PhBookOpenText,
-  PhChartLineUp,
-  PhClipboardText,
-  PhFlask,
-  PhGridFour,
-  PhHexagon,
-  PhKey,
-  PhListMagnifyingGlass,
   PhMagnifyingGlass,
   PhMoon,
   PhShieldWarning,
   PhSidebarSimple,
   PhSignOut,
-  PhStack,
   PhSun,
-  PhTreeStructure,
-  PhUsers,
 } from '@phosphor-icons/vue'
 import { adminToken } from './api'
+import { APP_NAME, APP_SUBTITLE } from './constants/brand'
+import { NAV_GROUPS } from './constants/navigation'
 import { gateway, refreshHealth } from './health'
 import { isDark, toggleTheme } from './theme'
 import { useSlidingIndicator } from './composables/useSlidingIndicator'
+import BrandLogo from './components/BrandLogo.vue'
 import CommandPalette from './components/CommandPalette.vue'
 
 const SIDEBAR_STORAGE_KEY = 'llmgw-sidebar-collapsed'
@@ -63,30 +55,8 @@ function toggleSidebar() {
   nextTick(updateNavPill)
 }
 
-/** 导航按职责分组：观测（看）、路由（配上游）、访问（发给谁用）。 */
-const groups = [
-  { label: '观测', items: [
-    { path: '/stats', label: '监控统计', icon: PhChartLineUp },
-    { path: '/logs', label: '请求 Trace', icon: PhListMagnifyingGlass },
-    { path: '/playground', label: '模型调试', icon: PhFlask },
-    { path: '/alerts', label: '告警通知', icon: PhBell },
-    { path: '/ops', label: '审计与备份', icon: PhClipboardText },
-  ] },
-  { label: '路由', items: [
-    { path: '/channels', label: '渠道', icon: PhTreeStructure, badge: true },
-    { path: '/models', label: '模型', icon: PhStack },
-    { path: '/matrix', label: '容灾矩阵', icon: PhGridFour },
-    { path: '/breaker', label: '熔断策略', icon: PhShieldWarning },
-  ] },
-  { label: '访问', items: [
-    { path: '/keys', label: 'API Key', icon: PhKey },
-    { path: '/users', label: '用户', icon: PhUsers },
-    { path: '/guide', label: '接入指南', icon: PhBookOpenText },
-  ] },
-]
-
 const currentGroup = computed(() =>
-  groups.find((g) => g.items.some((m) => m.path === route.path))?.label ?? '',
+  NAV_GROUPS.find((g) => g.items.some((m) => m.path === route.path))?.label ?? '',
 )
 
 const HEALTH_EVERY_MS = 30_000
@@ -119,8 +89,10 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 </script>
 
 <template>
-  <Transition name="shell-fade" mode="out-in">
-    <RouterView v-if="route.path === '/login'" key="login" />
+  <RouterView v-slot="{ Component, route: currentRoute }">
+    <div v-if="currentRoute.path === '/login'" key="login" class="login-shell">
+      <component :is="Component" v-if="Component" />
+    </div>
     <div v-else key="shell" class="shell" :class="{ 'is-collapsed': collapsed }">
       <a class="skip-link" href="#main">跳到主要内容</a>
 
@@ -128,10 +100,10 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
       <aside class="sidebar" aria-label="侧边导航">
         <div class="brand-slot">
           <div class="brand-card" :aria-hidden="collapsed || undefined" :inert="collapsed">
-            <span class="brand-mark" aria-hidden="true"><PhHexagon :size="18" weight="bold" /></span>
+            <BrandLogo :size="32" />
             <div class="brand-text">
-              <div class="brand-name">LLM Gateway</div>
-              <div class="brand-sub">控制台</div>
+              <div class="brand-name">{{ APP_NAME }}</div>
+              <div class="brand-sub">{{ APP_SUBTITLE }}</div>
             </div>
             <el-tooltip content="收起侧边栏" placement="right" :show-after="300">
               <button type="button" class="collapse-btn" aria-label="收起侧边栏" @click="toggleSidebar">
@@ -143,7 +115,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
           <div class="brand-collapsed-wrap" :aria-hidden="!collapsed || undefined" :inert="!collapsed">
             <el-tooltip content="展开侧边栏" placement="right" :show-after="150">
               <button type="button" class="brand-collapsed-btn" aria-label="展开侧边栏" @click="toggleSidebar">
-                <span class="collapsed-logo" aria-hidden="true"><PhHexagon :size="18" weight="bold" /></span>
+                <BrandLogo :size="32" class="collapsed-logo" />
                 <span class="collapsed-expand" aria-hidden="true"><PhSidebarSimple :size="18" /></span>
               </button>
             </el-tooltip>
@@ -158,7 +130,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
             :style="navPillStyle"
             aria-hidden="true"
           />
-          <template v-for="(g, gIdx) in groups" :key="g.label">
+          <template v-for="(g, gIdx) in NAV_GROUPS" :key="g.label">
             <div class="sidebar-group" :class="{ 'has-divider': gIdx > 0 }">
               <span class="sidebar-group-text">{{ g.label }}</span>
             </div>
@@ -207,8 +179,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
             >
               <span class="foot-ico-wrap" aria-hidden="true">
                 <Transition name="icon-swap" mode="out-in">
-                  <PhMoon v-if="isDark" key="moon" :size="17" class="foot-ico" />
-                  <PhSun v-else key="sun" :size="17" class="foot-ico" />
+                  <PhMoon v-if="isDark" key="moon" :size="16" class="foot-ico" />
+                  <PhSun v-else key="sun" :size="16" class="foot-ico" />
                 </Transition>
               </span>
               <span class="foot-label">深色模式</span>
@@ -238,7 +210,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
           <el-tooltip :disabled="!collapsed" content="退出登录" placement="right" :show-after="120">
             <button type="button" class="foot-row logout-row" @click="logout">
               <span class="foot-ico-wrap" aria-hidden="true">
-                <PhSignOut :size="17" class="foot-ico" />
+                <PhSignOut :size="16" class="foot-ico" />
               </span>
               <span class="foot-label">退出登录</span>
             </button>
@@ -252,14 +224,12 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
           <div class="breadcrumb" aria-label="当前位置">
             <span v-if="currentGroup" class="bc-group">{{ currentGroup }}</span>
             <span v-if="currentGroup" class="bc-sep" aria-hidden="true">/</span>
-            <Transition name="head-switch" mode="out-in">
-              <span :key="route.path" class="bc-current">{{ route.meta.title }}</span>
-            </Transition>
+            <span :key="currentRoute.path" class="bc-current">{{ currentRoute.meta.title }}</span>
           </div>
 
           <div class="topbar-right">
             <button type="button" class="global-search" @click="paletteOpen = true">
-              <PhMagnifyingGlass :size="15" class="search-ico" />
+              <PhMagnifyingGlass :size="16" class="search-ico" />
               <span class="search-placeholder">搜索页面、操作或 Trace ID…</span>
               <kbd>{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
             </button>
@@ -272,12 +242,12 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
               <button
                 type="button"
                 class="topbar-icon-btn"
-                :class="{ 'has-alert': gateway.brokenChannels > 0 }"
-                aria-label="熔断告警通知"
+                :class="{ active: route.path === '/channels', 'has-alert': gateway.brokenChannels > 0 }"
+                aria-label="渠道熔断健康状态"
                 @click="router.push('/channels')"
               >
-                <PhBell :size="18" />
-                <span v-if="gateway.brokenChannels > 0" class="bell-dot" aria-hidden="true" />
+                <PhShieldWarning :size="18" :weight="route.path === '/channels' || gateway.brokenChannels > 0 ? 'fill' : 'regular'" />
+                <span v-if="gateway.brokenChannels > 0" class="alert-dot" aria-hidden="true" />
               </button>
             </el-tooltip>
 
@@ -289,7 +259,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
                 aria-label="接入指南"
                 @click="router.push('/guide')"
               >
-                <PhBookOpenText :size="18" />
+                <PhBookOpenText :size="18" :weight="route.path === '/guide' ? 'fill' : 'regular'" />
               </button>
             </el-tooltip>
           </div>
@@ -297,26 +267,22 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 
         <main id="main" class="content">
           <header class="page-head">
-            <Transition name="head-switch" mode="out-in">
-              <div :key="route.path" class="page-title">
-                <h1>{{ route.meta.title }}</h1>
-                <p v-if="route.meta.subtitle">{{ route.meta.subtitle }}</p>
-              </div>
-            </Transition>
+            <div :key="currentRoute.path" class="page-title">
+              <h1>{{ currentRoute.meta.title }}</h1>
+              <p v-if="currentRoute.meta.subtitle">{{ currentRoute.meta.subtitle }}</p>
+            </div>
             <!-- 各页面用 <Teleport to="#page-actions" defer> 把主操作放到这里 -->
             <div id="page-actions" class="page-actions" />
           </header>
-          <RouterView v-slot="{ Component, route: currentRoute }">
-            <Transition name="page-switch" mode="out-in">
-              <component :is="Component" v-if="Component" :key="currentRoute.path" />
-            </Transition>
-          </RouterView>
+          <div :key="currentRoute.path" class="page-stage">
+            <component :is="Component" v-if="Component" />
+          </div>
         </main>
       </div>
 
       <CommandPalette v-model="paletteOpen" />
     </div>
-  </Transition>
+  </RouterView>
 </template>
 
 <style>
@@ -375,17 +341,6 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   opacity: 0;
   transform: scale(0.92);
   pointer-events: none;
-}
-
-.brand-mark {
-  width: 32px;
-  height: 32px;
-  flex: none;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  background: var(--primary-bg);
-  color: var(--primary-ink);
 }
 
 .brand-text {
@@ -485,13 +440,6 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .collapsed-logo {
-  width: 30px;
-  height: 30px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
-  background: var(--primary-bg);
-  color: var(--primary-ink);
   opacity: 1;
   transform: scale(1);
   transition: opacity var(--dur-fast) var(--ease-standard),
@@ -783,8 +731,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .foot-ico-wrap {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   flex: none;
   display: grid;
   place-items: center;
@@ -916,8 +864,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .status-dot-wrap {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   flex: none;
   display: grid;
   place-items: center;
@@ -1099,7 +1047,11 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   color: var(--text-primary);
 }
 
-.bell-dot {
+.topbar-icon-btn svg {
+  flex: none;
+}
+
+.alert-dot {
   position: absolute;
   top: 7px;
   right: 8px;
@@ -1189,47 +1141,51 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   top: 12px;
 }
 
-/* 页面路由切换过渡：out-in 确保旧页 Teleport 按钮完全卸载后再挂载新页 */
-.page-switch-enter-active {
-  transition: opacity 200ms var(--ease-enter), transform 200ms var(--ease-enter);
-  will-change: opacity, transform;
-}
-.page-switch-leave-active {
-  transition: opacity 110ms var(--ease-exit), transform 110ms var(--ease-exit);
-  will-change: opacity, transform;
-}
-.page-switch-enter-from {
-  opacity: 0;
-  transform: translate3d(0, 6px, 0);
-}
-.page-switch-leave-to {
-  opacity: 0;
-  transform: translate3d(0, -3px, 0);
+/* 页面内容、面包屑与页头微动效：采用无阻塞 CSS 关键帧入场，旧路由同步卸载 Teleport 后立即挂载新页，彻底杜绝 out-in 过渡卡死 */
+.page-stage {
+  min-width: 0;
+  animation: page-switch-in 200ms var(--ease-enter);
 }
 
-/* 面包屑当前页 & 页头标题微横滑切换 */
-.head-switch-enter-active {
-  transition: opacity var(--dur-fast) var(--ease-enter), transform var(--dur-fast) var(--ease-enter);
-}
-.head-switch-leave-active {
-  transition: opacity var(--dur-instant) var(--ease-exit), transform var(--dur-instant) var(--ease-exit);
-}
-.head-switch-enter-from {
-  opacity: 0;
-  transform: translate3d(6px, 0, 0);
-}
-.head-switch-leave-to {
-  opacity: 0;
-  transform: translate3d(-4px, 0, 0);
+@keyframes page-switch-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
-.shell-fade-enter-active,
-.shell-fade-leave-active {
-  transition: opacity 180ms var(--ease-enter);
+.bc-current,
+.page-title {
+  animation: head-switch-in var(--dur-fast) var(--ease-enter);
 }
-.shell-fade-enter-from,
-.shell-fade-leave-to {
-  opacity: 0;
+
+@keyframes head-switch-in {
+  from {
+    opacity: 0;
+    transform: translate3d(6px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.login-shell,
+.shell {
+  animation: shell-fade-in 180ms var(--ease-enter);
+}
+
+@keyframes shell-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @media (max-width: 960px) {
@@ -1245,11 +1201,12 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .page-switch-enter-from,
-  .page-switch-leave-to,
-  .head-switch-enter-from,
-  .head-switch-leave-to {
-    transform: none;
+  .page-stage,
+  .bc-current,
+  .page-title,
+  .login-shell,
+  .shell {
+    animation: none;
   }
 }
 </style>

@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import BrandLogo from '../BrandLogo.vue'
 import Money from '../Money.vue'
 import SegmentedControl from '../SegmentedControl.vue'
 import StatusBadge from '../StatusBadge.vue'
@@ -82,5 +83,25 @@ describe('SegmentedControl.vue', () => {
     // 键盘右键自动跳过禁用项，直接切到 anthropic
     await radios[0].trigger('keydown', { key: 'ArrowRight' })
     expect(wrapper.emitted('update:modelValue')).toEqual([['anthropic'], ['anthropic']])
+  })
+})
+
+describe('BrandLogo.vue', () => {
+  it('renders convergent gateway SVG with proportional default and custom radii', () => {
+    const def = mount(BrandLogo)
+    expect(def.attributes('aria-hidden')).toBe('true')
+    expect(def.attributes('style')).toContain('width: 32px')
+    expect(def.attributes('style')).toContain('height: 32px')
+    expect(def.attributes('style')).toContain('border-radius: 8px')
+    expect(def.find('svg').attributes('viewBox')).toBe('0 0 32 32')
+    expect(def.find('circle[fill="var(--brand-accent)"]').exists()).toBe(true)
+
+    const lg = mount(BrandLogo, { props: { size: 44 } })
+    expect(lg.attributes('style')).toContain('width: 44px')
+    expect(lg.attributes('style')).toContain('border-radius: 12px')
+
+    const custom = mount(BrandLogo, { props: { size: 24, radius: 4 } })
+    expect(custom.attributes('style')).toContain('width: 24px')
+    expect(custom.attributes('style')).toContain('border-radius: 4px')
   })
 })

@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { adminToken, setUnauthorizedHandler } from './api'
+import { formatPageTitle } from './constants/brand'
+import LoginView from './views/LoginView.vue'
 import LogsView from './views/LogsView.vue'
 import PlaygroundView from './views/PlaygroundView.vue'
 import ChannelsView from './views/ChannelsView.vue'
@@ -24,7 +26,7 @@ const loadStats = () => import('./views/StatsView.vue')
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/login', component: () => import('./views/LoginView.vue'), meta: { title: '登录' } },
+    { path: '/login', component: LoginView, meta: { title: '登录' } },
     { path: '/', redirect: '/stats' },
     { path: '/stats', component: loadStats, meta: { title: '监控统计', subtitle: '按渠道和模型看请求量、错误、耗时和缓存命中' } },
     { path: '/logs', component: LogsView, meta: { title: '请求 Trace', subtitle: '每个请求的渠道尝试、耗时、用量和费用' } },
@@ -49,8 +51,11 @@ setUnauthorizedHandler(() => {
   void router.push('/login')
 })
 
-// 登录后在浏览器空闲时预加载监控统计页（含 ECharts），切回看板时秒开
+// 同步浏览器标签页标题，并在登录后浏览器空闲时预加载监控统计页（含 ECharts），切回看板时秒开
 router.afterEach((to) => {
+  if (typeof document !== 'undefined') {
+    document.title = formatPageTitle(to.meta.title)
+  }
   if (to.path !== '/login' && to.path !== '/stats') {
     const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 200))
     idle(() => { loadStats().catch(() => {}) })

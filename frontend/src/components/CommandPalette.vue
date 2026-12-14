@@ -2,9 +2,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  PhBell, PhChartLineUp, PhClipboardText, PhGridFour, PhListMagnifyingGlass, PhFlask, PhPlugs, PhCurrencyDollar, PhUsers, PhKey, PhBookOpenText, PhPlus, PhMagnifyingGlass, PhFunnel, PhShieldWarning,
-  PhSun, PhMoon, PhDesktop,
+  PhPlus,
+  PhMagnifyingGlass,
+  PhFunnel,
+  PhShieldWarning,
+  PhSun,
+  PhMoon,
+  PhDesktop,
 } from '@phosphor-icons/vue'
+import { NAV_GROUPS } from '../constants/navigation'
 import { gateway } from '../health'
 import { setTheme, themePreference } from '../theme'
 
@@ -20,19 +26,20 @@ const input = ref<HTMLInputElement>()
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const go = (path: string, q: Record<string, string> = {}) => () => router.push({ path, query: q })
 
+const navCommands: Command[] = NAV_GROUPS.flatMap((group) =>
+  group.items.map((item) => ({
+    id: item.id,
+    label: item.label,
+    group: '跳转',
+    icon: item.icon,
+    keywords: item.keywords,
+    run: go(item.path),
+    hint: item.path,
+  })),
+)
+
 const base: Command[] = [
-  { id: 'stats', label: '监控统计', group: '跳转', icon: PhChartLineUp, keywords: 'stats dashboard 看板 监控', run: go('/stats'), hint: '/stats' },
-  { id: 'logs', label: '请求 Trace', group: '跳转', icon: PhListMagnifyingGlass, keywords: 'logs trace 日志 请求', run: go('/logs'), hint: '/logs' },
-  { id: 'playground', label: '模型调试', group: '跳转', icon: PhFlask, keywords: 'playground debug chat test cache 模型 调试 对话 缓存', run: go('/playground'), hint: '/playground' },
-  { id: 'alerts', label: '告警通知', group: '跳转', icon: PhBell, keywords: 'alerts webhook feishu slack discord 告警 通知 飞书', run: go('/alerts'), hint: '/alerts' },
-  { id: 'ops', label: '审计与备份', group: '跳转', icon: PhClipboardText, keywords: 'audit ops backup export import 审计 日志 备份 导出 导入', run: go('/ops'), hint: '/ops' },
-  { id: 'channels', label: '渠道', group: '跳转', icon: PhPlugs, keywords: 'channels 渠道 上游', run: go('/channels'), hint: '/channels' },
-  { id: 'models', label: '模型', group: '跳转', icon: PhCurrencyDollar, keywords: 'models price alias 价格 模型 别名 目录', run: go('/models'), hint: '/models' },
-  { id: 'matrix', label: '容灾矩阵', group: '跳转', icon: PhGridFour, keywords: 'matrix resilience single point 容灾 矩阵 单点 覆盖', run: go('/matrix'), hint: '/matrix' },
-  { id: 'breaker', label: '熔断策略', group: '跳转', icon: PhShieldWarning, keywords: 'breaker circuit 熔断 降级 规则', run: go('/breaker'), hint: '/breaker' },
-  { id: 'keys', label: 'API Key', group: '跳转', icon: PhKey, keywords: 'keys api key 密钥', run: go('/keys'), hint: '/keys' },
-  { id: 'users', label: '用户', group: '跳转', icon: PhUsers, keywords: 'users 用户 充值', run: go('/users'), hint: '/users' },
-  { id: 'guide', label: '接入指南', group: '跳转', icon: PhBookOpenText, keywords: 'guide docs sdk curl claude codex cursor 接入 指南 文档 示例', run: go('/guide'), hint: '/guide' },
+  ...navCommands,
   { id: 'new-channel', label: '新增渠道', group: '新建', icon: PhPlus, keywords: 'new channel 新建 渠道', run: go('/channels', { action: 'new' }) },
   { id: 'new-key', label: '新建密钥', group: '新建', icon: PhPlus, keywords: 'new key 新建 密钥', run: go('/keys', { action: 'new' }) },
   { id: 'new-user', label: '新增用户', group: '新建', icon: PhPlus, keywords: 'new user 新建 用户', run: go('/users', { action: 'new' }) },
@@ -59,7 +66,7 @@ const commands = computed<Command[]>(() => {
       run: go('/logs', { traceId: q }) })
   }
   const needle = q.toLowerCase()
-  return [...list, ...base.filter((c) => !needle || c.label.toLowerCase().includes(needle) || c.keywords.includes(needle))]
+  return [...list, ...base.filter((c) => !needle || c.label.toLowerCase().includes(needle) || c.keywords.toLowerCase().includes(needle))]
 })
 
 watch(query, () => { active.value = 0 })
@@ -113,7 +120,7 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
               <li v-if="groupStart(i)" class="group">{{ c.group }}</li>
               <li role="option" :aria-selected="i === active" class="item" :class="{ active: i === active }"
                 @mouseenter="active = i" @click="run(c)">
-                <component :is="c.icon" :size="17" />
+                <component :is="c.icon" :size="18" />
                 <span>{{ c.label }}</span>
                 <span v-if="c.id === 'broken' && gateway.brokenChannels" class="count num">{{ gateway.brokenChannels }} 个</span>
                 <span v-if="i === active" class="go">跳转<kbd>↵</kbd></span>
@@ -192,7 +199,8 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
   color: var(--text-secondary);
   transition: background-color 80ms var(--ease-standard), color 80ms var(--ease-standard);
 }
-.item svg { color: var(--text-tertiary); }
+.search svg { flex: none; }
+.item svg { flex: none; color: var(--text-tertiary); }
 .item.active {
   background: var(--surface-recessed);
   color: var(--text-primary);

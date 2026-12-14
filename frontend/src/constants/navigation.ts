@@ -1,0 +1,65 @@
+import type { Component } from 'vue'
+import {
+  PhBell,
+  PhBookOpenText,
+  PhChartLineUp,
+  PhClipboardText,
+  PhFlask,
+  PhGridFour,
+  PhKey,
+  PhListMagnifyingGlass,
+  PhShieldWarning,
+  PhStack,
+  PhTreeStructure,
+  PhUsers,
+} from '@phosphor-icons/vue'
+
+export interface NavItem {
+  id: string
+  path: string
+  label: string
+  icon: Component
+  badge?: boolean
+  keywords: string
+}
+
+export interface NavGroup {
+  label: string
+  items: readonly NavItem[]
+}
+
+/**
+ * 全站 3 组 12 路由导航单一事实来源：观测（看）、路由（配上游）、访问（发给谁用）。
+ * 侧边栏（App.vue）与命令面板（CommandPalette.vue）共用此定义，确保文案与图标 100% 同步。
+ */
+export const NAV_GROUPS: readonly NavGroup[] = [
+  {
+    label: '观测',
+    items: [
+      { id: 'stats', path: '/stats', label: '监控统计', icon: PhChartLineUp, keywords: 'stats dashboard 看板 监控' },
+      { id: 'logs', path: '/logs', label: '请求 Trace', icon: PhListMagnifyingGlass, keywords: 'logs trace 日志 请求' },
+      { id: 'playground', path: '/playground', label: '模型调试', icon: PhFlask, keywords: 'playground debug chat test cache 模型 调试 对话 缓存' },
+      { id: 'alerts', path: '/alerts', label: '告警通知', icon: PhBell, keywords: 'alerts webhook feishu slack discord 告警 通知 飞书' },
+      { id: 'ops', path: '/ops', label: '审计与备份', icon: PhClipboardText, keywords: 'audit ops backup export import 审计 日志 备份 导出 导入' },
+    ],
+  },
+  {
+    label: '路由',
+    items: [
+      { id: 'channels', path: '/channels', label: '渠道', icon: PhTreeStructure, badge: true, keywords: 'channels 渠道 上游' },
+      { id: 'models', path: '/models', label: '模型', icon: PhStack, keywords: 'models price alias 价格 模型 别名 目录' },
+      { id: 'matrix', path: '/matrix', label: '容灾矩阵', icon: PhGridFour, keywords: 'matrix resilience single point 容灾 矩阵 单点 覆盖' },
+      { id: 'breaker', path: '/breaker', label: '熔断策略', icon: PhShieldWarning, keywords: 'breaker circuit 熔断 降级 规则' },
+    ],
+  },
+  {
+    label: '访问',
+    items: [
+      { id: 'keys', path: '/keys', label: 'API Key', icon: PhKey, keywords: 'keys api key 密钥' },
+      { id: 'users', path: '/users', label: '用户', icon: PhUsers, keywords: 'users 用户 充值' },
+      { id: 'guide', path: '/guide', label: '接入指南', icon: PhBookOpenText, keywords: 'guide docs sdk curl claude codex cursor 接入 指南 文档 示例' },
+    ],
+  },
+]
+
+export const NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items)

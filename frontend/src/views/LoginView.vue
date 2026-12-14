@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { PhHexagon, PhLock, PhArrowRight, PhSun, PhMoon } from '@phosphor-icons/vue'
+import { PhLock, PhArrowRight, PhSun, PhMoon } from '@phosphor-icons/vue'
 import { adminToken, api } from '../api'
+import { APP_NAME, APP_SUBTITLE } from '../constants/brand'
 import { isDark, toggleTheme } from '../theme'
+import BrandLogo from '../components/BrandLogo.vue'
 
 const router = useRouter()
 const token = ref('')
@@ -35,22 +37,22 @@ async function login() {
       @click="toggleTheme"
     >
       <Transition name="icon-swap" mode="out-in">
-        <PhMoon v-if="isDark" key="moon" :size="17" weight="fill" class="theme-btn__icon moon" />
-        <PhSun v-else key="sun" :size="17" weight="fill" class="theme-btn__icon sun" />
+        <PhMoon v-if="isDark" key="moon" :size="18" weight="fill" class="theme-btn__icon moon" />
+        <PhSun v-else key="sun" :size="18" weight="fill" class="theme-btn__icon sun" />
       </Transition>
     </button>
 
     <section class="card">
-      <span class="mark" aria-hidden="true"><PhHexagon :size="22" weight="bold" /></span>
-      <h1>LLM Gateway</h1>
-      <p class="sub">使用部署时配置的管理员 Token 登录控制台</p>
+      <BrandLogo :size="44" />
+      <h1>{{ APP_NAME }}</h1>
+      <p class="sub">使用部署时配置的管理员 Token 登录{{ APP_SUBTITLE }}</p>
       <el-form @submit.prevent="login">
         <div class="lbl"><label for="admin-token">管理员 Token</label><span class="mono">GATEWAY_ADMIN_TOKEN</span></div>
         <el-input id="admin-token" v-model="token" type="password" show-password size="large" aria-label="管理员 Token" autofocus>
-          <template #prefix><PhLock :size="15" /></template>
+          <template #prefix><PhLock :size="16" /></template>
         </el-input>
         <el-button type="primary" native-type="submit" size="large" :loading="loading" class="submit">
-          登录管理后台<PhArrowRight :size="15" />
+          登录{{ APP_SUBTITLE }}<PhArrowRight :size="16" />
         </el-button>
       </el-form>
       <footer><i class="dot" />{{ host }}</footer>
@@ -113,16 +115,6 @@ async function login() {
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-overlay);
-}
-
-.mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  display: grid;
-  place-items: center;
-  color: var(--primary-ink);
-  background: var(--primary-bg);
 }
 
 h1 {
