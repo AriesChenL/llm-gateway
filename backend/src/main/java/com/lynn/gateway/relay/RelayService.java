@@ -69,8 +69,8 @@ public class RelayService {
     }
 
     private void settle(RelayContext ctx) {
-        if (ctx.prefixSnapshot() == null && ctx.body() != null) {
-            ctx.prefixSnapshot(ctx.isEmbedding()
+        if (!ctx.hasPrefixSnapshotSource() && ctx.body() != null) {
+            ctx.deferPrefixSnapshot(() -> ctx.isEmbedding()
                     ? traceDiagnostics.captureEmbeddingBody(ctx.body())
                     : traceDiagnostics.captureBody(ctx.protocol(), ctx.body()));
         }
@@ -81,9 +81,10 @@ public class RelayService {
             rateLimiter.recordTokens(ctx.apiKey(), totalTokens);
         }
         BigDecimal cost = ctx.quote() == null ? BigDecimal.ZERO : billing.cost(ctx.quote(), ctx.usage(), ctx.startedAt());
+        int finalDurationMs = ctx.elapsedMs();
         try {
-            billing.settle(ctx.toLog(cost));
-            billing.checkPostSettleAlerts(ctx.apiKey(), cost, ctx.startedAt());
+            billing.submitSettlement(ctx.apiKey().userId(), cost, ctx.apiKey(), ctx.startedAt(),
+                    () -> ctx.toLog(cost, finalDurationMs));
         } catch (RuntimeException e) {
             log.error("failed to settle trace {}, cost {} not charged", ctx.traceId(), cost, e);
         }

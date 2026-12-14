@@ -189,7 +189,7 @@ public class ForwardFilter implements RelayFilter {
             health.release(channel.id());
             throw e;
         }
-        ctx.prefixSnapshot(traceDiagnostics.captureEmbeddingBody(outgoingBody));
+        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureEmbeddingBody(outgoingBody));
         String relativePath = embAdapter.upstreamPath(upstreamAdapter, upstreamModel);
         UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter, relativePath, outgoingBody, false, started, attemptModel);
         if (res == null) return false;
@@ -212,7 +212,7 @@ public class ForwardFilter implements RelayFilter {
         long started = System.nanoTime();
         String upstreamModel = channel.upstreamModel(candidateModel);
         ObjectNode outgoingBody = upstreamAdapter.preparePassthroughBody(ctx.body(), upstreamModel, ctx.stream());
-        ctx.prefixSnapshot(traceDiagnostics.captureBody(upstreamAdapter, outgoingBody));
+        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureBody(upstreamAdapter, outgoingBody));
         String relativePath = upstreamAdapter.upstreamPath(upstreamModel, ctx.stream());
         UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter, relativePath, outgoingBody, ctx.stream(), started, attemptModel);
         if (res == null) return false;
@@ -288,7 +288,7 @@ public class ForwardFilter implements RelayFilter {
         String upstreamModel = channel.upstreamModel(candidateModel);
         VendorSdkExecutor sdk = sdkRegistry.require(upstreamAdapter.protocol());
         CanonicalRequest upstreamRequest = canonicalRequest.withModel(upstreamModel);
-        ctx.prefixSnapshot(traceDiagnostics.captureUpstream(upstreamAdapter, upstreamRequest));
+        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureUpstream(upstreamAdapter, upstreamRequest));
         String fallbackHeader = isFallback ? candidateModel : (ctx.fallbackFromModel() != null ? ctx.model() : null);
 
         try {

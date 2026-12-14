@@ -51,7 +51,7 @@ compose.yaml        完整生产栈编排：PostgreSQL + Redis + Backend + Front
 | `alert` | Webhook 告警派发、策略化消息格式化、防刷屏冷却（`AlertCooldownStore`） | 新渠道加 `AlertChannelFormatter` Bean |
 | `ratelimit` | API Key RPM / TPM 双维限流（单机 / 多实例 Redis Lua） | 自定义后端实现 `RateLimitStore` |
 | `cluster` | 可选 Redis 连接、Pub/Sub 集群失效广播与 Redis 健康检查 | |
-| `billing` | 余额与周期预算检查、标准/阶梯/分时计价引擎（`PricingCalculator`）、事务结算 | 换计价方式实现 `PricingPolicy` |
+| `billing` | 余额短缓存（`AccountCache`）、周期预算检查、标准/阶梯/分时计价引擎（`PricingCalculator`）、异步批量聚合结算（`BillingSettlementQueue`） | 换计价方式实现 `PricingPolicy` |
 | `catalog` | 转发热路径数据（Key、渠道、价格、模型别名、降级链）Caffeine 缓存 + 提交后失效与广播 | |
 | `observability` | Prometheus / Micrometer 指标（`GatewayMetrics`）、缓存前缀诊断与客户端来源识别 | |
 | `admin` | 管理接口、Playground 调试与统计查询 | |
@@ -136,13 +136,13 @@ curl http://localhost:8080/v1/messages \
 - **分布式限流**：`RedisRateLimitStore` 通过 Lua 原子脚本在 Redis 中维护每分钟 RPM 与 TPM 固定窗口计数，修改上限后全集群立即生效。
 - **共享渠道熔断与软降级**：`RedisChannelHealthBackend` 与 `RedisChannelLatencyStore` 将熔断状态（`CLOSED` / `OPEN` / `HALF_OPEN`）、错误率滑动窗口、调用历史、半开试探名额以及 P90 TTFT 慢渠道降权窗口存储在 Redis 中（统一使用 Redis 服务端时钟，避免节点时钟漂移）；任一实例触发熔断、慢降权或管理员手动恢复后，所有副本立即同步。
 - **跨实例告警防刷屏与清理互斥**：`RedisAlertCooldownStore` 通过 `SET NX EX` 在集群内原子去重告警，避免多副本重复推送；`TraceRetentionService` 使用 PostgreSQL Advisory Lock 保证定时留存清理在多实例下互斥执行。
-- **跨实例缓存失效广播**：管理员修改 API Key、渠道、模型目录、熔断策略或告警通道后，通过 Redis Pub/Sub（`<prefix>:events`）即时通知其他副本失效本地缓存或重载配置（同时保留 30 秒 TTL 作为兜底）。
+- **跨实例缓存失效广播**：管理员修改 API Key、用户余额/倍率、渠道、模型目录、熔断策略或告警通道后，通过 Redis Pub/Sub（`<prefix>:events`）即时通知其他副本失效本地缓存或重载配置（同时保留短 TTL 作为兜底）。
 - **容错降级**：默认开启 `gateway.redis.fail-open=true`，当 Redis 短暂抖动时自动降级到本机内存限流/熔断/软降级/冷却，避免阻塞线上流量；`/actuator/health/readiness` 会自动纳入 `gatewayRedis` 健康检查。
 
 ## 关键行为说明
 
 - **模型名解析**：请求中的 `model` 先按目录解析成统一名（别名自动映射），不存在返回 `404 model_not_found`。计费、限流、Trace、统计统一按标准名记账，Trace 同时保留 `requested_model`。
-- **计费与先用后扣**：请求结束后根据上游返回的真实用量扣费，并与 Trace 写入放在同一数据库事务中；并发请求可能将余额扣至略低于 0，后续请求会被 `402` 拒绝。
+- **计费与异步批量结算**：请求结束后根据上游返回的真实用量先在本地缓存扣减余额，再提交至有界异步批处理队列（`gateway.billing.*` 可配，默认每 256 条或 100ms 刷盘，单事务按 `userId` 升序聚合扣费并批量写入 `request_logs`，队列满载自动回退同步落库，优雅停机排空全部在途记录，零丢账零丢日志）。并发请求可能将余额扣至略低于 0，后续请求会被 `402` 拒绝。
 - **请求体上限**：后端 30MB（Nginx 生产配置预留 32MB）。
 - **上游超时**（`gateway.upstream.*` 可配）：连接 10 秒；流式首包 60 秒，非流式 600 秒；流式帧间空闲超时 120 秒（超时会主动取消底层 OkHttp Call 并断开连接）。
 
@@ -182,6 +182,59 @@ curl http://localhost:8080/v1/messages \
 | `GET /admin/ops/matrix` | 获取模型 × 渠道实时容灾覆盖矩阵与单点风险评级 |
 | `POST /admin/playground/chat` | 管理后台模型调试台（支持流式 SSE 与非流式） |
 
+## 性能基准
+
+参考 [`BerriAI/ai-gateway-bench`](https://github.com/BerriAI/ai-gateway-bench) 的评测方法，在确定性本地 Mock 上游下剥离真实大模型推理耗时，以 `额外延迟 = 经网关延迟 − 直连 Mock 延迟` 衡量网关自身转发与治理开销。
+
+> **测试环境与口径说明**
+> - **`llm-gateway` 实测环境**：Apple M5 Pro（15 核 / 48 GB）+ 本地 Docker PostgreSQL 16（开启完整虚拟 Key 鉴权、账户缓存、异步批量扣费与全量 `request_logs` 落库、Prometheus 指标；Java 25 + Spring Boot 4.1）。
+> - **竞品参考数据**：引自 `BerriAI/ai-gateway-bench` 公布结果（4 vCPU / 16 GiB 云主机，`RPS / ($/hr)` 按 AWS `t3.xlarge` `$0.1664/hr` ≈ `$0.0416 / vCPU·hr` 折算）。由于本机 Apple Silicon 单核 IPC 高于云主机 x86 vCPU，跨硬件绝对值仅供参考量级。
+
+### 1. 横向对比总览
+
+| 网关（运行时） | 额外 p99 延迟（Added） | 持续吞吐（RPS） | CPU 占用（核） | 峰值内存 RSS | 效率 `RPS / ($/hr)` |
+| --- | --- | ---: | ---: | ---: | ---: |
+| LiteLLM Rust (Beta) *(Rust)* | ~0.66 – 0.7 ms（全功能 ~1.8 ms） | ~2,814 | ~0.15 – 0.24 | ~21.8 – 35 MiB | ~283,833 |
+| Portkey OSS *(Node/TS)* | ~2.3 ms | — | — | ~90.4 MB | — |
+| Bifrost *(Go)* | ~4.5 ms | ~2,744 | ~1.04 | ~199.1 MB | ~63,246 |
+| LiteLLM Python (v1) *(Python)* | ~257.7 ms | — | ~2.9 | ~329.5 MB+ | — |
+| **`llm-gateway` *(Java 25)*** | **1.76 ms**（500 RPS 稳态）<br>**2.21 ms**（SSE 18k RPS）<br>**4.27 ms**（非流式 19.9k RPS） | **19,917.6**（非流式）<br>**18,106.4**（SSE 流式） | **0.187**（500 RPS）<br>**0.295**（1,000 RPS）<br>**3.48**（19.9k RPS） | **44.2 MB**（空闲）<br>**352 – 425 MB**（常规）<br>**869 MB**（20k RPS） | **137,796**（非流式）<br>**120,223**（SSE 流式） |
+
+### 2. Open-Loop 固定速率扫频（付费非流式，每档 6 秒）
+
+| 目标速率 | 实际 RPS | 网关 p50 | 额外 p50 | 额外 p95 | 额外 p99 | 平均 CPU 核数 | 峰值 RSS | 错误数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 RPS | 10.2 | 1.77 ms | +1.30 ms | +3.01 ms | +7.10 ms | 0.191 | 612.8 MB | 0 |
+| 50 RPS | 50.1 | 1.09 ms | +0.67 ms | +1.63 ms | +7.33 ms | 0.429 | 413.8 MB | 0 |
+| 100 RPS | 100.1 | 0.87 ms | +0.54 ms | +1.67 ms | +7.83 ms | 0.265 | 351.6 MB | 0 |
+| 500 RPS | 500.1 | 0.30 ms | +0.12 ms | +0.39 ms | +1.76 ms | 0.187 | 417.5 MB | 0 |
+| 1,000 RPS | 1,000.1 | 0.28 ms | +0.16 ms | +0.40 ms | +4.47 ms | 0.295 | 425.2 MB | 0 |
+
+### 3. 持续极限吞吐（10 秒稳态，`c=64`）
+
+| 模式 | 持续 RPS | 额外 p50 | 额外 p95 | 额外 p99 | 平均 CPU 核数 | 峰值 RSS | 效率 `RPS / ($/hr)` | 错误数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 付费非流式 (`c=64`) | 19,917.6 | +1.21 ms | +2.51 ms | +4.27 ms | 3.475 | 869.0 MB | 137,796 | 0 |
+| 付费 SSE 流式 (`c=64`) | 18,106.4 | +1.09 ms | +2.08 ms | +2.21 ms | 3.620 | 838.5 MB | 120,223 | 0 |
+
+### 4. 大上下文载荷 + SSE 流式（1 KB → 4 MB / ~1M tokens）
+
+| 请求体大小（估算 Token） | 吞吐 RPS | 网关 TTFT p50 | 额外 TTFT p50 | 额外 TTFT p99 | 额外总延迟 p50 | 额外总延迟 p99 | 峰值 RSS | 错误数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 KB (~250 tok) | 12,827.2 | 0.46 ms | +0.16 ms | +2.64 ms | +0.20 ms | +2.61 ms | 842.2 MB | 0 |
+| 100 KB (~25K tok) | 4,091.7 | 1.02 ms | +0.63 ms | +15.45 ms | +0.65 ms | +15.58 ms | 849.3 MB | 0 |
+| 1 MB (~250K tok) | 827.8 | 4.24 ms | +3.21 ms | +11.31 ms | +3.24 ms | +11.35 ms | 896.2 MB | 0 |
+| 4 MB (~1M tok) | 214.1 | 17.24 ms | +13.46 ms | +13.78 ms | +13.52 ms | +13.85 ms | 1,205.3 MB | 0 |
+
+### 5. 开启 API Key 周期预算强制校验（~40 万行 `request_logs` 下实时聚合）
+
+| 目标速率 | 实际 RPS | 网关 p50 | 额外 p50 | 额外 p95 | 额外 p99 | 稳态 RSS | 错误数 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 RPS（开启月预算） | 50.1 | 2.40 ms | +2.09 ms | +3.50 ms | +14.54 ms | — | 0 |
+| 100 RPS（开启月预算） | 100.1 | 2.44 ms | +2.05 ms | +10.41 ms | +28.49 ms | 211.8 MB | 0 |
+
+> 完整 4 轮压测累计 **407,031** 次请求，0 错误、异步结算队列 0 溢出；结束后核对 PostgreSQL，407,031 条 Trace 与累计扣费 `$68.3812080000` 100% 精确落库。
+
 ## 开发与测试
 
 ```bash
@@ -197,7 +250,6 @@ cd frontend && npm run build
 
 ## 还没做
 
-- 管理员多账号、RBAC 权限与操作审计日志
-- 终端用户自助控制台
-- 非对话类接口（如 `/v1/embeddings`、图片、语音、Batch/Files）
-- 更细粒度配额（TPM 限流、Key 有效期/模型白名单、日/月预算告警）
+- 管理员多账号与 RBAC 角色权限
+- 终端用户自助控制台（自行查看用量、自助创建 Key 与充值）
+- 更多非对话模态接口（图片生成、语音 TTS/ASR、Batch/Files）

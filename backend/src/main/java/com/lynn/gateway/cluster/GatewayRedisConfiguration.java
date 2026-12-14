@@ -1,6 +1,7 @@
 package com.lynn.gateway.cluster;
 
 import com.lynn.gateway.alert.AlertDispatcher;
+import com.lynn.gateway.billing.AccountCache;
 import com.lynn.gateway.breaker.StoredBreakerSettings;
 import com.lynn.gateway.catalog.RelayCatalog;
 import java.net.URI;
@@ -63,13 +64,14 @@ public class GatewayRedisConfiguration {
             RedisClusterBroadcaster broadcaster,
             RelayCatalog catalog,
             StoredBreakerSettings breakerSettings,
-            AlertDispatcher alertDispatcher) {
+            AlertDispatcher alertDispatcher,
+            AccountCache accountCache) {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         container.setConnectionFactory(factory);
         container.addMessageListener(
                 (Message message, byte[] _) -> handleClusterMessage(
                         new String(message.getBody(), StandardCharsets.UTF_8),
-                        broadcaster.instanceId(), catalog, breakerSettings, alertDispatcher),
+                        broadcaster.instanceId(), catalog, breakerSettings, alertDispatcher, accountCache),
                 ChannelTopic.of(broadcaster.channel()));
         return container;
     }
@@ -90,7 +92,7 @@ public class GatewayRedisConfiguration {
 
     static void handleClusterMessage(String payload, String selfInstanceId,
                                      RelayCatalog catalog, StoredBreakerSettings breakerSettings,
-                                     AlertDispatcher alertDispatcher) {
+                                     AlertDispatcher alertDispatcher, AccountCache accountCache) {
         int sep = payload.indexOf('|');
         if (sep <= 0 || sep >= payload.length() - 1) return;
         String sender = payload.substring(0, sep);
@@ -111,6 +113,9 @@ public class GatewayRedisConfiguration {
             } else if (event == ClusterEvent.ALERT_WEBHOOKS) {
                 alertDispatcher.evictLocalCache();
                 log.debug("evicted local alert webhook cache from cluster event");
+            } else if (event == ClusterEvent.USERS) {
+                accountCache.evictAllLocal();
+                log.debug("evicted local account cache from cluster event");
             } else {
                 event.catalogPart().ifPresent(part -> {
                     catalog.evictLocal(part);

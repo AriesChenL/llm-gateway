@@ -11,7 +11,6 @@ import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.entity.RequestLogEntity;
-import com.lynn.gateway.entity.UserEntity;
 import com.lynn.gateway.repository.RequestLogRepository;
 import com.lynn.gateway.repository.UserRepository;
 import java.math.BigDecimal;
@@ -21,11 +20,12 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 先用后扣：请求发往上游之前调用 {@link #authorize}，请求结束后调用 {@link #settle}。
+ * 先用后扣：请求发往上游之前调用 {@link #authorize}，请求结束后调用 {@link #submitSettlement}。
  * 并发请求可能把余额扣到略低于 0，之后的请求会被拒绝；全零单价的免费模型豁免余额与 Key 预算拦截。
  */
 @Service
@@ -33,21 +33,32 @@ public class BillingService {
     private static final BigDecimal BUDGET_WARN_RATIO = new BigDecimal("0.8");
 
     private final UserRepository users;
+    private final AccountCache accountCache;
     private final RelayCatalog catalog;
     private final RequestLogRepository logs;
     private final PricingPolicy pricing;
     private final AlertPublisher alerts;
+    private final BillingSettlementQueue settlementQueue;
 
     /** 鉴权与配额结果；若触发 Key 预算超限降级，{@code downgradedModel} 为目标模型名。 */
     public record Authorization(Quote quote, String downgradedModel) {}
 
     public BillingService(UserRepository users, RelayCatalog catalog, RequestLogRepository logs,
                           PricingPolicy pricing, AlertPublisher alerts) {
+        this(users, new AccountCache(users), catalog, logs, pricing, alerts, null);
+    }
+
+    @Autowired
+    public BillingService(UserRepository users, AccountCache accountCache, RelayCatalog catalog,
+                          RequestLogRepository logs, PricingPolicy pricing, AlertPublisher alerts,
+                          BillingSettlementQueue settlementQueue) {
         this.users = users;
+        this.accountCache = accountCache == null ? new AccountCache(users) : accountCache;
         this.catalog = catalog;
         this.logs = logs;
         this.pricing = pricing;
         this.alerts = alerts == null ? AlertPublisher.NOOP : alerts;
+        this.settlementQueue = settlementQueue;
     }
 
     /**
@@ -60,7 +71,7 @@ public class BillingService {
     public Authorization authorize(ApiKey apiKey, String model, Instant now) {
         ModelPrice price = catalog.price(model).orElseThrow(() ->
                 new GatewayException(503, "model_not_available", "model " + model + " has no price configured"));
-        Account account = users.findById(apiKey.userId()).map(UserEntity::toAccount).orElseThrow(() ->
+        Account account = accountCache.find(apiKey.userId()).orElseThrow(() ->
                 new GatewayException(401, "authentication_error", "user not found"));
         if (price.isFree()) {
             return new Authorization(new Quote(account, price), null);
@@ -101,11 +112,31 @@ public class BillingService {
         return pricing.cost(quote.price(), quote.account().groupRatio(), usage, timestamp);
     }
 
-    /** 扣费和写 trace 在同一个事务里，余额和日志始终对得上。 */
-    @Transactional
-    public void settle(RequestLog log) {
-        if (log.cost().signum() > 0) users.addBalance(log.userId(), log.cost().negate());
+    private void persistSettlement(RequestLog log) {
+        if (log.cost().signum() > 0) {
+            users.addBalance(log.userId(), log.cost().negate());
+            accountCache.deductLocal(log.userId(), log.cost());
+        }
         logs.save(RequestLogEntity.of(log));
+    }
+
+    /**
+     * 高并发热路径结算入口：异步批量模式下先返回 HTTP 响应，由后台合并同用户扣费并批量写入 {@code request_logs}，
+     * 同步模式下立即在当前线程完成落库与预警检查。
+     */
+    public void submitSettlement(long userId, BigDecimal cost, ApiKey apiKey, Instant startedAt,
+                                 Supplier<RequestLog> logSupplier) {
+        Runnable alertHook = cost != null && cost.signum() > 0 && apiKey != null
+                ? () -> checkPostSettleAlerts(apiKey, cost, startedAt)
+                : null;
+        if (settlementQueue != null) {
+            settlementQueue.submit(new BillingSettlementQueue.SettlementTask(
+                    userId, cost, apiKey, startedAt, logSupplier, alertHook));
+        } else {
+            // 仅在无 Spring 容器的纯单测构造器下触发
+            persistSettlement(logSupplier.get());
+            if (alertHook != null) alertHook.run();
+        }
     }
 
     /** 结算后异步评估用户低余额预警与 Key 周期预算 80%/100% 预警（未配置对应告警通道时零额外数据库查询）。 */

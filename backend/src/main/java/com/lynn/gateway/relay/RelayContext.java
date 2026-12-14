@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
 
 /** 一次转发请求在 {@link RelayFilter} 链中流转时的状态，最终生成这次请求的 trace。 */
@@ -39,7 +40,7 @@ public class RelayContext {
     private Integer statusCode;
     private String error;
     private Integer ttftMs;
-    private TracePrefixSnapshot prefixSnapshot;
+    private Supplier<TracePrefixSnapshot> deferredPrefixSnapshot;
     private String fallbackFromModel;
     private String fallbackReason;
     private String clientApp;
@@ -72,12 +73,16 @@ public class RelayContext {
     public Quote quote() { return quote; }
     public Integer statusCode() { return statusCode; }
     public Integer ttftMs() { return ttftMs; }
-    public TracePrefixSnapshot prefixSnapshot() { return prefixSnapshot; }
     public String fallbackFromModel() { return fallbackFromModel; }
     public String clientApp() { return clientApp; }
 
-    public void prefixSnapshot(TracePrefixSnapshot prefixSnapshot) {
-        this.prefixSnapshot = prefixSnapshot;
+    /** 延迟采集 Trace 前缀指纹与脱敏快照，把哈希与 JSON 脱敏移出转发关键路径。 */
+    public void deferPrefixSnapshot(Supplier<TracePrefixSnapshot> supplier) {
+        this.deferredPrefixSnapshot = supplier;
+    }
+
+    public boolean hasPrefixSnapshotSource() {
+        return deferredPrefixSnapshot != null;
     }
 
     public void clientApp(String clientApp) {
@@ -135,10 +140,11 @@ public class RelayContext {
         return (int) ((System.nanoTime() - startNanos) / 1_000_000);
     }
 
-    public RequestLog toLog(BigDecimal cost) {
-        TracePrefixSnapshot snap = prefixSnapshot == null ? TracePrefixSnapshot.EMPTY : prefixSnapshot;
+    public RequestLog toLog(BigDecimal cost, int finalDurationMs) {
+        TracePrefixSnapshot snap = deferredPrefixSnapshot != null ? deferredPrefixSnapshot.get() : null;
+        if (snap == null) snap = TracePrefixSnapshot.EMPTY;
         return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), traceProtocol(), model, requestedModel, stream, channelId,
-                upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, elapsedMs(),
+                upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, finalDurationMs,
                 usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost,
                 snap.systemHash(), snap.prefixHash(), snap.messageCount(), snap.requestPreview(),
                 fallbackFromModel, fallbackReason, clientApp);

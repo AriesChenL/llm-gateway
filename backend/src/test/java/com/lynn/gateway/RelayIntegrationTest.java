@@ -51,6 +51,8 @@ import tools.jackson.databind.json.JsonMapper;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"gateway.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
                 "gateway.admin-token=" + RelayIntegrationTest.ADMIN,
+                "gateway.billing.async-settle=false",
+                "gateway.billing.account-cache-ttl=0ms",
                 "gateway.upstream.stream-response-timeout=500ms",
                 "gateway.upstream.non-stream-response-timeout=1s",
                 "gateway.upstream.idle-timeout=500ms"})

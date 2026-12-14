@@ -12,9 +12,11 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/gateway}
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/gateway?reWriteBatchedInserts=true}
     username: ${DB_USER:gateway}
     password: ${DB_PASSWORD:gateway}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:32}
   jpa:
     # 表结构由 Flyway 迁移脚本管理，Hibernate 不自动建表
     hibernate:
@@ -53,6 +55,13 @@ gateway:
     key-prefix: ${GATEWAY_REDIS_PREFIX:llmgw}
     command-timeout: ${GATEWAY_REDIS_TIMEOUT:2s}
     fail-open: ${GATEWAY_REDIS_FAIL_OPEN:true}
+  # 计费与 Trace 结算热路径配置（默认异步批量刷盘，高并发消除单用户行锁争用；停机自动清空队列）
+  billing:
+    async-settle: ${GATEWAY_BILLING_ASYNC_SETTLE:true}
+    batch-size: ${GATEWAY_BILLING_BATCH_SIZE:256}
+    flush-interval: ${GATEWAY_BILLING_FLUSH_INTERVAL:100ms}
+    queue-capacity: ${GATEWAY_BILLING_QUEUE_CAPACITY:50000}
+    account-cache-ttl: ${GATEWAY_BILLING_ACCOUNT_CACHE_TTL:1s}
   # Trace 前缀指纹与发往上游请求快照配置（用于排查 Prompt Cache 命中/失效）
   trace:
     store-request-preview: ${GATEWAY_TRACE_STORE_REQUEST_PREVIEW:true}

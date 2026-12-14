@@ -50,6 +50,8 @@ public class UpstreamClient {
     private final ExecutorService dispatcherExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final Dispatcher sharedDispatcher = createDispatcher(dispatcherExecutor);
     private final OkHttpClient directClient;
+    private final OkHttpClient directStreamClient;
+    private final Duration streamSocketReadTimeout;
     private final Cache<ProxyConfig, OkHttpClient> proxyClients;
     /** 所有响应流共用的空闲检查与响应头超时守卫线程，任务很轻。 */
     private final ScheduledExecutorService watchdogs = Executors.newSingleThreadScheduledExecutor(
@@ -57,14 +59,18 @@ public class UpstreamClient {
 
     public UpstreamClient(UpstreamProperties properties) {
         this.properties = properties;
+        this.streamSocketReadTimeout = maxDuration(properties.streamResponseTimeout(), properties.idleTimeout().plusSeconds(5));
         this.directClient = new OkHttpClient.Builder()
                 .dispatcher(sharedDispatcher)
-                .connectionPool(new ConnectionPool())
+                .connectionPool(new ConnectionPool(256, 5, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(false)
                 .connectTimeout(properties.connectTimeout())
                 .readTimeout(properties.nonStreamResponseTimeout())
                 .writeTimeout(Duration.ofSeconds(30))
                 .callTimeout(Duration.ZERO)
+                .build();
+        this.directStreamClient = this.directClient.newBuilder()
+                .readTimeout(this.streamSocketReadTimeout)
                 .build();
         this.proxyClients = Caffeine.newBuilder()
                 .maximumSize(64)
@@ -176,7 +182,13 @@ public class UpstreamClient {
 
     private OkHttpClient clientFor(Channel channel, Duration socketReadTimeout) {
         ProxyConfig proxy = ProxyConfig.parse(channel.proxyUrl());
-        OkHttpClient base = proxy == null ? directClient : proxyClients.get(proxy, this::buildProxyClient);
+        if (proxy == null) {
+            if (socketReadTimeout.equals(properties.nonStreamResponseTimeout())) return directClient;
+            if (socketReadTimeout.equals(streamSocketReadTimeout)) return directStreamClient;
+            return directClient.newBuilder().readTimeout(socketReadTimeout).build();
+        }
+        OkHttpClient base = proxyClients.get(proxy, this::buildProxyClient);
+        if (socketReadTimeout.equals(properties.nonStreamResponseTimeout())) return base;
         return base.newBuilder()
                 .readTimeout(socketReadTimeout)
                 .build();
@@ -185,7 +197,7 @@ public class UpstreamClient {
     private OkHttpClient buildProxyClient(ProxyConfig proxy) {
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
                 .dispatcher(sharedDispatcher)
-                .connectionPool(new ConnectionPool())
+                .connectionPool(new ConnectionPool(64, 5, TimeUnit.MINUTES))
                 .retryOnConnectionFailure(false)
                 .connectTimeout(properties.connectTimeout())
                 .readTimeout(properties.nonStreamResponseTimeout())
@@ -228,8 +240,8 @@ public class UpstreamClient {
 
     private static Dispatcher createDispatcher(ExecutorService executor) {
         Dispatcher d = new Dispatcher(executor);
-        d.setMaxRequests(256);
-        d.setMaxRequestsPerHost(64);
+        d.setMaxRequests(1024);
+        d.setMaxRequestsPerHost(256);
         return d;
     }
 

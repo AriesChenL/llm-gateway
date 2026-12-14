@@ -4,7 +4,10 @@ import com.lynn.gateway.admin.dto.ApiKeyRequest;
 import com.lynn.gateway.admin.dto.CreatedKeyResponse;
 import com.lynn.gateway.admin.dto.UserRequest;
 import com.lynn.gateway.audit.AdminAuditService;
+import com.lynn.gateway.billing.AccountCache;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
+import com.lynn.gateway.cluster.ClusterBroadcaster;
+import com.lynn.gateway.cluster.ClusterEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.domain.ApiKeyOverview;
@@ -30,6 +33,8 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 用户、余额和 API Key 的管理。 */
 @Service
@@ -43,22 +48,26 @@ public class UserAdminService {
     private final ApplicationEventPublisher events;
     private final AnalyticsRepository analytics;
     private final AdminAuditService audit;
+    private final AccountCache accountCache;
+    private final ClusterBroadcaster broadcaster;
 
     public UserAdminService(UserRepository users, ApiKeyRepository keys, ModelRepository models,
                             ApplicationEventPublisher events, AnalyticsRepository analytics) {
-        this(users, keys, models, events, analytics, AdminAuditService.NOOP);
+        this(users, keys, models, events, analytics, AdminAuditService.NOOP, new AccountCache(users), _ -> {});
     }
 
     @Autowired
     public UserAdminService(UserRepository users, ApiKeyRepository keys, ModelRepository models,
                             ApplicationEventPublisher events, AnalyticsRepository analytics,
-                            AdminAuditService audit) {
+                            AdminAuditService audit, AccountCache accountCache, ClusterBroadcaster broadcaster) {
         this.users = users;
         this.keys = keys;
         this.models = models;
         this.events = events;
         this.analytics = analytics;
         this.audit = audit == null ? AdminAuditService.NOOP : audit;
+        this.accountCache = accountCache == null ? new AccountCache(users) : accountCache;
+        this.broadcaster = broadcaster == null ? _ -> {} : broadcaster;
     }
 
     @Transactional(readOnly = true)
@@ -80,6 +89,7 @@ public class UserAdminService {
         UserSummary before = user.toSummary();
         user.rename(req.name().trim());
         if (req.groupRatio() != null) user.changeGroupRatio(req.groupRatio());
+        invalidateUserAfterCommit(id);
         audit.record("user.update", "user", Long.toString(id),
                 "更新用户「" + user.toSummary().name() + "」信息", before, user.toSummary());
     }
@@ -90,6 +100,7 @@ public class UserAdminService {
         if (amount.signum() == 0) throw GatewayException.badRequest("amount must be non-zero");
         UserSummary before = find(id).toSummary();
         if (users.addBalance(id, amount) == 0) throw GatewayException.notFound("user " + id + " not found");
+        invalidateUserAfterCommit(id);
         BigDecimal afterBal = find(id).toAccount().balance();
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("name", before.name());
@@ -174,6 +185,23 @@ public class UserAdminService {
             }
         }
         entity.configureGovernance(req.tpmLimit(), req.budgetUsd(), period, fallbackModel, allowed, req.expiresAt());
+    }
+
+    private void invalidateUserAfterCommit(long userId) {
+        Runnable action = () -> {
+            accountCache.evictLocal(userId);
+            broadcaster.publish(ClusterEvent.USERS);
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
     }
 
     private UserEntity find(long id) {
