@@ -1,6 +1,7 @@
 import path from 'node:path'
 import vue from '@vitejs/plugin-vue'
-import { defineConfig, type Plugin } from 'vite'
+import type { Plugin } from 'vite'
+import { defineConfig } from 'vitest/config'
 
 const PHOSPHOR_DIR = path.resolve(import.meta.dirname, 'node_modules/@phosphor-icons/vue/dist/icons')
 const PHOSPHOR_IMPORT = /import\s*\{([^}]+)}\s*from\s*['"]@phosphor-icons\/vue['"]/g
@@ -51,5 +52,11 @@ export default defineConfig({
   },
   server: {
     proxy: { '/admin': process.env.GATEWAY_URL ?? 'http://localhost:8080' },
+  },
+  test: {
+    environment: 'jsdom',
+    include: ['src/**/*.spec.ts'],
+    clearMocks: true,
+    restoreMocks: true,
   },
 })

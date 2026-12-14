@@ -1304,4 +1304,36 @@ class RelayIntegrationTest {
                 .isEqualTo("from responses upstream");
         assertThat(anJson.path("usage").path("cache_read_input_tokens").asLong()).isEqualTo(50);
     }
+
+    @Test
+    void actuatorHealthProbesAndPrometheusMetricsWorkWithoutRedis() throws Exception {
+        // 1. liveness / readiness 探针在未配置 Redis 的单机模式下返回 200 UP
+        for (String path : List.of("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness")) {
+            HttpResponse<String> r = client.send(
+                    HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(r.statusCode()).as(path).isEqualTo(200);
+            assertThat(json.readTree(r.body()).path("status").asString()).isEqualTo("UP");
+        }
+
+        // 2. 发一次转发请求后，Prometheus 端点能采到网关自定义指标
+        Upstream up = jsonUpstream(200, """
+                {"id":"m1","object":"chat.completion","model":"gpt-x",
+                 "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}""");
+        channel("openai", up, "k", "gpt-x", Map.of(), 10);
+        HttpResponse<String> relayRes = post("/v1/chat/completions",
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}",
+                "Authorization", "Bearer " + KEY);
+        assertThat(relayRes.statusCode()).isEqualTo(200);
+
+        HttpResponse<String> prom = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/prometheus")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(prom.statusCode()).isEqualTo(200);
+        assertThat(prom.body())
+                .contains("gateway_relay_requests_total")
+                .contains("gateway_relay_duration_seconds")
+                .contains("gateway_relay_tokens_total");
+    }
 }

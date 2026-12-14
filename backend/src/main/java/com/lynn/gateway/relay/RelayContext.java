@@ -55,6 +55,7 @@ public class RelayContext {
     public String model() { return model; }
     public boolean stream() { return stream; }
     public Quote quote() { return quote; }
+    public Integer statusCode() { return statusCode; }
 
     public void authenticated(ApiKey apiKey) { this.apiKey = apiKey; }
 

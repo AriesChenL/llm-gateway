@@ -4,3 +4,9 @@ target/
 .claude/
 node_modules/
 dist/
+dist-ssr/
+coverage/
+.env
+*.local
+*.log
+.DS_Store

@@ -1,5 +1,7 @@
 package com.lynn.gateway.catalog;
 
+import com.lynn.gateway.cluster.ClusterBroadcaster;
+import com.lynn.gateway.cluster.ClusterEvent;
 import com.lynn.gateway.domain.ApiKey;
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.ModelPrice;
@@ -22,6 +24,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * 转发链路每个请求都要读的数据（API Key、渠道、模型价格、模型名解析），带本地缓存。
  *
  * <p>后台修改这些数据时发布 {@link CatalogChangedEvent}，这里在事务提交后清掉对应缓存，修改立即生效。
+ * 启用 Redis 时同时通过 {@link ClusterBroadcaster} 通知其他副本立即失效本地缓存，无需等待 30 秒 TTL。
  * 不能在修改方法上直接用 {@code @CacheEvict}：它会在事务提交前清缓存，并发请求可能把旧数据重新读进缓存。
  * 用户余额每个请求都在变，不缓存。
  */
@@ -38,13 +41,15 @@ public class RelayCatalog {
     private final ChannelRepository channels;
     private final ModelRepository models;
     private final CacheManager caches;
+    private final ClusterBroadcaster broadcaster;
 
     public RelayCatalog(ApiKeyRepository keys, ChannelRepository channels, ModelRepository models,
-                        CacheManager caches) {
+                        CacheManager caches, ClusterBroadcaster broadcaster) {
         this.keys = keys;
         this.channels = channels;
         this.models = models;
         this.caches = caches;
+        this.broadcaster = broadcaster;
     }
 
     /** 按 Key 的哈希查找启用中的 API Key；查不到的结果也会缓存，避免无效 Key 反复打数据库。 */
@@ -76,10 +81,16 @@ public class RelayCatalog {
         return channels.findEnabledModelNames();
     }
 
-    /** 没有事务时（fallbackExecution）也照样清，保证修改一定生效。 */
+    /** 没有事务时（fallbackExecution）也照样清，保证修改一定生效，并向集群其他副本广播失效。 */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     void onChanged(CatalogChangedEvent event) {
-        switch (event.part()) {
+        evictLocal(event.part());
+        broadcaster.publish(ClusterEvent.forCatalog(event.part()));
+    }
+
+    /** 仅清理本实例的 Caffeine 缓存（供跨实例广播监听回调使用，避免循环广播）。 */
+    public void evictLocal(CatalogChangedEvent.Part part) {
+        switch (part) {
             case API_KEYS -> clear(API_KEYS);
             case CHANNELS -> {
                 clear(CHANNELS);

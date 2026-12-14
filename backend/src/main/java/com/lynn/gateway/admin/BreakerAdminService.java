@@ -5,6 +5,8 @@ import com.lynn.gateway.admin.dto.BreakerRuleView;
 import com.lynn.gateway.admin.dto.BreakerSettingsBody;
 import com.lynn.gateway.admin.dto.BreakerSettingsView;
 import com.lynn.gateway.breaker.StoredBreakerSettings;
+import com.lynn.gateway.cluster.ClusterBroadcaster;
+import com.lynn.gateway.cluster.ClusterEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.entity.BreakerRuleEntity;
 import com.lynn.gateway.entity.BreakerSettingsEntity;
@@ -16,18 +18,20 @@ import java.util.Set;
 import java.util.TreeSet;
 import org.springframework.stereotype.Service;
 
-/** 后台改熔断配置。每次写库后立即刷新内存里的快照，熔断器下一次判断就用新配置。 */
+/** 后台改熔断配置。每次写库后立即刷新内存里的快照并通知其他实例，熔断器下一次判断就用新配置。 */
 @Service
 public class BreakerAdminService {
     private final BreakerSettingsRepository settingsRepo;
     private final BreakerRuleRepository rules;
     private final StoredBreakerSettings source;
+    private final ClusterBroadcaster broadcaster;
 
     public BreakerAdminService(BreakerSettingsRepository settingsRepo, BreakerRuleRepository rules,
-                               StoredBreakerSettings source) {
+                               StoredBreakerSettings source, ClusterBroadcaster broadcaster) {
         this.settingsRepo = settingsRepo;
         this.rules = rules;
         this.source = source;
+        this.broadcaster = broadcaster;
     }
 
     public BreakerSettingsView settings() {
@@ -39,14 +43,14 @@ public class BreakerAdminService {
             throw GatewayException.badRequest("minimumCalls must not exceed windowSize");
         }
         settingsRepo.save(BreakerSettingsEntity.of(body.toSettings()));
-        source.reload();
+        reloadAndBroadcast();
         return settings();
     }
 
     /** 删掉后台保存的配置，回到 application.yml 里的默认值；自定义规则不受影响。 */
     public BreakerSettingsView resetSettings() {
         settingsRepo.deleteById(BreakerSettingsEntity.ID);
-        source.reload();
+        reloadAndBroadcast();
         return settings();
     }
 
@@ -57,7 +61,7 @@ public class BreakerAdminService {
     public long createRule(BreakerRuleRequest req) {
         BreakerRuleEntity rule = rules.save(new BreakerRuleEntity(req.name().trim(), codes(req), keyword(req),
                 Duration.ofSeconds(req.openSeconds()), req.enabled() == null || req.enabled()));
-        source.reload();
+        reloadAndBroadcast();
         return rule.getId();
     }
 
@@ -66,13 +70,18 @@ public class BreakerAdminService {
         rule.update(req.name().trim(), codes(req), keyword(req), Duration.ofSeconds(req.openSeconds()),
                 req.enabled() == null || req.enabled());
         rules.save(rule);
-        source.reload();
+        reloadAndBroadcast();
     }
 
     public void deleteRule(long id) {
         if (!rules.existsById(id)) throw GatewayException.notFound("breaker rule " + id);
         rules.deleteById(id);
+        reloadAndBroadcast();
+    }
+
+    private void reloadAndBroadcast() {
         source.reload();
+        broadcaster.publish(ClusterEvent.BREAKER_SETTINGS);
     }
 
     private static Set<Integer> codes(BreakerRuleRequest req) {

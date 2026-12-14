@@ -55,6 +55,9 @@ class PricingCalculatorTest {
         BigDecimal cost = calculator.calculate(standard, 5, 900, 100, 42, Instant.parse("2026-06-01T12:00:00Z"), bd("1.5"));
         // (5*3 + 900*0.3 + 100*3.75 + 42*15) / 1M * 1.5 = 1290 / 1M * 1.5 = 0.001935
         assertThat(cost).isEqualByComparingTo("0.001935");
+        // 单 token 极小费用保留精度，不舍入为 0
+        assertThat(calculator.calculate(standard, 0, 1, 0, 0, Instant.parse("2026-06-01T12:00:00Z"), BigDecimal.ONE))
+                .isEqualByComparingTo("0.0000003");
 
         ModelPrice free = new ModelPrice("free-model", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
         assertThat(calculator.calculate(free, 500_000, 100_000, 0, 50_000, Instant.now(), bd("2")))

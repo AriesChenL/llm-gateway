@@ -11,7 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.lynn.gateway.admin.dto.PlaygroundChatRequest;
 import com.lynn.gateway.admin.dto.PlaygroundChatRequest.Message;
-import com.lynn.gateway.billing.PerTokenPricing;
+import com.lynn.gateway.billing.PricingCalculator;
 import com.lynn.gateway.breaker.CallOutcome;
 import com.lynn.gateway.breaker.ChannelHealth;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
@@ -141,7 +141,7 @@ class PlaygroundServiceTest {
                 protocols,
                 sdkRegistry,
                 upstream,
-                new PerTokenPricing(),
+                new PricingCalculator(),
                 logRepo,
                 json);
 

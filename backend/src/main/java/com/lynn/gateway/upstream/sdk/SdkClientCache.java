@@ -60,6 +60,7 @@ public final class SdkClientCache<T> implements AutoCloseable {
         this.cache = Caffeine.newBuilder()
                 .maximumSize(maxSize)
                 .expireAfterAccess(expireAfterAccess)
+                .executor(Runnable::run)
                 .removalListener((RemovalListener<ClientKey, ManagedClient<T>>) (_, v, _) -> {
                     if (v != null) v.close();
                 })

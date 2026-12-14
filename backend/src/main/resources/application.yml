@@ -1,4 +1,13 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  forward-headers-strategy: framework
+
 spring:
+  application:
+    name: llm-gateway
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   threads:
     virtual:
       enabled: true
@@ -17,8 +26,30 @@ spring:
     caffeine:
       spec: maximumSize=10000,expireAfterWrite=30s
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: ${ACTUATOR_HEALTH_DETAILS:never}
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+
 gateway:
   # 32 字节随机数的 base64，用于加密渠道的上游 Key；故意不给默认值
   secret: ${GATEWAY_SECRET}
   # 访问 /admin/** 用的管理员 token；故意不给默认值
   admin-token: ${GATEWAY_ADMIN_TOKEN}
+  # 可选 Redis 多实例协同：配置 REDIS_URL（或显式设 enabled=true）即启用分布式限流、共享熔断与缓存失效广播；未配置自动回退单机内存
+  redis:
+    url: ${REDIS_URL:}
+    key-prefix: ${GATEWAY_REDIS_PREFIX:llmgw}
+    command-timeout: ${GATEWAY_REDIS_TIMEOUT:2s}
+    fail-open: ${GATEWAY_REDIS_FAIL_OPEN:true}

@@ -2,6 +2,7 @@ package com.lynn.gateway.relay;
 
 import com.lynn.gateway.billing.BillingService;
 import com.lynn.gateway.common.GatewayException;
+import com.lynn.gateway.observability.GatewayMetrics;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -23,11 +24,13 @@ public class RelayService {
 
     private final List<RelayFilter> filters;
     private final BillingService billing;
+    private final GatewayMetrics metrics;
 
     /** Spring 注入的过滤器已按 {@code @Order} 排好序。 */
-    public RelayService(List<RelayFilter> filters, BillingService billing) {
+    public RelayService(List<RelayFilter> filters, BillingService billing, GatewayMetrics metrics) {
         this.filters = filters;
         this.billing = billing;
+        this.metrics = metrics;
     }
 
     public void handle(ProtocolAdapter protocol, HttpServletRequest req, HttpServletResponse res) throws IOException {
@@ -42,6 +45,8 @@ public class RelayService {
             // 调用方断开或上游中途出错；已经拿到的用量照样计费并记录
             ctx.failed(null, e.toString());
         } finally {
+            int status = ctx.statusCode() != null ? ctx.statusCode() : res.getStatus();
+            metrics.recordRelay(ctx, status);
             if (ctx.traceable()) settle(ctx);
         }
     }

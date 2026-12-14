@@ -100,11 +100,12 @@ public class UpstreamClient {
                 ? maxDuration(headerTimeout, properties.idleTimeout().plusSeconds(5))
                 : headerTimeout;
 
-        Response res = execute(channel, reqBuilder.build(), headerTimeout, socketReadTimeout);
+        ExecutedCall executed = execute(channel, reqBuilder.build(), headerTimeout, socketReadTimeout);
+        Response res = executed.response();
         ResponseBody resBody = res.body();
         InputStream streamBody = resBody != null ? resBody.byteStream() : InputStream.nullInputStream();
         return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()),
-                new IdleTimeoutInputStream(streamBody, properties.idleTimeout(), watchdogs));
+                new IdleTimeoutInputStream(streamBody, properties.idleTimeout(), watchdogs, executed.call()::cancel));
     }
 
     /** 不带请求体的 GET，比如拉取上游模型列表；响应体一次读完，不需要空闲超时。 */
@@ -117,13 +118,15 @@ public class UpstreamClient {
         applyProtocolHeaders(reqBuilder, uri, protocol, channel.apiKey(), null);
 
         Duration timeout = properties.streamResponseTimeout();
-        Response res = execute(channel, reqBuilder.build(), timeout, timeout);
+        Response res = execute(channel, reqBuilder.build(), timeout, timeout).response();
         ResponseBody resBody = res.body();
         InputStream streamBody = resBody != null ? resBody.byteStream() : InputStream.nullInputStream();
         return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), streamBody);
     }
 
-    private Response execute(Channel channel, Request request, Duration headerTimeout, Duration socketReadTimeout)
+    private record ExecutedCall(Call call, Response response) {}
+
+    private ExecutedCall execute(Channel channel, Request request, Duration headerTimeout, Duration socketReadTimeout)
             throws IOException, InterruptedException {
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("interrupted before upstream request");
@@ -140,7 +143,7 @@ public class UpstreamClient {
         try {
             Response response = call.execute();
             guard.cancel(false);
-            return response;
+            return new ExecutedCall(call, response);
         } catch (IOException e) {
             guard.cancel(false);
             if (Thread.currentThread().isInterrupted() && !timedOut.get()) {
