@@ -71,10 +71,11 @@ public class ResponseStreamer {
      * 会保留 {@link SdkInvocationException} 供 {@code ForwardFilter} 熔断并无缝切换至下一渠道；
      * 首字节已发出后若流中断，则包装为 {@link UpstreamStreamException} 记录流故障。
      */
-    public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request)
+    public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
+                              String externalModel, String fallbackHeaderModel)
             throws SdkInvocationException, IOException {
         HttpServletResponse res = ctx.response();
-        StreamEncoder encoder = ctx.protocol().newStreamEncoder(ctx.model());
+        StreamEncoder encoder = ctx.protocol().newStreamEncoder(externalModel);
         AtomicBoolean headersCommitted = new AtomicBoolean(false);
 
         try {
@@ -83,9 +84,9 @@ public class ResponseStreamer {
                     usage.applyTo(ctx.usage());
                 }
                 List<String> frames = encoder.encode(event);
-                writeSseFrames(ctx, res, headersCommitted, frames);
+                writeSseFrames(ctx, res, headersCommitted, frames, fallbackHeaderModel);
             });
-            writeSseFrames(ctx, res, headersCommitted, encoder.finish());
+            writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
         } catch (SdkInvocationException e) {
             if (headersCommitted.get()) {
                 throw new UpstreamStreamException(new IOException(e));
@@ -150,7 +151,8 @@ public class ResponseStreamer {
     }
 
     private static void writeSseFrames(RelayContext ctx, HttpServletResponse res,
-                                       AtomicBoolean headersCommitted, List<String> frames)
+                                       AtomicBoolean headersCommitted, List<String> frames,
+                                       String fallbackHeaderModel)
             throws ClientDisconnectedException {
         if (frames == null || frames.isEmpty()) return;
         for (String frame : frames) {
@@ -159,6 +161,9 @@ public class ResponseStreamer {
                 res.setStatus(200);
                 res.setContentType("text/event-stream; charset=utf-8");
                 res.setHeader("Cache-Control", "no-cache");
+                if (fallbackHeaderModel != null) {
+                    res.setHeader("x-fallback-model", fallbackHeaderModel);
+                }
             }
             ctx.firstByte();
             try {

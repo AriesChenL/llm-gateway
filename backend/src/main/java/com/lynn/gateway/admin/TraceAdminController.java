@@ -1,14 +1,20 @@
 package com.lynn.gateway.admin;
 
+import com.lynn.gateway.admin.dto.TraceRetentionRequest;
+import com.lynn.gateway.admin.dto.TraceRetentionView;
 import com.lynn.gateway.domain.BreakdownRow;
 import com.lynn.gateway.domain.ChannelModelStats;
 import com.lynn.gateway.domain.LogPage;
 import com.lynn.gateway.domain.SeriesPoint;
 import com.lynn.gateway.domain.StatsSummary;
+import jakarta.validation.Valid;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,10 +24,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class TraceAdminController {
     private final TraceQueryService service;
     private final AnalyticsService analytics;
+    private final TraceRetentionService retention;
 
-    public TraceAdminController(TraceQueryService service, AnalyticsService analytics) {
+    public TraceAdminController(TraceQueryService service, AnalyticsService analytics, TraceRetentionService retention) {
         this.service = service;
         this.analytics = analytics;
+        this.retention = retention;
     }
 
     /** {@code traceId} 对应每个转发响应里的 x-trace-id 头；所有条件可以组合使用，按 page/size 常规分页。 */
@@ -32,11 +40,32 @@ public class TraceAdminController {
                         @RequestParam(required = false) Long channelId,
                         @RequestParam(required = false) String model,
                         @RequestParam(required = false) String status,
+                        @RequestParam(required = false) String prefixHash,
+                        @RequestParam(required = false) String clientApp,
                         @RequestParam(required = false) OffsetDateTime from,
                         @RequestParam(required = false) OffsetDateTime to,
                         @RequestParam(defaultValue = "1") int page,
                         @RequestParam(defaultValue = "50") int size) {
-        return service.find(new LogFilter(traceId, userId, apiKeyId, channelId, model, status, from, to), page, size);
+        return service.find(new LogFilter(traceId, userId, apiKeyId, channelId, model, status, prefixHash, clientApp, from, to),
+                page, size);
+    }
+
+    /** 读取 Trace 两级留存策略与当前存储占用。 */
+    @GetMapping("/logs/retention")
+    public TraceRetentionView retention() {
+        return retention.get();
+    }
+
+    /** 更新 Trace 两级留存策略。 */
+    @PutMapping("/logs/retention")
+    public TraceRetentionView updateRetention(@Valid @RequestBody TraceRetentionRequest req) {
+        return retention.update(req);
+    }
+
+    /** 立即执行一次两级分批清理。 */
+    @PostMapping("/logs/retention/run")
+    public TraceRetentionView runRetention() {
+        return retention.runCleanup();
     }
 
     @GetMapping("/stats")

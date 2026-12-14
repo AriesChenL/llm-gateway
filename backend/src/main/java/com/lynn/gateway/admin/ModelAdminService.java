@@ -1,6 +1,10 @@
 package com.lynn.gateway.admin;
 
+import com.lynn.gateway.admin.dto.ApplyOfficialPricingRequest;
+import com.lynn.gateway.admin.dto.ApplyOfficialPricingResult;
 import com.lynn.gateway.admin.dto.ModelRequest;
+import com.lynn.gateway.admin.dto.OfficialModelPrice;
+import com.lynn.gateway.admin.dto.OfficialPricingCatalogView;
 import com.lynn.gateway.billing.PricingRulesValidator;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
@@ -18,11 +22,14 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 对外模型目录：统一名、价格（含进阶定价规则）、别名，以及每个模型由哪些渠道提供。 */
 @Service
@@ -30,11 +37,19 @@ public class ModelAdminService {
     private final ModelRepository models;
     private final ChannelRepository channels;
     private final ApplicationEventPublisher events;
+    private final OfficialPricingCatalog officialPricing;
 
     public ModelAdminService(ModelRepository models, ChannelRepository channels, ApplicationEventPublisher events) {
+        this(models, channels, events, new OfficialPricingCatalog(JsonMapper.builder().build()));
+    }
+
+    @Autowired
+    public ModelAdminService(ModelRepository models, ChannelRepository channels, ApplicationEventPublisher events,
+                             OfficialPricingCatalog officialPricing) {
         this.models = models;
         this.channels = channels;
         this.events = events;
+        this.officialPricing = officialPricing;
     }
 
     @Transactional(readOnly = true)
@@ -54,6 +69,7 @@ public class ModelAdminService {
                     p == null ? null : p.cacheWritePrice(),
                     p == null ? null : p.pricingRules(),
                     m.getAliases().stream().sorted().toList(),
+                    m.getFallbackModels(),
                     byModel.getOrDefault(m.getName(), List.of()));
         }).toList();
     }
@@ -65,11 +81,14 @@ public class ModelAdminService {
         ModelEntity model = models.findById(name).orElseGet(() -> new ModelEntity(name));
         model.price(price(name, req));
         model.replaceAliases(aliases(name, req.aliases()));
+        if (req.fallbackModels() != null) {
+            model.replaceFallbackModels(validateFallbacks(name, req.fallbackModels()));
+        }
         models.save(model);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
     }
 
-    /** 还有渠道在提供这个模型时不能删，先从渠道里去掉。 */
+    /** 还有渠道在提供这个模型、或被其他模型的降级链引用时不能删。 */
     @Transactional
     public void delete(String name) {
         List<String> users = channels.findAllByOrderByPriorityDescIdAsc().stream()
@@ -77,8 +96,110 @@ public class ModelAdminService {
         if (!users.isEmpty()) {
             throw new GatewayException(409, "conflict", "model " + name + " is still served by channels " + users);
         }
+        List<String> referrers = models.findAllByOrderByNameAsc().stream()
+                .filter(m -> !m.getName().equals(name) && m.getFallbackModels().contains(name))
+                .map(ModelEntity::getName).toList();
+        if (!referrers.isEmpty()) {
+            throw new GatewayException(409, "conflict",
+                    "model " + name + " is still referenced in fallback chains of " + referrers);
+        }
         models.deleteById(name);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
+    }
+
+    /** 返回统一模型标价库（优先 OpenRouter 实时标价，离线回退内置参考价）。 */
+    public OfficialPricingCatalogView officialPricing(boolean forceRefresh) {
+        return officialPricing.catalog(forceRefresh);
+    }
+
+    /**
+     * 一键套用官方价格：支持按所选官方模型批量导入/更新，或自动扫描现有目录为已匹配模型补全官方价。
+     * 整个操作在单事务内完成，最后统一发布一次目录变更事件刷新缓存与集群节点。
+     */
+    @Transactional
+    public ApplyOfficialPricingResult applyOfficialPricing(ApplyOfficialPricingRequest req) {
+        List<String> requested = req.models() == null
+                ? List.of()
+                : req.models().stream().filter(Objects::nonNull).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        if (requested.isEmpty() && !req.syncExistingCatalog()) {
+            throw GatewayException.badRequest("请至少选择一个官方模型，或开启同步已有目录模式");
+        }
+
+        int created = 0;
+        int updated = 0;
+        int skipped = 0;
+        List<String> appliedModels = new ArrayList<>();
+        List<String> skippedModels = new ArrayList<>();
+
+        if (requested.isEmpty()) {
+            for (ModelEntity entity : models.findAllByOrderByNameAsc()) {
+                if (entity.toPrice() != null && !req.overwriteExisting()) {
+                    skipped++;
+                    skippedModels.add(entity.getName());
+                    continue;
+                }
+                Optional<OfficialModelPrice> matched = officialPricing.match(entity.getName());
+                if (matched.isEmpty()) {
+                    skipped++;
+                    skippedModels.add(entity.getName());
+                    continue;
+                }
+                entity.price(toModelPrice(entity.getName(), matched.get()));
+                models.save(entity);
+                updated++;
+                appliedModels.add(entity.getName());
+            }
+        } else {
+            Set<String> uniqueNames = new LinkedHashSet<>(requested);
+            for (String target : uniqueNames) {
+                OfficialModelPrice official = officialPricing.findByOfficialName(target)
+                        .orElseThrow(() -> GatewayException.badRequest("unknown official model: " + target));
+                Optional<ModelEntity> existing = models.findById(official.name());
+                if (existing.isPresent() && existing.get().toPrice() != null && !req.overwriteExisting()) {
+                    skipped++;
+                    skippedModels.add(official.name());
+                    continue;
+                }
+                ModelEntity entity = existing.orElseGet(() -> new ModelEntity(official.name()));
+                entity.price(toModelPrice(official.name(), official));
+                if (req.includeAliases() && !official.aliases().isEmpty()) {
+                    entity.replaceAliases(mergeSafeAliases(official.name(), entity.getAliases(), official.aliases()));
+                }
+                models.save(entity);
+                if (existing.isEmpty()) created++;
+                else updated++;
+                appliedModels.add(official.name());
+            }
+        }
+
+        if (created + updated > 0) {
+            events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
+        }
+        return new ApplyOfficialPricingResult(created, updated, skipped, List.copyOf(appliedModels), List.copyOf(skippedModels));
+    }
+
+    private static ModelPrice toModelPrice(String modelName, OfficialModelPrice official) {
+        PricingRules rules = official.pricingRules();
+        if (rules != null && rules.hasLengthTiers()) {
+            PricingRules.LengthTier first = rules.lengthTiers().getFirst();
+            return new ModelPrice(modelName, first.inputPrice(), first.outputPrice(),
+                    first.cacheReadPrice(), first.cacheWritePrice(), rules);
+        }
+        return new ModelPrice(modelName, official.inputPrice(), official.outputPrice(),
+                official.cacheReadPrice(), official.cacheWritePrice(), rules);
+    }
+
+    /** 批量应用官方别名时跳过已被占用或与模型重名的条目，避免中断整批导入。 */
+    private Set<String> mergeSafeAliases(String modelName, Set<String> current, List<String> additions) {
+        Set<String> merged = new LinkedHashSet<>(current);
+        for (String raw : additions) {
+            String alias = raw.trim();
+            if (alias.isEmpty() || alias.equals(modelName) || merged.contains(alias)) continue;
+            if (models.existsById(alias)) continue;
+            if (models.findModelByAlias(alias).filter(owner -> !owner.equals(modelName)).isPresent()) continue;
+            merged.add(alias);
+        }
+        return merged;
     }
 
     private static ModelPrice price(String name, ModelRequest req) {
@@ -127,5 +248,45 @@ public class ModelAdminService {
             result.add(alias);
         }
         return result;
+    }
+
+    /** 校验跨模型降级链：去重保序、不能指向自身、目标模型必须在目录中、不允许形成环路。 */
+    private List<String> validateFallbacks(String name, List<String> requested) {
+        Set<String> deduped = new LinkedHashSet<>();
+        for (String raw : requested) {
+            if (raw == null) continue;
+            String target = raw.trim();
+            if (target.isEmpty()) continue;
+            if (target.equals(name)) {
+                throw GatewayException.badRequest("fallback model cannot reference itself: " + name);
+            }
+            if (!models.existsById(target)) {
+                throw GatewayException.badRequest("fallback model does not exist in catalog: " + target);
+            }
+            deduped.add(target);
+        }
+        if (deduped.isEmpty()) return List.of();
+        Map<String, List<String>> graph = new HashMap<>();
+        for (ModelEntity m : models.findAllByOrderByNameAsc()) {
+            graph.put(m.getName(), m.getFallbackModels());
+        }
+        graph.put(name, List.copyOf(deduped));
+        if (reachesSelf(name, graph)) {
+            throw GatewayException.badRequest("fallback chain contains a cycle involving " + name);
+        }
+        return List.copyOf(deduped);
+    }
+
+    private static boolean reachesSelf(String start, Map<String, List<String>> graph) {
+        Set<String> visited = new LinkedHashSet<>();
+        List<String> queue = new ArrayList<>(graph.getOrDefault(start, List.of()));
+        for (int i = 0; i < queue.size(); i++) {
+            String cur = queue.get(i);
+            if (cur.equals(start)) return true;
+            if (visited.add(cur)) {
+                queue.addAll(graph.getOrDefault(cur, List.of()));
+            }
+        }
+        return false;
     }
 }

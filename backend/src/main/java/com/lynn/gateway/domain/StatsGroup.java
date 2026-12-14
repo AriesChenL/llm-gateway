@@ -6,7 +6,8 @@ public enum StatsGroup {
     MODEL("model"),
     CHANNEL("channel_id::text"),
     API_KEY("api_key_id::text"),
-    USER("user_id::text");
+    USER("user_id::text"),
+    CLIENT("coalesce(client_app, '未知客户端')");
 
     public final String column;
 

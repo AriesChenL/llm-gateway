@@ -24,7 +24,20 @@ public class LocalRateLimitStore implements RateLimitStore {
 
     private record Entry(int rpm, RateLimiter limiter) {}
 
+    private static final class TpmWindow {
+        int limit;
+        long used;
+        long resetAtNanos;
+
+        TpmWindow(int limit, long nowNanos) {
+            this.limit = limit;
+            this.used = 0;
+            this.resetAtNanos = nowNanos + PERIOD.toNanos();
+        }
+    }
+
     private final Map<Long, Entry> limiters = new ConcurrentHashMap<>();
+    private final Map<Long, TpmWindow> tpmWindows = new ConcurrentHashMap<>();
 
     @Override
     public Optional<Duration> tryAcquire(long keyId, Integer rpmLimit) {
@@ -38,6 +51,46 @@ public class LocalRateLimitStore implements RateLimitStore {
                 .limiter();
         if (limiter.acquirePermission()) return Optional.empty();
         return Optional.of(waitTime(limiter));
+    }
+
+    @Override
+    public Optional<Duration> checkTpm(long keyId, Integer tpmLimit) {
+        if (tpmLimit == null) {
+            tpmWindows.remove(keyId);
+            return Optional.empty();
+        }
+        long now = System.nanoTime();
+        TpmWindow win = tpmWindows.get(keyId);
+        if (win == null) return Optional.empty();
+        synchronized (win) {
+            if (win.limit != tpmLimit || now >= win.resetAtNanos) {
+                win.limit = tpmLimit;
+                win.used = 0;
+                win.resetAtNanos = now + PERIOD.toNanos();
+                return Optional.empty();
+            }
+            if (win.used >= tpmLimit) {
+                long remainNanos = Math.max(1_000_000L, win.resetAtNanos - now);
+                return Optional.of(Duration.ofNanos(remainNanos));
+            }
+            return Optional.empty();
+        }
+    }
+
+    @Override
+    public void recordTokens(long keyId, Integer tpmLimit, long tokens) {
+        if (tpmLimit == null || tokens <= 0) return;
+        long now = System.nanoTime();
+        TpmWindow win = tpmWindows.computeIfAbsent(keyId, _ -> new TpmWindow(tpmLimit, now));
+        synchronized (win) {
+            if (win.limit != tpmLimit || now >= win.resetAtNanos) {
+                win.limit = tpmLimit;
+                win.used = tokens;
+                win.resetAtNanos = now + PERIOD.toNanos();
+            } else {
+                win.used += tokens;
+            }
+        }
     }
 
     private static RateLimiter create(long keyId, int rpm) {

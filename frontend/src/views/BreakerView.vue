@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import { PhPlus, PhInfo, PhArrowCounterClockwise, PhFloppyDisk } from '@phosphor-icons/vue'
-import { api } from '../api'
+import { api, fmtInt } from '../api'
 import { QUOTA_RULE_VENDOR_SUMMARY } from '../constants/protocols'
 import { fmtDurationHuman } from '../utils/format'
 import { toast, confirmDanger } from '../notify'
@@ -17,9 +17,17 @@ import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
 
 interface Toggle { enabled: boolean; openSeconds: number }
+interface SlowRouting {
+  enabled: boolean
+  ttftThresholdMs: number
+  windowSize: number
+  minimumCalls: number
+  degradeSeconds: number
+}
 interface Settings {
   windowSize: number; minimumCalls: number; failureRateThreshold: number; openSeconds: number; halfOpenCalls: number
   authFailure: Toggle; quotaExhausted: Toggle; retryAfter: Toggle
+  slowRouting: SlowRouting
 }
 interface Rule { id: number; name: string; statusCodes: number[]; keyword: string | null; openSeconds: number; enabled: boolean }
 
@@ -57,6 +65,9 @@ watch(() => rules.value.length, () => { nextTick(updateTabBar) })
 
 const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(saved.value))
 const minCallsTooMany = computed(() => !!form.value && form.value.minimumCalls > form.value.windowSize)
+const slowMinCallsTooMany = computed(() =>
+  !!form.value?.slowRouting && form.value.slowRouting.minimumCalls > form.value.slowRouting.windowSize)
+const hasValidationError = computed(() => minCallsTooMany.value || slowMinCallsTooMany.value)
 
 function applyView(v: { settings: Settings; usingDefaults: boolean }) {
   saved.value = v.settings
@@ -87,7 +98,7 @@ onMounted(async () => {
 })
 
 async function save() {
-  if (!form.value || minCallsTooMany.value) return
+  if (!form.value || hasValidationError.value) return
   saving.value = true
   try {
     applyView(await api('PUT', '/breaker/settings', form.value))
@@ -179,7 +190,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
   <div class="breaker">
     <Teleport to="#page-actions" defer>
       <el-button v-if="!usingDefaults" @click="restoreDefaults"><PhArrowCounterClockwise :size="15" />恢复默认</el-button>
-      <el-button type="primary" :disabled="!dirty || minCallsTooMany" :loading="saving" @click="save">
+      <el-button type="primary" :disabled="!dirty || hasValidationError" :loading="saving" @click="save">
         <PhFloppyDisk :size="15" />保存配置
       </el-button>
     </Teleport>
@@ -232,6 +243,34 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
           效果：某个渠道最近 <b>{{ form.windowSize }}</b> 次调用里（至少 <b>{{ form.minimumCalls }}</b> 次时），出错比例达到
           <b>{{ form.failureRateThreshold }}%</b> 就暂停使用 <b>{{ fmtDurationHuman(form.openSeconds) }}</b>，之后放
           <b>{{ form.halfOpenCalls }}</b> 个请求试探。
+        </p>
+      </section>
+
+      <section v-if="(activeTab === 'all' || activeTab === 'base') && form.slowRouting" class="panel">
+        <div class="panel-toolbar">
+          <div class="toolbar-title">
+            <h2>慢渠道自动降权（软降级感知路由）</h2>
+            <span class="toolbar-count">上游没报错但首字极慢时，自动排到健康快渠道之后；无备选渠道时仍可兜底</span>
+          </div>
+          <div class="toolbar-right">
+            <el-switch v-model="form.slowRouting.enabled" aria-label="开启慢渠道自动降权" />
+          </div>
+        </div>
+        <div class="rate-grid" :class="{ 'is-disabled': !form.slowRouting.enabled }">
+          <label>P90 首字耗时达到<el-input-number v-model="form.slowRouting.ttftThresholdMs" :min="500" :max="120000" :step="500" :disabled="!form.slowRouting.enabled" controls-position="right" aria-label="慢响应阈值" />ms 触发降权</label>
+          <label>统计最近<el-input-number v-model="form.slowRouting.windowSize" :min="3" :max="200" :disabled="!form.slowRouting.enabled" controls-position="right" aria-label="慢响应统计窗口" />次成功调用</label>
+          <label :class="{ bad: slowMinCallsTooMany }">至少有<el-input-number v-model="form.slowRouting.minimumCalls" :min="1" :max="200" :disabled="!form.slowRouting.enabled" controls-position="right" aria-label="慢响应最少样本" />次调用才判断</label>
+          <label>降权持续<DurationInput v-model="form.slowRouting.degradeSeconds" :disabled="!form.slowRouting.enabled" aria-label="降权时长" /></label>
+        </div>
+        <p v-if="slowMinCallsTooMany" class="err">「至少有几次调用」不能多于「统计最近几次」</p>
+        <p v-else class="summary">
+          <template v-if="form.slowRouting.enabled">
+            效果：某渠道最近 <b>{{ form.slowRouting.windowSize }}</b> 次成功请求（至少 <b>{{ form.slowRouting.minimumCalls }}</b> 次）的 P90 首字耗时达到
+            <b>{{ fmtInt(form.slowRouting.ttftThresholdMs) }} ms</b> 时，自动降权 <b>{{ fmtDurationHuman(form.slowRouting.degradeSeconds) }}</b>；当 P90 回落至阈值 80% 以下时提前恢复。
+          </template>
+          <template v-else>
+            已关闭：路由仅按优先级和会话亲和排序，不根据首字延迟动态降权。
+          </template>
         </p>
       </section>
 
@@ -381,6 +420,9 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
   max-width: 1120px;
   box-sizing: border-box;
 }
+.rate-grid.is-disabled {
+  opacity: 0.55;
+}
 .rate-grid label {
   display: flex;
   align-items: center;
@@ -392,7 +434,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 .rate-grid :deep(.el-input-number) { width: 104px; }
 .summary, .err { margin: 0; padding: 0 20px 20px; font-size: 13px; max-width: 1120px; box-sizing: border-box; }
 .summary { color: var(--text-secondary); }
-.summary b { color: var(--text-primary); font-family: var(--font-mono); font-weight: 600; }
+.summary b { color: var(--text-primary); font-family: var(--font-mono), monospace; font-weight: 600; }
 .err { color: var(--err-text); }
 
 .builtins { list-style: none; margin: 0; padding: 4px 0; max-width: 1120px; box-sizing: border-box; }
@@ -416,5 +458,5 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 }
 .nowrap { white-space: nowrap; }
 .form-hint { font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
-.mono-input :deep(.el-input__inner) { font-family: var(--font-mono); }
+.mono-input :deep(.el-input__inner) { font-family: var(--font-mono), monospace; }
 </style>

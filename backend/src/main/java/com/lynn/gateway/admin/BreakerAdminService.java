@@ -42,6 +42,9 @@ public class BreakerAdminService {
         if (body.minimumCalls() > body.windowSize()) {
             throw GatewayException.badRequest("minimumCalls must not exceed windowSize");
         }
+        if (body.slowRouting() != null && body.slowRouting().minimumCalls() > body.slowRouting().windowSize()) {
+            throw GatewayException.badRequest("slowRouting.minimumCalls must not exceed slowRouting.windowSize");
+        }
         settingsRepo.save(BreakerSettingsEntity.of(body.toSettings()));
         reloadAndBroadcast();
         return settings();

@@ -50,7 +50,7 @@ public class AnalyticsService {
         }
     }
 
-    /** 接受 none、model、channel、apiKey、user。 */
+    /** 接受 none、model、channel、apiKey、user、client。 */
     private static StatsGroup group(String groupBy) {
         return switch (groupBy == null ? "none" : groupBy.toLowerCase(Locale.ROOT)) {
             case "none" -> StatsGroup.NONE;
@@ -58,7 +58,8 @@ public class AnalyticsService {
             case "channel" -> StatsGroup.CHANNEL;
             case "apikey" -> StatsGroup.API_KEY;
             case "user" -> StatsGroup.USER;
-            default -> throw GatewayException.badRequest("groupBy must be none, model, channel, apiKey or user");
+            case "client" -> StatsGroup.CLIENT;
+            default -> throw GatewayException.badRequest("groupBy must be none, model, channel, apiKey, user or client");
         };
     }
 }

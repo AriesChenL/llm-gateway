@@ -38,4 +38,17 @@ class KeyRateLimiterTest {
         assertThat(limiter.tryAcquire(new ApiKey(1, 1, 1))).isPresent();
         assertThat(limiter.tryAcquire(new ApiKey(2, 1, 1))).isEmpty();
     }
+
+    @Test
+    void tpmLimitBlocksAfterTokensExceededAndResetsWhenRaised() {
+        ApiKey key = new ApiKey(10, 1, null, 1000, null, null, null, java.util.List.of(), null);
+        assertThat(limiter.checkTpm(key)).isEmpty();
+        limiter.recordTokens(key, 600);
+        assertThat(limiter.checkTpm(key)).isEmpty();
+        limiter.recordTokens(key, 500);
+        assertThat(limiter.checkTpm(key)).isPresent();
+        // 调高 TPM 上限后立即生效
+        ApiKey raised = new ApiKey(10, 1, null, 5000, null, null, null, java.util.List.of(), null);
+        assertThat(limiter.checkTpm(raised)).isEmpty();
+    }
 }

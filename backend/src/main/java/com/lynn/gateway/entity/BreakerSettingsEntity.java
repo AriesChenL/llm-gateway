@@ -27,6 +27,11 @@ public class BreakerSettingsEntity {
     private int quotaExhaustedOpenSeconds;
     private boolean retryAfterEnabled;
     private int retryAfterMaxSeconds;
+    private boolean slowRoutingEnabled = true;
+    private int slowTtftThresholdMs = 5000;
+    private int slowWindowSize = 20;
+    private int slowMinimumCalls = 5;
+    private int slowDegradeSeconds = 120;
     private OffsetDateTime updatedAt;
 
     protected BreakerSettingsEntity() {}
@@ -45,11 +50,15 @@ public class BreakerSettingsEntity {
         e.quotaExhaustedOpenSeconds = seconds(s.quotaExhausted().openDuration());
         e.retryAfterEnabled = s.retryAfter().enabled();
         e.retryAfterMaxSeconds = seconds(s.retryAfter().openDuration());
+        BreakerSettings.SlowRouting slow = s.slowRouting();
+        e.slowRoutingEnabled = slow.enabled();
+        e.slowTtftThresholdMs = slow.ttftThresholdMs();
+        e.slowWindowSize = slow.windowSize();
+        e.slowMinimumCalls = slow.minimumCalls();
+        e.slowDegradeSeconds = seconds(slow.degradeDuration());
         e.updatedAt = OffsetDateTime.now();
         return e;
     }
-
-    public OffsetDateTime getUpdatedAt() { return updatedAt; }
 
     public BreakerSettings toSettings(List<BreakerSettings.CustomRule> customRules) {
         return new BreakerSettings(
@@ -58,7 +67,9 @@ public class BreakerSettingsEntity {
                 new BreakerSettings.Toggle(authFailureEnabled, Duration.ofSeconds(authFailureOpenSeconds)),
                 new BreakerSettings.Toggle(quotaExhaustedEnabled, Duration.ofSeconds(quotaExhaustedOpenSeconds)),
                 new BreakerSettings.Toggle(retryAfterEnabled, Duration.ofSeconds(retryAfterMaxSeconds)),
-                customRules);
+                customRules,
+                new BreakerSettings.SlowRouting(slowRoutingEnabled, slowTtftThresholdMs, slowWindowSize,
+                        slowMinimumCalls, Duration.ofSeconds(slowDegradeSeconds)));
     }
 
     private static int seconds(Duration d) {

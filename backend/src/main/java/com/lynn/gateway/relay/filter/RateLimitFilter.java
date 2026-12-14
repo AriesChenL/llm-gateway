@@ -12,7 +12,7 @@ import java.util.Optional;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
-/** 按 API Key 在后台配置的每分钟上限限流，超限返回 429 并带 Retry-After。 */
+/** 按 API Key 在后台配置的 RPM / TPM 上限限流，超限返回 429 并带 Retry-After。 */
 @Component
 @Order(FilterOrder.RATE_LIMIT)
 public class RateLimitFilter implements RelayFilter {
@@ -24,11 +24,17 @@ public class RateLimitFilter implements RelayFilter {
 
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
-        Optional<Duration> wait = limiter.tryAcquire(ctx.apiKey());
-        if (wait.isPresent()) {
+        Optional<Duration> rpmWait = limiter.tryAcquire(ctx.apiKey());
+        if (rpmWait.isPresent()) {
             throw new GatewayException(429, "rate_limit_error",
                     "this API key is limited to " + ctx.apiKey().rpmLimit() + " requests per minute")
-                    .retryAfter(wait.get());
+                    .retryAfter(rpmWait.get());
+        }
+        Optional<Duration> tpmWait = limiter.checkTpm(ctx.apiKey());
+        if (tpmWait.isPresent()) {
+            throw new GatewayException(429, "rate_limit_error",
+                    "this API key is limited to " + ctx.apiKey().tpmLimit() + " tokens per minute")
+                    .retryAfter(tpmWait.get());
         }
         chain.next(ctx);
     }

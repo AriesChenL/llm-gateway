@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { PhArrowClockwise, PhPulse, PhWarning, PhDatabase, PhCoins, PhCaretRight, PhInfo, PhKey, PhStack, PhUsers } from '@phosphor-icons/vue'
+import { PhArrowClockwise, PhPulse, PhWarning, PhDatabase, PhCoins, PhCaretRight, PhInfo, PhKey, PhStack, PhUsers, PhTerminalWindow } from '@phosphor-icons/vue'
 import { api, fmtInt } from '../api'
 import {
   CACHE_HIT_RATE_BASELINE,
@@ -56,6 +56,7 @@ const summary = ref<{ current: Totals; previous: Totals } | null>(null)
 const topKeys = ref<Breakdown[]>([])
 const topModels = ref<Breakdown[]>([])
 const topUsers = ref<Breakdown[]>([])
+const topClients = ref<Breakdown[]>([])
 const table = ref<ChannelModelRow[]>([])
 const { page, pageSize, total: tableTotal, pagedRows: pagedTable, resetPage, pageSizes } = useClientPagination(table)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('stats-detail')
@@ -66,13 +67,14 @@ async function load() {
   const { hours, bucket } = range.value
   const q = `hours=${hours}&bucket=${bucket}&zone=${encodeURIComponent(ZONE)}`
   try {
-    const [m, o, s, k, md, u, t] = await Promise.all([
+    const [m, o, s, k, md, u, c, t] = await Promise.all([
       api<Point[]>('GET', `/stats/series?${q}&groupBy=model`),
       api<Point[]>('GET', `/stats/series?${q}&groupBy=none`),
       api<{ current: Totals; previous: Totals }>('GET', `/stats/summary?hours=${hours}`),
       api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=apiKey&limit=5`),
       api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=model&limit=5`),
       api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=user&limit=5`),
+      api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=client&limit=5`),
       api<ChannelModelRow[]>('GET', `/stats?hours=${hours}`),
       ensure(),
     ])
@@ -82,6 +84,7 @@ async function load() {
     topKeys.value = k
     topModels.value = md
     topUsers.value = u
+    topClients.value = c
     table.value = t
     updatedAt.value = new Date()
   } finally {
@@ -205,6 +208,7 @@ const rankings = computed(() => [
   { title: 'Top Key', icon: PhKey, rows: topKeys.value, label: (g: string) => keyLabel(+g), mono: false, query: (g: string) => ({ apiKeyId: g }) },
   { title: 'Top 模型', icon: PhStack, rows: topModels.value, label: (g: string) => g, mono: true, query: (g: string) => ({ model: g }) },
   { title: 'Top 用户', icon: PhUsers, rows: topUsers.value, label: (g: string) => userName(+g), mono: false, query: (g: string) => ({ userId: g }) },
+  { title: 'Top 客户端 / 工具', icon: PhTerminalWindow, rows: topClients.value, label: (g: string) => g, mono: false, query: (g: string) => ({ clientApp: g }) },
 ])
 
 const sumCost = (rows: Breakdown[]) => rows.reduce((s, r) => s + Number(r.cost), 0)
@@ -485,7 +489,7 @@ function openRow(row: ChannelModelRow) {
 }
 
 .kpi-hero {
-  font-family: var(--font-sans);
+  font-family: var(--font-sans), sans-serif;
   font-variant-numeric: tabular-nums;
   font-size: 32px;
   font-weight: 400;
@@ -495,7 +499,7 @@ function openRow(row: ChannelModelRow) {
 }
 
 .kpi-money :deep(.money) {
-  font-family: var(--font-sans);
+  font-family: var(--font-sans), sans-serif;
   font-variant-numeric: tabular-nums;
   font-size: 32px;
   font-weight: 400;
@@ -540,10 +544,10 @@ function openRow(row: ChannelModelRow) {
   margin-bottom: 16px;
 }
 
-/* Business Insights 风格榜单卡 */
+/* Business Insights 风格榜单卡（2×2 与上方 2×2 图表区视觉对齐） */
 .rankings {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 16px;
 }
@@ -743,7 +747,8 @@ function openRow(row: ChannelModelRow) {
 }
 
 @media (max-width: 1023px) {
-  .charts {
+  .charts,
+  .rankings {
     grid-template-columns: 1fr;
   }
 }

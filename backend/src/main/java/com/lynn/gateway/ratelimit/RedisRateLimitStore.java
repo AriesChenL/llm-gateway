@@ -51,6 +51,39 @@ public class RedisRateLimitStore implements RateLimitStore {
             return ttl
             """, Long.class);
 
+    private static final DefaultRedisScript<Long> CHECK_TPM_SCRIPT = new DefaultRedisScript<>("""
+            local key = KEYS[1]
+            local limit = tonumber(ARGV[1])
+            local currentLimit = tonumber(redis.call('HGET', key, 'tpm'))
+            local used = tonumber(redis.call('HGET', key, 'used'))
+            if not currentLimit or currentLimit ~= limit or not used then
+              return 0
+            end
+            if used < limit then
+              return 0
+            end
+            local ttl = redis.call('PTTL', key)
+            if ttl <= 0 then
+              return 0
+            end
+            return ttl
+            """, Long.class);
+
+    private static final DefaultRedisScript<Long> RECORD_TPM_SCRIPT = new DefaultRedisScript<>("""
+            local key = KEYS[1]
+            local limit = tonumber(ARGV[1])
+            local delta = tonumber(ARGV[2])
+            local windowMs = tonumber(ARGV[3])
+            local currentLimit = tonumber(redis.call('HGET', key, 'tpm'))
+            local ttl = redis.call('PTTL', key)
+            if not currentLimit or currentLimit ~= limit or ttl <= 0 then
+              redis.call('HSET', key, 'tpm', limit, 'used', delta)
+              redis.call('PEXPIRE', key, windowMs)
+              return delta
+            end
+            return redis.call('HINCRBY', key, 'used', delta)
+            """, Long.class);
+
     private final StringRedisTemplate redis;
     private final RedisProperties props;
     private final LocalRateLimitStore fallback = new LocalRateLimitStore();
@@ -68,14 +101,46 @@ public class RedisRateLimitStore implements RateLimitStore {
                 redis.delete(key);
                 return Optional.empty();
             }
-            Long waitMs = redis.execute(ACQUIRE_SCRIPT, List.of(key),
+            long waitMs = redis.execute(ACQUIRE_SCRIPT, List.of(key),
                     Integer.toString(rpmLimit), Long.toString(WINDOW_MS));
-            if (waitMs == null || waitMs <= 0) return Optional.empty();
+            if (waitMs <= 0) return Optional.empty();
             return Optional.of(Duration.ofMillis(waitMs));
         } catch (DataAccessException e) {
             if (!props.isFailOpen()) throw e;
             log.warn("redis rate limit failed for key {}, falling back to local limiter: {}", keyId, e.getMessage());
             return fallback.tryAcquire(keyId, rpmLimit);
+        }
+    }
+
+    @Override
+    public Optional<Duration> checkTpm(long keyId, Integer tpmLimit) {
+        String key = props.key("tpm:" + keyId);
+        try {
+            if (tpmLimit == null) {
+                redis.delete(key);
+                return Optional.empty();
+            }
+            long waitMs = redis.execute(CHECK_TPM_SCRIPT, List.of(key), Integer.toString(tpmLimit));
+            if (waitMs <= 0) return Optional.empty();
+            return Optional.of(Duration.ofMillis(waitMs));
+        } catch (DataAccessException e) {
+            if (!props.isFailOpen()) throw e;
+            log.warn("redis tpm check failed for key {}, falling back to local limiter: {}", keyId, e.getMessage());
+            return fallback.checkTpm(keyId, tpmLimit);
+        }
+    }
+
+    @Override
+    public void recordTokens(long keyId, Integer tpmLimit, long tokens) {
+        if (tpmLimit == null || tokens <= 0) return;
+        String key = props.key("tpm:" + keyId);
+        try {
+            redis.execute(RECORD_TPM_SCRIPT, List.of(key),
+                    Integer.toString(tpmLimit), Long.toString(tokens), Long.toString(WINDOW_MS));
+        } catch (DataAccessException e) {
+            if (!props.isFailOpen()) throw e;
+            log.warn("redis tpm record failed for key {}, falling back to local limiter: {}", keyId, e.getMessage());
+            fallback.recordTokens(keyId, tpmLimit, tokens);
         }
     }
 }

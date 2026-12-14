@@ -9,7 +9,7 @@ import java.io.IOException;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
-/** 在请求发往上游之前，拒绝没配价格的模型和余额已用完的用户。 */
+/** 在请求发往上游之前，校验模型价格、用户余额与 API Key 周期预算（支持预算超限自动降级模型，免费模型豁免拦截）。 */
 @Component
 @Order(FilterOrder.QUOTA)
 public class QuotaFilter implements RelayFilter {
@@ -21,7 +21,11 @@ public class QuotaFilter implements RelayFilter {
 
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
-        ctx.quoted(billing.authorize(ctx.apiKey().userId(), ctx.model()));
+        BillingService.Authorization auth = billing.authorize(ctx.apiKey(), ctx.model(), ctx.startedAt());
+        if (auth.downgradedModel() != null) {
+            ctx.switchedModel(auth.downgradedModel(), "budget_fallback");
+        }
+        ctx.quoted(auth.quote());
         chain.next(ctx);
     }
 }

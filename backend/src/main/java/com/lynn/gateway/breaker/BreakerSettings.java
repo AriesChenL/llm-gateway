@@ -13,12 +13,30 @@ import java.util.Set;
  * @param quotaExhausted 上游账号额度用完时熔断
  * @param retryAfter     上游给了 Retry-After 时照它冷却；时长是上限
  * @param customRules    后台添加的「状态码 / 错误关键词 → 熔断多久」规则
+ * @param slowRouting    软降级感知路由配置（TTFT 慢渠道自动降权）
  */
 public record BreakerSettings(ErrorRate errorRate, Toggle authFailure, Toggle quotaExhausted, Toggle retryAfter,
-                              List<CustomRule> customRules) {
+                              List<CustomRule> customRules, SlowRouting slowRouting) {
 
     public BreakerSettings {
         customRules = List.copyOf(customRules);
+        slowRouting = slowRouting == null ? SlowRouting.defaults() : slowRouting;
+    }
+
+    public BreakerSettings(ErrorRate errorRate, Toggle authFailure, Toggle quotaExhausted, Toggle retryAfter,
+                           List<CustomRule> customRules) {
+        this(errorRate, authFailure, quotaExhausted, retryAfter, customRules, SlowRouting.defaults());
+    }
+
+    /**
+     * 软降级感知路由配置：最近 {@code windowSize} 次调用（至少 {@code minimumCalls} 次）的 P90 首字耗时
+     * 达到 {@code ttftThresholdMs} 时，将该渠道自动降权 {@code degradeDuration}（排在健康渠道之后，不直接熔断）。
+     */
+    public record SlowRouting(boolean enabled, int ttftThresholdMs, int windowSize, int minimumCalls,
+                              Duration degradeDuration) {
+        public static SlowRouting defaults() {
+            return new SlowRouting(true, 5000, 20, 5, Duration.ofSeconds(120));
+        }
     }
 
     /**

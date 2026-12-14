@@ -1336,4 +1336,231 @@ class RelayIntegrationTest {
                 .contains("gateway_relay_duration_seconds")
                 .contains("gateway_relay_tokens_total");
     }
+
+    @Test
+    void crossModelFallbackBillsAtExecutedModelAndRecordsAttempts() throws Exception {
+        // 主模型（昂贵）返回 503，降级模型（便宜）返回 200
+        HttpResponse<String> mBackup = admin("PUT", "/admin/models", """
+                {"name":"gpt-backup","inputPrice":1,"outputPrice":2,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""");
+        assertThat(mBackup.statusCode()).isEqualTo(200);
+        HttpResponse<String> mPrimary = admin("PUT", "/admin/models", """
+                {"name":"gpt-primary","inputPrice":100,"outputPrice":200,"cacheReadPrice":0,"cacheWritePrice":0,
+                 "aliases":[],"fallbackModels":["gpt-backup"]}""");
+        assertThat(mPrimary.statusCode()).isEqualTo(200);
+
+        Upstream broken = jsonUpstream(503, "{\"error\":{\"message\":\"primary overloaded\"}}");
+        Upstream healthy = jsonUpstream(200, """
+                {"id":"m2","object":"chat.completion","model":"gpt-backup",
+                 "choices":[{"index":0,"message":{"role":"assistant","content":"from backup"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500}}""");
+        channel("openai", broken, "k1", "gpt-primary", Map.of(), 10);
+        channel("openai", healthy, "k2", "gpt-backup", Map.of(), 10);
+
+        HttpResponse<String> res = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/chat/completions"))
+                        .header("Authorization", "Bearer " + KEY)
+                        .header("Content-Type", "application/json")
+                        .header("User-Agent", "claude-code/2.1.0")
+                        .POST(HttpRequest.BodyPublishers.ofString(
+                                "{\"model\":\"gpt-primary\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        assertThat(res.statusCode()).isEqualTo(200);
+        assertThat(res.headers().firstValue("x-fallback-model")).contains("gpt-backup");
+        assertThat(json.readTree(res.body()).at("/choices/0/message/content").asString()).isEqualTo("from backup");
+
+        RequestLog trace = log(res);
+        assertThat(trace.model()).isEqualTo("gpt-backup");
+        assertThat(trace.fallbackFromModel()).isEqualTo("gpt-primary");
+        assertThat(trace.fallbackReason()).isEqualTo("model_fallback");
+        assertThat(trace.clientApp()).isEqualTo("Claude Code");
+        assertThat(trace.attempts()).hasSize(2);
+        assertThat(trace.attempts().get(0).model()).isEqualTo("gpt-primary");
+        assertThat(trace.attempts().get(1).model()).isEqualTo("gpt-backup");
+        // 按 gpt-backup 计费：(1000 * 1 + 500 * 2) / 1_000_000 = $0.002000，而不是 gpt-primary 的 $0.20
+        assertThat(trace.cost()).isEqualByComparingTo("0.002");
+
+        // 按 clientApp 筛选 Trace 与统计维度分组均生效
+        HttpResponse<String> filteredLogs = admin("GET", "/admin/logs?clientApp=Claude+Code", null);
+        assertThat(filteredLogs.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(filteredLogs.body()).path("total").asLong()).isGreaterThanOrEqualTo(1);
+
+        HttpResponse<String> clientBreakdown = admin("GET", "/admin/stats/breakdown?hours=24&groupBy=client", null);
+        assertThat(clientBreakdown.statusCode()).isEqualTo(200);
+        assertThat(clientBreakdown.body()).contains("Claude Code");
+    }
+
+    @Test
+    void apiKeyGovernanceEnforcesAllowlistExpirationBudgetFallbackTpmAndExemptsFreeModels() throws Exception {
+        // 准备昂贵模型、预算降级模型、免费模型
+        assertThat(admin("PUT", "/admin/models", """
+                {"name":"m-free","inputPrice":0,"outputPrice":0,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""").statusCode()).isEqualTo(200);
+        assertThat(admin("PUT", "/admin/models", """
+                {"name":"m-cheap","inputPrice":1,"outputPrice":1,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""").statusCode()).isEqualTo(200);
+        assertThat(admin("PUT", "/admin/models", """
+                {"name":"m-pro","inputPrice":1000,"outputPrice":1000,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""").statusCode()).isEqualTo(200);
+
+        Upstream up = jsonUpstream(200, """
+                {"id":"m3","object":"chat.completion","model":"any",
+                 "choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":1000,"completion_tokens":1000,"total_tokens":2000}}""");
+        channel("openai", up, "k", "m-pro", Map.of(), 10);
+        channel("openai", up, "k", "m-cheap", Map.of(), 10);
+        channel("openai", up, "k", "m-free", Map.of(), 10);
+
+        // 1. 创建一个带模型白名单、$1 日预算 + 预算降级到 m-cheap + 3000 TPM 的 Key
+        HttpResponse<String> created = admin("POST", "/admin/users/" + userId + "/keys", """
+                {"name":"agent-key","tpmLimit":3000,"budgetUsd":1.0,"budgetPeriod":"daily",
+                 "budgetFallbackModel":"m-cheap","allowedModels":["m-pro","m-free"]}""");
+        assertThat(created.statusCode()).isEqualTo(200);
+        String agentKey = json.readTree(created.body()).path("key").asString();
+
+        // /v1/models 只返回白名单内模型
+        HttpResponse<String> modelsRes = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/models"))
+                        .header("Authorization", "Bearer " + agentKey).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(modelsRes.statusCode()).isEqualTo(200);
+        assertThat(modelsRes.body()).contains("m-pro").contains("m-free").doesNotContain("m-cheap");
+
+        // 访问白名单外模型返回 403
+        HttpResponse<String> forbidden = post("/v1/chat/completions",
+                "{\"model\":\"m-cheap\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "Authorization", "Bearer " + agentKey);
+        assertThat(forbidden.statusCode()).isEqualTo(403);
+
+        // 第 1 次调 m-pro 成功，产生 $2.00 费用（超出 $1.00 日预算）且记录 2000 tokens
+        HttpResponse<String> first = post("/v1/chat/completions",
+                "{\"model\":\"m-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "Authorization", "Bearer " + agentKey);
+        assertThat(first.statusCode()).isEqualTo(200);
+
+        // 第 2 次调 m-pro：预算已超限，自动触发 budget_fallback 降级到 m-cheap（且仍放行，同时记录 2000 tokens 累计到 4000 > 3000 TPM）
+        HttpResponse<String> second = post("/v1/chat/completions",
+                "{\"model\":\"m-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"hi2\"}]}",
+                "Authorization", "Bearer " + agentKey);
+        assertThat(second.statusCode()).isEqualTo(200);
+        assertThat(second.headers().firstValue("x-fallback-model")).contains("m-cheap");
+        RequestLog secondLog = log(second);
+        assertThat(secondLog.model()).isEqualTo("m-cheap");
+        assertThat(secondLog.fallbackFromModel()).isEqualTo("m-pro");
+        assertThat(secondLog.fallbackReason()).isEqualTo("budget_fallback");
+
+        // 第 3 次请求：已超过 3000 TPM，返回 429
+        HttpResponse<String> tpmBlocked = post("/v1/chat/completions",
+                "{\"model\":\"m-pro\",\"messages\":[{\"role\":\"user\",\"content\":\"hi3\"}]}",
+                "Authorization", "Bearer " + agentKey);
+        assertThat(tpmBlocked.statusCode()).isEqualTo(429);
+
+        // 2. 余额归零时，/v1/models 与免费模型 m-free 依然畅通（避免 LiteLLM 预算耗尽误杀）
+        UserEntity u = users.findById(userId).orElseThrow();
+        users.addBalance(userId, u.toAccount().balance().negate());
+        HttpResponse<String> freeOk = post("/v1/chat/completions",
+                "{\"model\":\"m-free\",\"messages\":[{\"role\":\"user\",\"content\":\"free\"}]}",
+                "Authorization", "Bearer " + KEY);
+        assertThat(freeOk.statusCode()).isEqualTo(200);
+        HttpResponse<String> modelsStillOk = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/models"))
+                        .header("Authorization", "Bearer " + KEY).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(modelsStillOk.statusCode()).isEqualTo(200);
+
+        // 3. 过期 Key 返回 401
+        HttpResponse<String> expiredCreated = admin("POST", "/admin/users/" + userId + "/keys", """
+                {"name":"expired-key","expiresAt":"2020-01-01T00:00:00Z"}""");
+        assertThat(expiredCreated.statusCode()).isEqualTo(200);
+        String expiredKey = json.readTree(expiredCreated.body()).path("key").asString();
+        HttpResponse<String> expiredRes = post("/v1/chat/completions",
+                "{\"model\":\"m-free\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "Authorization", "Bearer " + expiredKey);
+        assertThat(expiredRes.statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void traceRetentionSettingsAndManualCleanupWork() throws Exception {
+        HttpResponse<String> getRes = admin("GET", "/admin/logs/retention", null);
+        assertThat(getRes.statusCode()).isEqualTo(200);
+        JsonNode initial = json.readTree(getRes.body());
+        assertThat(initial.path("previewRetentionDays").asInt()).isEqualTo(7);
+        assertThat(initial.path("logRetentionDays").asInt()).isEqualTo(90);
+
+        // 校验非法策略：快照保留天数大于日志保留天数
+        HttpResponse<String> invalid = client.send(
+                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/admin/logs/retention"))
+                        .header("Authorization", "Bearer " + ADMIN)
+                        .header("Content-Type", "application/json")
+                        .PUT(HttpRequest.BodyPublishers.ofString(
+                                "{\"previewRetentionDays\":30,\"logRetentionDays\":7,\"autoCleanupEnabled\":true}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(invalid.statusCode()).isEqualTo(400);
+
+        HttpResponse<String> updated = admin("PUT", "/admin/logs/retention", """
+                {"previewRetentionDays":14,"logRetentionDays":60,"autoCleanupEnabled":false}""");
+        assertThat(updated.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(updated.body()).path("previewRetentionDays").asInt()).isEqualTo(14);
+        assertThat(json.readTree(updated.body()).path("autoCleanupEnabled").asBoolean()).isFalse();
+
+        HttpResponse<String> runRes = admin("POST", "/admin/logs/retention/run", "{}");
+        assertThat(runRes.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(runRes.body()).path("lastCleanupAt").asString()).isNotBlank();
+    }
+
+    @Test
+    void alertWebhooksCrudAndSignedTestDeliveryWork() throws Exception {
+        Upstream receiver = jsonUpstream(200, "{\"ok\":true}");
+        String createBody = """
+                {
+                  "name": "ops-hook",
+                  "provider": "generic",
+                  "url": "%s/alerts",
+                  "secret": "webhook-signing-secret",
+                  "events": ["channel_tripped", "channel_degraded", "user_low_balance"],
+                  "lowBalanceThreshold": 10.0,
+                  "cooldownSeconds": 60,
+                  "enabled": true
+                }""".formatted(receiver.url());
+        HttpResponse<String> created = admin("POST", "/admin/alerts/webhooks", createBody);
+        assertThat(created.statusCode()).isEqualTo(200);
+        JsonNode hook = json.readTree(created.body());
+        long id = hook.path("id").asLong();
+        assertThat(hook.path("hasSecret").asBoolean()).isTrue();
+        assertThat(created.body()).doesNotContain("webhook-signing-secret");
+
+        HttpResponse<String> testRes = admin("POST", "/admin/alerts/webhooks/" + id + "/test", "{}");
+        assertThat(testRes.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(testRes.body()).path("ok").asBoolean()).isTrue();
+        assertThat(receiver.bodies).hasSize(1);
+        assertThat(receiver.bodies.getFirst()).contains("测试告警通知连通性");
+        assertThat(receiver.headers.getFirst()).containsEntry("path", "/alerts");
+
+        HttpResponse<String> listRes = admin("GET", "/admin/alerts/webhooks", null);
+        assertThat(listRes.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(listRes.body()).get(0).path("lastStatus").asInt()).isEqualTo(200);
+
+        HttpResponse<String> deleted = admin("DELETE", "/admin/alerts/webhooks/" + id, null);
+        assertThat(deleted.statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void slowRoutingSettingsPersistAndExposeDegradedChannelHealth() throws Exception {
+        HttpResponse<String> getRes = admin("GET", "/admin/breaker/settings", null);
+        assertThat(getRes.statusCode()).isEqualTo(200);
+        JsonNode initial = json.readTree(getRes.body()).path("settings").path("slowRouting");
+        assertThat(initial.path("enabled").asBoolean()).isTrue();
+        assertThat(initial.path("ttftThresholdMs").asInt()).isEqualTo(5000);
+
+        HttpResponse<String> saved = admin("PUT", "/admin/breaker/settings", """
+                {
+                  "windowSize": 20, "minimumCalls": 10, "failureRateThreshold": 50,
+                  "openSeconds": 60, "halfOpenCalls": 1,
+                  "authFailure": {"enabled": true, "openSeconds": 600},
+                  "quotaExhausted": {"enabled": true, "openSeconds": 3600},
+                  "retryAfter": {"enabled": true, "openSeconds": 600},
+                  "slowRouting": {"enabled": true, "ttftThresholdMs": 600, "windowSize": 5, "minimumCalls": 2, "degradeSeconds": 60}
+                }""");
+        assertThat(saved.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(saved.body()).at("/settings/slowRouting/ttftThresholdMs").asInt()).isEqualTo(600);
+    }
 }

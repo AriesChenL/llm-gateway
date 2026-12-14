@@ -1,26 +1,31 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight } from '@phosphor-icons/vue'
+import { computed, ref } from 'vue'
+import { PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight, PhCode } from '@phosphor-icons/vue'
 import { copyText, fmtInt, fmtMs, fmtTime } from '../api'
 import { useLookups } from '../lookups'
 import StatusBadge from './StatusBadge.vue'
 import Money from './Money.vue'
+import CodeBlock from './CodeBlock.vue'
+import SmoothCollapse from './SmoothCollapse.vue'
 import { attemptStatusBadge, statusKind } from './status'
 
-export interface Attempt { channelId: number; status: number; error: string | null; ms: number }
+export interface Attempt { channelId: number; status: number; error: string | null; ms: number; model?: string | null }
 export interface Log {
   traceId: string; createdAt: string; userId: number; apiKeyId: number; model: string; requestedModel: string | null
   upstreamModel: string | null; stream: boolean; channelId: number | null; statusCode: number | null; error: string | null
   attempts: Attempt[]; ttftMs: number | null; durationMs: number
   inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number
+  systemHash?: string | null; prefixHash?: string | null; messageCount?: number | null; requestPreview?: string | null
+  fallbackFromModel?: string | null; fallbackReason?: string | null; clientApp?: string | null
 }
 
 /** 「加为筛选」能用的字段，和 Trace 页的筛选条件一一对应。 */
-export type FilterField = 'userId' | 'apiKeyId' | 'channelId' | 'model' | 'status'
+export type FilterField = 'userId' | 'apiKeyId' | 'channelId' | 'model' | 'status' | 'prefixHash' | 'clientApp'
 
 const props = defineProps<{ log: Log | null; hasPrev: boolean; hasNext: boolean }>()
 const emit = defineEmits<{ close: []; prev: []; next: []; filter: [field: FilterField, value: string] }>()
 const { lookups, userName, channelName, keyLabel } = useLookups()
+const previewOpen = ref(false)
 
 /** 渠道尝试按顺序发生，用累计耗时排成时间轴；被熔断跳过的尝试没有耗时。 */
 const timeline = computed(() => {
@@ -48,6 +53,35 @@ const errorSource = computed(() => {
 const keyPrefix = computed(() => lookups.keys.find((k) => k.id === props.log?.apiKeyId)?.keyPrefix)
 const link = computed(() => (props.log ? `${location.origin}/logs?traceId=${props.log.traceId}` : ''))
 const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
+const fallbackLabel = computed(() => {
+  if (!props.log?.fallbackFromModel) return null
+  return props.log.fallbackReason === 'budget_fallback' ? '预算降级' : '模型降级'
+})
+
+const hasPrefixDiagnostics = computed(() => {
+  const l = props.log
+  return l != null && (Boolean(l.prefixHash) || Boolean(l.systemHash) || l.messageCount != null || Boolean(l.requestPreview))
+})
+
+const cacheHitSummary = computed(() => {
+  const l = props.log
+  if (!l) return null
+  const totalIn = l.inputTokens + l.cacheReadTokens + l.cacheWriteTokens
+  if (totalIn <= 0) return null
+  if (l.cacheReadTokens <= 0) return { hit: false, label: '未命中缓存' }
+  const pct = (l.cacheReadTokens / totalIn) * 100
+  return { hit: true, label: `缓存命中 ${pct >= 10 ? pct.toFixed(1) : pct.toFixed(2)}%` }
+})
+
+const formattedPreview = computed(() => {
+  const raw = props.log?.requestPreview
+  if (!raw) return null
+  try {
+    return { text: JSON.stringify(JSON.parse(raw), null, 2), truncated: false, chars: raw.length }
+  } catch {
+    return { text: raw, truncated: raw.includes('... [truncated,'), chars: raw.length }
+  }
+})
 </script>
 
 <template>
@@ -60,7 +94,8 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
           <div class="title-line">
             <h2 class="mono">{{ log.model }}</h2>
             <StatusBadge v-if="log.stream" kind="info" :icon="PhLightning" label="流式" />
-            <StatusBadge v-if="failover" kind="warn" :icon="PhArrowsLeftRight" label="换渠道" />
+            <StatusBadge v-if="fallbackLabel" kind="warn" :icon="PhArrowsLeftRight" :label="fallbackLabel" />
+            <StatusBadge v-else-if="failover" kind="warn" :icon="PhArrowsLeftRight" label="换渠道" />
           </div>
           <p class="num">{{ fmtTime(log.createdAt) }} · 共 {{ log.attempts.length }} 次路由记录</p>
         </div>
@@ -97,8 +132,16 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
           <div>
             <dt>模型 · 上游名</dt>
             <dd class="mono">{{ log.model }}<span v-if="log.upstreamModel && log.upstreamModel !== log.model" class="sub"> → {{ log.upstreamModel }}</span></dd>
+            <p v-if="log.fallbackFromModel" class="note fallback-note">
+              由 <span class="mono">{{ log.fallbackFromModel }}</span> {{ fallbackLabel }}（按实际模型计费）
+            </p>
             <p v-if="log.requestedModel" class="note">请求名 <span class="mono">{{ log.requestedModel }}</span>（别名）</p>
             <button type="button" class="pin" @click="emit('filter', 'model', log.model)"><PhFunnel :size="12" />加为筛选</button>
+          </div>
+          <div v-if="log.clientApp">
+            <dt>客户端 / 工具</dt>
+            <dd>{{ log.clientApp }}</dd>
+            <button type="button" class="pin" @click="emit('filter', 'clientApp', log.clientApp)"><PhFunnel :size="12" />加为筛选</button>
           </div>
           <div>
             <dt>首字 / 总耗时</dt>
@@ -120,6 +163,80 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
           <div class="cost"><span>费用</span><b><Money :value="log.cost" /></b></div>
         </div>
 
+        <section v-if="hasPrefixDiagnostics" class="drawer-sec">
+          <div class="section-head">
+            <h3 class="section-title">缓存前缀诊断</h3>
+            <span v-if="cacheHitSummary" class="cache-pill num" :class="{ hit: cacheHitSummary.hit }">
+              {{ cacheHitSummary.label }}
+            </span>
+          </div>
+          <dl class="prefix-grid">
+            <div class="prefix-cell">
+              <dt>
+                <el-tooltip content="tools + system + 首条消息的 12 位 SHA-256 指纹；同一会话多轮请求应保持一致">
+                  <span>前缀指纹</span>
+                </el-tooltip>
+              </dt>
+              <dd>
+                <code class="mono">{{ log.prefixHash ?? '–' }}</code>
+                <button v-if="log.prefixHash" type="button" class="icon-copy" title="复制前缀指纹"
+                  @click="copyText(log.prefixHash, '已复制前缀指纹')">
+                  <PhCopy :size="12" />
+                </button>
+              </dd>
+              <button v-if="log.prefixHash" type="button" class="pin"
+                @click="emit('filter', 'prefixHash', log.prefixHash)">
+                <PhFunnel :size="12" />按前缀筛选
+              </button>
+            </div>
+            <div class="prefix-cell">
+              <dt>
+                <el-tooltip content="System 提示词指纹；若每轮变化说明存在动态时间或随机文本破坏缓存">
+                  <span>System 指纹</span>
+                </el-tooltip>
+              </dt>
+              <dd>
+                <code class="mono">{{ log.systemHash ?? '无 System' }}</code>
+                <button v-if="log.systemHash" type="button" class="icon-copy" title="复制 System 指纹"
+                  @click="copyText(log.systemHash, '已复制 System 指纹')">
+                  <PhCopy :size="12" />
+                </button>
+              </dd>
+            </div>
+            <div class="prefix-cell">
+              <dt>消息条数</dt>
+              <dd class="num">{{ log.messageCount == null ? '–' : `${fmtInt(log.messageCount)} 条` }}
+                <span v-if="log.messageCount != null" class="sub">含 system</span>
+              </dd>
+            </div>
+          </dl>
+
+          <div v-if="formattedPreview" class="preview-box">
+            <button type="button" class="preview-toggle" :aria-expanded="previewOpen" @click="previewOpen = !previewOpen">
+              <PhCode :size="14" />
+              <span class="preview-label">发往上游的请求快照</span>
+              <span class="preview-meta num">{{ fmtInt(formattedPreview.chars) }} 字符</span>
+              <span v-if="formattedPreview.truncated" class="trunc-tag">已截断</span>
+              <span class="preview-arrow">
+                <PhCaretUp v-if="previewOpen" :size="13" />
+                <PhCaretDown v-else :size="13" />
+              </span>
+            </button>
+            <SmoothCollapse :open="previewOpen">
+              <div class="preview-body">
+                <CodeBlock
+                  :code="formattedPreview.text"
+                  lang="json"
+                  compact
+                  filename="upstream-request.json"
+                  copy-label="复制快照"
+                  copied-toast="已复制上游请求快照"
+                />
+              </div>
+            </SmoothCollapse>
+          </div>
+        </section>
+
         <section class="drawer-sec">
           <div class="section-head">
             <h3 class="section-title">渠道尝试时间轴</h3>
@@ -130,6 +247,7 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
             <div class="attempt-head">
               <span class="idx num">#{{ a.index }}</span>
               <span class="name">{{ channelName(a.channelId) }}</span>
+              <span v-if="a.model" class="attempt-model mono">{{ a.model }}</span>
               <StatusBadge :kind="attemptBadge(a).kind" :label="attemptBadge(a).label" />
               <span class="ms num" :class="{ ok: a.status >= 200 && a.status < 300 }">
                 <template v-if="a.status === -1">0 ms · 未发起连接</template>
@@ -291,6 +409,17 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
   font-size: 12px;
   color: var(--text-tertiary);
 }
+.summary .fallback-note {
+  color: var(--warn-text);
+}
+.attempt-model {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  color: var(--text-secondary);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
 
 .pin {
   position: absolute;
@@ -347,6 +476,157 @@ const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
 .usage .cost {
   background: var(--surface-recessed);
   border-color: var(--border-default);
+}
+
+.cache-pill {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  color: var(--text-tertiary);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+}
+
+.cache-pill.hit {
+  color: var(--ok-text);
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+}
+
+.prefix-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.prefix-cell {
+  position: relative;
+  padding: 10px 12px;
+  background: var(--surface-card-nested);
+  transition: background-color 120ms var(--ease-quick);
+}
+
+.prefix-cell + .prefix-cell {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.prefix-cell:hover {
+  background: var(--surface-recessed);
+}
+
+.prefix-cell:hover .pin {
+  opacity: 1;
+}
+
+.prefix-cell dt {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-bottom: 4px;
+}
+
+.prefix-cell dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.prefix-cell dd code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prefix-cell .sub {
+  color: var(--text-tertiary);
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.icon-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+}
+
+.icon-copy:hover {
+  background: var(--surface-card);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+
+.preview-box {
+  margin-top: 10px;
+}
+
+.preview-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card-nested);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick), color 120ms var(--ease-quick);
+}
+
+.preview-toggle:hover {
+  background: var(--surface-recessed);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+.preview-label {
+  color: var(--text-primary);
+}
+
+.preview-meta {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.trunc-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+}
+
+.preview-arrow {
+  margin-left: auto;
+  display: inline-flex;
+  color: var(--text-tertiary);
+}
+
+.preview-body {
+  padding-top: 8px;
 }
 
 .drawer-sec + .drawer-sec {

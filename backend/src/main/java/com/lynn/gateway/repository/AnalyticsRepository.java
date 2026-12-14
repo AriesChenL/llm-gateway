@@ -13,8 +13,12 @@ import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Repository;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 看板和 Key 页用的聚合查询。用原生 SQL：要用 date_trunc、percentile_cont、filter 聚合和动态分组，
@@ -31,6 +35,8 @@ public class AnalyticsRepository {
             percentile_cont(0.5) within group (order by duration_ms),
             percentile_cont(0.95) within group (order by duration_ms),
             avg(ttft_ms)""";
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @PersistenceContext
     private EntityManager em;
@@ -89,13 +95,30 @@ public class AnalyticsRepository {
                 (BigDecimal) r[i + 6]);
     }
 
-    /** 全部 API Key，带所属用户、最近使用时间（走 api_key_id + created_at 索引）和近 24 小时用量。 */
+    /** 全部 API Key，带所属用户、治理策略、最近使用时间（走 api_key_id + created_at 索引）、近 24 小时用量及当前预算周期已用费用。 */
     public List<ApiKeyOverview> keys(Long userId, String search) {
         String like = search == null || search.isBlank() ? null : "%" + search.trim().toLowerCase() + "%";
         List<?> rows = em.createNativeQuery("""
-                        select k.id, k.name, k.key_prefix, k.enabled, k.rpm_limit, k.created_at, k.user_id, u.name,
+                        select k.id, k.name, k.key_prefix, k.enabled, k.rpm_limit, k.tpm_limit,
+                               k.budget_usd, k.budget_period, k.budget_fallback_model,
+                               cast(k.allowed_models as text), k.expires_at, k.created_at,
+                               k.user_id, u.name,
                                (select max(l.created_at) from request_logs l where l.api_key_id = k.id),
-                               coalesce(s.requests, 0), coalesce(s.cost, 0)
+                               coalesce(s.requests, 0), coalesce(s.cost, 0),
+                               case
+                                 when k.budget_usd is null then null
+                                 when coalesce(k.budget_period, 'monthly') = 'total' then
+                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id), 0)
+                                 when k.budget_period = 'daily' then
+                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id
+                                     and l.created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'), 0)
+                                 when k.budget_period = 'weekly' then
+                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id
+                                     and l.created_at >= date_trunc('week', now() at time zone 'UTC') at time zone 'UTC'), 0)
+                                 else
+                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id
+                                     and l.created_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'), 0)
+                               end
                         from api_keys k
                         join users u on u.id = k.user_id
                         left join (select api_key_id, count(*) requests, sum(cost) cost from request_logs
@@ -107,9 +130,32 @@ public class AnalyticsRepository {
                         order by k.id desc""")
                 .setParameter("userId", userId).setParameter("like", like)
                 .getResultList();
-        return rows.stream().map(r -> (Object[]) r).map(r -> new ApiKeyOverview(num(r[0]), (String) r[1],
-                (String) r[2], (Boolean) r[3], r[4] == null ? null : ((Number) r[4]).intValue(), time(r[5]),
-                num(r[6]), (String) r[7], time(r[8]), num(r[9]), (BigDecimal) r[10])).toList();
+        return rows.stream().map(r -> (Object[]) r).map(r -> new ApiKeyOverview(
+                num(r[0]), (String) r[1], (String) r[2], (Boolean) r[3],
+                intOrNull(r[4]), intOrNull(r[5]), (BigDecimal) r[6], (String) r[7], (String) r[8],
+                parseStringList((String) r[9]), time(r[10]), time(r[11]),
+                num(r[12]), (String) r[13], time(r[14]), num(r[15]), (BigDecimal) r[16], (BigDecimal) r[17]
+        )).toList();
+    }
+
+    private static Integer intOrNull(Object o) {
+        return o == null ? null : ((Number) o).intValue();
+    }
+
+    private static List<String> parseStringList(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) return List.of();
+        try {
+            JsonNode arr = JSON.readTree(rawJson);
+            if (!arr.isArray() || arr.isEmpty()) return List.of();
+            List<String> out = new ArrayList<>(arr.size());
+            for (JsonNode n : arr) {
+                String s = n.asString("");
+                if (!s.isEmpty()) out.add(s);
+            }
+            return List.copyOf(out);
+        } catch (JacksonException ignored) {
+            return List.of();
+        }
     }
 
     private static long num(Object o) {

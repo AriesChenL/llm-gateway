@@ -67,6 +67,7 @@ const groups = [
     { path: '/stats', label: '监控统计', icon: PhChartLineUp },
     { path: '/logs', label: '请求 Trace', icon: PhListMagnifyingGlass },
     { path: '/playground', label: '模型调试', icon: PhFlask },
+    { path: '/alerts', label: '告警通知', icon: PhBell },
   ] },
   { label: '路由', items: [
     { path: '/channels', label: '渠道', icon: PhTreeStructure, badge: true },

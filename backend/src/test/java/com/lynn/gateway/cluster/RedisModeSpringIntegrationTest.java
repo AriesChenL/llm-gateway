@@ -2,8 +2,12 @@ package com.lynn.gateway.cluster;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.lynn.gateway.alert.AlertCooldownStore;
+import com.lynn.gateway.alert.RedisAlertCooldownStore;
 import com.lynn.gateway.breaker.ChannelHealthBackend;
+import com.lynn.gateway.breaker.ChannelLatencyStore;
 import com.lynn.gateway.breaker.RedisChannelHealthBackend;
+import com.lynn.gateway.breaker.RedisChannelLatencyStore;
 import com.lynn.gateway.ratelimit.RateLimitStore;
 import com.lynn.gateway.ratelimit.RedisRateLimitStore;
 import java.net.URI;
@@ -63,6 +67,8 @@ class RedisModeSpringIntegrationTest {
     @LocalServerPort int port;
     @Autowired RateLimitStore rateLimitStore;
     @Autowired ChannelHealthBackend channelHealthBackend;
+    @Autowired ChannelLatencyStore channelLatencyStore;
+    @Autowired AlertCooldownStore alertCooldownStore;
     @Autowired ClusterBroadcaster clusterBroadcaster;
     @Autowired JsonMapper json;
 
@@ -70,6 +76,8 @@ class RedisModeSpringIntegrationTest {
     void wiresRedisBackendsAndReportsRedisHealthUp() throws Exception {
         assertThat(rateLimitStore).isInstanceOf(RedisRateLimitStore.class);
         assertThat(channelHealthBackend).isInstanceOf(RedisChannelHealthBackend.class);
+        assertThat(channelLatencyStore).isInstanceOf(RedisChannelLatencyStore.class);
+        assertThat(alertCooldownStore).isInstanceOf(RedisAlertCooldownStore.class);
         assertThat(clusterBroadcaster).isInstanceOf(RedisClusterBroadcaster.class);
 
         HttpResponse<String> res;

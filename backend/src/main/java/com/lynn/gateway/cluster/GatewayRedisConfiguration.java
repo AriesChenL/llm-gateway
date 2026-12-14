@@ -1,5 +1,6 @@
 package com.lynn.gateway.cluster;
 
+import com.lynn.gateway.alert.AlertDispatcher;
 import com.lynn.gateway.breaker.StoredBreakerSettings;
 import com.lynn.gateway.catalog.RelayCatalog;
 import java.net.URI;
@@ -22,7 +23,6 @@ import org.springframework.data.redis.connection.RedisPassword;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceClientConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
-import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
@@ -62,13 +62,14 @@ public class GatewayRedisConfiguration {
             RedisConnectionFactory factory,
             RedisClusterBroadcaster broadcaster,
             RelayCatalog catalog,
-            StoredBreakerSettings breakerSettings) {
+            StoredBreakerSettings breakerSettings,
+            AlertDispatcher alertDispatcher) {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         container.setConnectionFactory(factory);
         container.addMessageListener(
                 (Message message, byte[] _) -> handleClusterMessage(
                         new String(message.getBody(), StandardCharsets.UTF_8),
-                        broadcaster.instanceId(), catalog, breakerSettings),
+                        broadcaster.instanceId(), catalog, breakerSettings, alertDispatcher),
                 ChannelTopic.of(broadcaster.channel()));
         return container;
     }
@@ -77,7 +78,7 @@ public class GatewayRedisConfiguration {
     public HealthIndicator gatewayRedisHealthIndicator(StringRedisTemplate redis) {
         return () -> {
             try {
-                String pong = redis.execute((RedisCallback<String>) RedisConnectionCommands::ping);
+                String pong = redis.execute(RedisConnectionCommands::ping);
                 return "PONG".equalsIgnoreCase(pong)
                         ? Health.up().withDetail("ping", pong).build()
                         : Health.down().withDetail("ping", String.valueOf(pong)).build();
@@ -88,7 +89,8 @@ public class GatewayRedisConfiguration {
     }
 
     static void handleClusterMessage(String payload, String selfInstanceId,
-                                     RelayCatalog catalog, StoredBreakerSettings breakerSettings) {
+                                     RelayCatalog catalog, StoredBreakerSettings breakerSettings,
+                                     AlertDispatcher alertDispatcher) {
         int sep = payload.indexOf('|');
         if (sep <= 0 || sep >= payload.length() - 1) return;
         String sender = payload.substring(0, sep);
@@ -106,6 +108,9 @@ public class GatewayRedisConfiguration {
             if (event == ClusterEvent.BREAKER_SETTINGS) {
                 breakerSettings.reload();
                 log.debug("reloaded breaker settings from cluster event");
+            } else if (event == ClusterEvent.ALERT_WEBHOOKS) {
+                alertDispatcher.evictLocalCache();
+                log.debug("evicted local alert webhook cache from cluster event");
             } else {
                 event.catalogPart().ifPresent(part -> {
                     catalog.evictLocal(part);

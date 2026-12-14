@@ -46,6 +46,6 @@ public class StoredBreakerSettings implements BreakerSettingsSource {
     }
 
     private static BreakerSettings withRules(BreakerSettings s, List<BreakerSettings.CustomRule> custom) {
-        return new BreakerSettings(s.errorRate(), s.authFailure(), s.quotaExhausted(), s.retryAfter(), custom);
+        return new BreakerSettings(s.errorRate(), s.authFailure(), s.quotaExhausted(), s.retryAfter(), custom, s.slowRouting());
     }
 }

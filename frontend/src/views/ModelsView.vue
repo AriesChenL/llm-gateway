@@ -2,8 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
-import { PhPlus, PhInfo, PhWarning, PhMagnifyingGlass } from '@phosphor-icons/vue'
-import { api, type Model, type ModelUpsert } from '../api'
+import { PhPlus, PhInfo, PhWarning, PhMagnifyingGlass, PhSparkle } from '@phosphor-icons/vue'
+import { api, type Model, type ModelUpsert, type OfficialModelPrice, type OfficialPricingCatalog } from '../api'
 import { toast, confirmDanger } from '../notify'
 import { useLookups } from '../lookups'
 import { useClientPagination } from '../composables/useClientPagination'
@@ -17,11 +17,13 @@ import {
   hasAdvancedPricing,
   isCrossMidnight,
 } from '../utils/pricing'
+import { matchOfficialModel } from '../utils/officialPricing'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
 import ModelPricingEditor, { type PricingEditorData } from '../components/ModelPricingEditor.vue'
+import OfficialPricingDialog from '../components/OfficialPricingDialog.vue'
 
 type CatalogModel = Model
 
@@ -49,11 +51,29 @@ watch(search, resetPage)
 const dialog = ref(false)
 const saving = ref(false)
 const editing = ref(false)
+const officialDialog = ref(false)
+const officialCatalog = ref<OfficialPricingCatalog | null>(null)
+const loadingOfficial = ref(false)
+const quickOfficialPick = ref('')
 const formRef = ref<FormInstance>()
 const pricingEditorRef = ref<InstanceType<typeof ModelPricingEditor> | null>(null)
 const pendingEditorData = ref<PricingEditorData | null>(null)
 const pricingExpanded = ref(false)
 const form = ref(blank())
+
+const matchedOfficial = computed(() =>
+  matchOfficialModel(form.value.name, officialCatalog.value?.models ?? []),
+)
+
+const groupedOfficialModels = computed(() => {
+  const groups = new Map<string, OfficialModelPrice[]>()
+  for (const m of officialCatalog.value?.models ?? []) {
+    const list = groups.get(m.providerLabel) ?? []
+    list.push(m)
+    groups.set(m.providerLabel, list)
+  }
+  return [...groups.entries()].map(([label, items]) => ({ label, items }))
+})
 
 const dialogWidth = computed(() =>
   form.value.priced && pricingExpanded.value ? 'min(760px, calc(100vw - 32px))' : '560px',
@@ -67,8 +87,13 @@ watch(pricingEditorRef, (editor) => {
 })
 
 function blank() {
-  return { name: '', aliases: [] as string[], priced: true }
+  return { name: '', aliases: [] as string[], fallbackModels: [] as string[], priced: true }
 }
+
+const fallbackCandidates = computed(() => {
+  const cur = form.value.name.trim()
+  return rows.value.map((m) => m.name).filter((n) => n !== cur)
+})
 
 const rules: FormRules = {
   name: [{ required: true, message: '请填写对外模型名', trigger: 'blur' }],
@@ -83,13 +108,72 @@ async function load() {
   }
 }
 
+async function loadOfficialCatalog(force = false) {
+  if (!force && (officialCatalog.value || loadingOfficial.value)) return
+  loadingOfficial.value = true
+  try {
+    const path = force ? '/models/official-pricing?refresh=true' : '/models/official-pricing'
+    const res = await api<OfficialPricingCatalog>('GET', path)
+    officialCatalog.value = res
+    if (force) {
+      if (res.source === 'openrouter' && !res.notice) {
+        toast.success(`已从 OpenRouter 同步 ${res.models.length} 个模型最新标价`)
+      } else if (res.notice) {
+        toast.warning(res.notice)
+      }
+    }
+  } finally {
+    loadingOfficial.value = false
+  }
+}
+
 onMounted(async () => {
-  await load()
+  await Promise.all([load(), loadOfficialCatalog().catch(() => {})])
   if (route.query.action === 'new') {
     router.replace({ query: {} })
     openCreate()
   }
 })
+
+async function openOfficialDialog() {
+  officialDialog.value = true
+  await loadOfficialCatalog().catch(() => {})
+}
+
+async function onOfficialApplied() {
+  await Promise.all([load(), refreshLookups()])
+}
+
+function applyOfficialToForm(official: OfficialModelPrice, fillNameIfEmpty = false) {
+  if (!editing.value && fillNameIfEmpty && !form.value.name.trim()) {
+    form.value.name = official.name
+  }
+  if (!editing.value && official.aliases.length > 0) {
+    const merged = new Set(form.value.aliases)
+    for (const alias of official.aliases) {
+      if (alias !== form.value.name.trim()) merged.add(alias)
+    }
+    form.value.aliases = [...merged]
+  }
+  form.value.priced = true
+  const rules = official.pricingRules ? structuredClone(official.pricingRules) : null
+  pricingExpanded.value = hasAdvancedPricing(rules)
+  initEditor({
+    inputPrice: official.inputPrice,
+    outputPrice: official.outputPrice,
+    cacheReadPrice: official.cacheReadPrice,
+    cacheWritePrice: official.cacheWritePrice,
+    pricingRules: rules,
+  })
+  toast.success(`已填入 ${official.providerLabel}「${official.name}」官方价格`)
+}
+
+function onQuickOfficialPick(name: string) {
+  if (!name) return
+  const item = officialCatalog.value?.models.find((m) => m.name === name)
+  quickOfficialPick.value = ''
+  if (item) applyOfficialToForm(item, true)
+}
 
 function initEditor(data: PricingEditorData) {
   pendingEditorData.value = data
@@ -104,9 +188,11 @@ function initEditor(data: PricingEditorData) {
 function openCreate() {
   editing.value = false
   form.value = blank()
+  quickOfficialPick.value = ''
   pricingExpanded.value = false
   dialog.value = true
   formRef.value?.clearValidate()
+  loadOfficialCatalog().catch(() => {})
   initEditor({
     inputPrice: 0,
     outputPrice: 0,
@@ -119,10 +205,12 @@ function openCreate() {
 function openEdit(m: CatalogModel) {
   editing.value = true
   const isPriced = m.inputPrice != null || hasAdvancedPricing(m.pricingRules)
-  form.value = { name: m.name, aliases: [...m.aliases], priced: isPriced }
+  form.value = { name: m.name, aliases: [...m.aliases], fallbackModels: [...(m.fallbackModels ?? [])], priced: isPriced }
+  quickOfficialPick.value = ''
   pricingExpanded.value = hasAdvancedPricing(m.pricingRules)
   dialog.value = true
   formRef.value?.clearValidate()
+  loadOfficialCatalog().catch(() => {})
   initEditor({
     inputPrice: m.inputPrice,
     outputPrice: m.outputPrice,
@@ -138,6 +226,7 @@ async function save() {
   let payload: ModelUpsert = {
     name: f.name.trim(),
     aliases: f.aliases.map((a) => a.trim()).filter(Boolean),
+    fallbackModels: f.fallbackModels.map((m) => m.trim()).filter(Boolean),
     pricingRules: null,
   }
 
@@ -184,6 +273,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 <template>
   <section class="panel">
     <Teleport to="#page-actions" defer>
+      <el-button @click="openOfficialDialog"><PhSparkle :size="15" weight="fill" class="official-icon" />一键配置官方价格</el-button>
       <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新增模型</el-button>
     </Teleport>
 
@@ -204,8 +294,11 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="4" :rows="4" />
-    <EmptyState v-else-if="!rows.length" title="模型目录是空的" description="先添加一个对外模型（统一名），再到「渠道」里配置哪些上游提供它。">
-      <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新增模型</el-button>
+    <EmptyState v-else-if="!rows.length" title="模型目录是空的" description="先添加一个对外模型（统一名），或直接一键导入主流厂商官方模型价格。">
+      <div class="empty-actions">
+        <el-button type="primary" @click="openOfficialDialog"><PhSparkle :size="14" weight="fill" />一键配置官方价格</el-button>
+        <el-button @click="openCreate"><PhPlus :size="14" />手动新增模型</el-button>
+      </div>
     </EmptyState>
     <EmptyState v-else-if="!filtered.length" title="没有匹配的模型" description="调整搜索关键词后再试。">
       <el-button @click="search = ''">清空搜索</el-button>
@@ -214,11 +307,17 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
       :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
       @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
       <el-table-column column-key="name" label="对外模型 / 别名" :width="colWidth('name')" min-width="236">
-        <template #default="{ row }">
+        <template #default="{ row }: { row: CatalogModel }">
           <div class="name"><span class="mono model-name cell-ellipsis" :title="row.name">{{ row.name }}</span></div>
           <StatusBadge v-if="row.inputPrice == null && !hasAdvancedPricing(row.pricingRules)" kind="warn" label="未定价" class="unpriced" />
           <div v-if="row.aliases.length" class="aliases">
             <span class="lbl">别名</span><span v-for="a in row.aliases" :key="a" class="alias mono">{{ a }}</span>
+          </div>
+          <div v-if="row.fallbackModels?.length" class="aliases fallbacks">
+            <span class="lbl">降级</span>
+            <span v-for="(fb, idx) in row.fallbackModels" :key="fb" class="fb-item mono">
+              <span v-if="idx > 0" class="fb-arrow">→</span>{{ fb }}
+            </span>
           </div>
         </template>
       </el-table-column>
@@ -363,11 +462,52 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
             placeholder="输入别名按回车添加…" class="mono-input" style="width: 100%" aria-label="别名" />
           <div class="form-hint">请求传入任意别名时，网关将自动映射至该对外模型并记录原请求名</div>
         </el-form-item>
+        <el-form-item label="降级链">
+          <el-select v-model="form.fallbackModels" multiple filterable clearable :reserve-keyword="false"
+            placeholder="可选，按顺序选择跨模型降级目标…" class="mono-input" style="width: 100%" aria-label="跨模型降级链">
+            <el-option v-for="m in fallbackCandidates" :key="m" :value="m" :label="m" />
+          </el-select>
+          <div class="form-hint">当前模型所有渠道失败或熔断时按顺序自动降级，按实际执行模型计费并在响应头返回 x-fallback-model</div>
+        </el-form-item>
         <el-form-item label="启用定价" class="priced-switch-item">
           <el-switch v-model="form.priced" />
           <span class="switch-text">{{ form.priced ? '按每百万 Token（USD）计费，支持长度阶梯与分时峰谷' : '未定价的模型调用会被拒绝' }}</span>
         </el-form-item>
       </el-form>
+
+      <div v-if="officialCatalog?.models.length" class="official-helper-bar">
+        <div v-if="matchedOfficial" class="official-match">
+          <PhSparkle :size="14" weight="fill" class="official-icon" />
+          <span class="official-match-text">
+            已匹配 <strong>{{ matchedOfficial.providerLabel }}</strong> · <span class="mono">{{ matchedOfficial.name }}</span>
+            （入 {{ usd(matchedOfficial.inputPrice) }} / 出 {{ usd(matchedOfficial.outputPrice) }}）
+          </span>
+          <el-button size="small" type="primary" plain @click="applyOfficialToForm(matchedOfficial, false)">
+            一键填入官方价
+          </el-button>
+        </div>
+        <div v-else class="official-pick-row">
+          <span class="official-pick-label"><PhSparkle :size="13" weight="fill" class="official-icon" />快速套用官方模型价格</span>
+          <el-select
+            v-model="quickOfficialPick"
+            filterable
+            clearable
+            size="small"
+            placeholder="搜索官方模型（如 gpt-5 / claude-sonnet-4-5 / gemini-2.5-pro）…"
+            class="official-pick-select"
+            @change="onQuickOfficialPick"
+          >
+            <el-option-group v-for="g in groupedOfficialModels" :key="g.label" :label="g.label">
+              <el-option
+                v-for="item in g.items"
+                :key="item.name"
+                :label="`${item.name}（入 ${usd(item.inputPrice)} / 出 ${usd(item.outputPrice)}）`"
+                :value="item.name"
+              />
+            </el-option-group>
+          </el-select>
+        </div>
+      </div>
 
       <div v-show="form.priced" class="editor-divider">
         <ModelPricingEditor
@@ -381,15 +521,81 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
         <el-button type="primary" :loading="saving" @click="save">保存模型</el-button>
       </template>
     </el-dialog>
+
+    <OfficialPricingDialog
+      v-model="officialDialog"
+      :existing-models="rows"
+      :catalog="officialCatalog"
+      :loading-catalog="loadingOfficial"
+      @applied="onOfficialApplied"
+      @refresh="loadOfficialCatalog(true)"
+    />
   </section>
 </template>
 
 <style scoped>
 .w-search { width: 240px; }
+.official-icon { color: var(--accent); }
+.empty-actions { display: inline-flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.official-helper-bar {
+  margin: 4px 0 12px;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+}
+.official-match {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.official-match-text {
+  flex: 1;
+  min-width: 180px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.official-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.official-pick-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.official-pick-select {
+  flex: 1;
+  min-width: 220px;
+}
 .model-name {
   font-size: 14px;
   font-weight: 500;
   color: var(--text-primary);
+}
+.fallbacks {
+  margin-top: 4px;
+}
+.fb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+.fb-arrow {
+  color: var(--text-tertiary);
 }
 .unpriced { margin-top: 6px; }
 .aliases { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
@@ -483,7 +689,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
-.mono-input :deep(.el-input__inner), .mono-input :deep(.el-select__selected-item) { font-family: var(--font-mono); }
+.mono-input :deep(.el-input__inner), .mono-input :deep(.el-select__selected-item) { font-family: var(--font-mono), monospace; }
 </style>
 
 <style>
@@ -557,7 +763,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   text-align: left;
 }
 .pricing-rule-popover .pop-tier-head {
-  font-family: var(--font-sans);
+  font-family: var(--font-sans), sans-serif;
   font-size: 11px;
   font-weight: 500;
   color: var(--text-tertiary);

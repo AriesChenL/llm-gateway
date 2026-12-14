@@ -5,6 +5,7 @@ import com.lynn.gateway.domain.ApiKey;
 import com.lynn.gateway.domain.Attempt;
 import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.domain.Usage;
+import com.lynn.gateway.observability.TracePrefixSnapshot;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -37,6 +38,10 @@ public class RelayContext {
     private Integer statusCode;
     private String error;
     private Integer ttftMs;
+    private TracePrefixSnapshot prefixSnapshot;
+    private String fallbackFromModel;
+    private String fallbackReason;
+    private String clientApp;
 
     public RelayContext(ProtocolAdapter protocol, HttpServletRequest request, HttpServletResponse response) {
         this.protocol = protocol;
@@ -56,6 +61,28 @@ public class RelayContext {
     public boolean stream() { return stream; }
     public Quote quote() { return quote; }
     public Integer statusCode() { return statusCode; }
+    public Integer ttftMs() { return ttftMs; }
+    public TracePrefixSnapshot prefixSnapshot() { return prefixSnapshot; }
+    public String fallbackFromModel() { return fallbackFromModel; }
+    public String clientApp() { return clientApp; }
+
+    public void prefixSnapshot(TracePrefixSnapshot prefixSnapshot) {
+        this.prefixSnapshot = prefixSnapshot;
+    }
+
+    public void clientApp(String clientApp) {
+        this.clientApp = clientApp;
+    }
+
+    /** 跨模型降级或预算超限降级时切换实际执行模型，保留首次切换前的原始主模型名。 */
+    public void switchedModel(String targetModel, String reason) {
+        if (targetModel == null || targetModel.equals(this.model)) return;
+        if (this.fallbackFromModel == null) {
+            this.fallbackFromModel = this.model;
+        }
+        this.fallbackReason = reason;
+        this.model = targetModel;
+    }
 
     public void authenticated(ApiKey apiKey) { this.apiKey = apiKey; }
 
@@ -99,8 +126,11 @@ public class RelayContext {
     }
 
     public RequestLog toLog(BigDecimal cost) {
+        TracePrefixSnapshot snap = prefixSnapshot == null ? TracePrefixSnapshot.EMPTY : prefixSnapshot;
         return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), protocol.id(), model, requestedModel, stream, channelId,
                 upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, elapsedMs(),
-                usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost);
+                usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost,
+                snap.systemHash(), snap.prefixHash(), snap.messageCount(), snap.requestPreview(),
+                fallbackFromModel, fallbackReason, clientApp);
     }
 }

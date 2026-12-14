@@ -11,8 +11,11 @@ import com.lynn.gateway.entity.ModelEntity;
 import com.lynn.gateway.repository.ApiKeyRepository;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.EnableCaching;
@@ -36,6 +39,8 @@ public class RelayCatalog {
     static final String PRICES = "prices";
     static final String MODEL_RESOLUTION = "modelResolution";
     static final String MODEL_NAMES = "modelNames";
+    static final String MODEL_FALLBACKS = "modelFallbacks";
+    private static final int MAX_FALLBACK_CHAIN = 8;
 
     private final ApiKeyRepository keys;
     private final ChannelRepository channels;
@@ -81,6 +86,31 @@ public class RelayCatalog {
         return channels.findEnabledModelNames();
     }
 
+    /**
+     * 展开完整的有序候选模型链（含主模型自身，按广度优先去重展开并限制上限，避免环路）。
+     * 直接缓存展开结果，避免同类内自调用绕过 {@code @Cacheable} 代理。
+     */
+    @Cacheable(MODEL_FALLBACKS)
+    public List<String> resolveFallbackChain(String primaryModel) {
+        if (primaryModel == null || primaryModel.isBlank()) return List.of();
+        Set<String> chain = new LinkedHashSet<>();
+        chain.add(primaryModel);
+        List<String> queue = new ArrayList<>();
+        queue.add(primaryModel);
+        for (int i = 0; i < queue.size() && chain.size() < MAX_FALLBACK_CHAIN; i++) {
+            String cur = queue.get(i);
+            List<String> nexts = models.findById(cur).map(ModelEntity::getFallbackModels).orElse(List.of());
+            for (String next : nexts) {
+                if (next == null || next.isBlank()) continue;
+                if (chain.add(next)) {
+                    queue.add(next);
+                    if (chain.size() >= MAX_FALLBACK_CHAIN) break;
+                }
+            }
+        }
+        return List.copyOf(chain);
+    }
+
     /** 没有事务时（fallbackExecution）也照样清，保证修改一定生效，并向集群其他副本广播失效。 */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     void onChanged(CatalogChangedEvent event) {
@@ -100,6 +130,7 @@ public class RelayCatalog {
                 clear(PRICES);
                 clear(MODEL_RESOLUTION);
                 clear(MODEL_NAMES);
+                clear(MODEL_FALLBACKS);
             }
         }
     }

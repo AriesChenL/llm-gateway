@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
-import { PhX, PhMagnifyingGlass, PhArrowsLeftRight, PhArrowClockwise } from '@phosphor-icons/vue'
+import { PhX, PhMagnifyingGlass, PhArrowsLeftRight, PhArrowClockwise, PhBroom } from '@phosphor-icons/vue'
 import { api, fmtInt, fmtShortTime, fmtTime } from '../api'
 import { toast } from '../notify'
 import { useLookups } from '../lookups'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import TraceDrawer, { type FilterField, type Log } from '../components/TraceDrawer.vue'
+import TraceRetentionDialog from '../components/TraceRetentionDialog.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Money from '../components/Money.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -50,8 +51,9 @@ const { lookups, ensure, userName, channelName, keyLabel } = useLookups()
 /** 筛选条件；和地址栏的 query 一一对应，链接可以直接分享。 */
 const filter = reactive({
   traceId: '', range: '24h', custom: null as [Date, Date] | null,
-  model: '', userId: '', apiKeyId: '', channelId: '', status: '',
+  model: '', userId: '', apiKeyId: '', channelId: '', status: '', prefixHash: '', clientApp: '',
 })
+const retentionDialog = ref(false)
 const rows = ref<Log[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -70,6 +72,8 @@ function fromQuery(q: LocationQuery) {
   filter.apiKeyId = s('apiKeyId')
   filter.channelId = s('channelId')
   filter.status = s('status')
+  filter.prefixHash = s('prefixHash')
+  filter.clientApp = s('clientApp')
   const parsedPage = Number.parseInt(s('page'), 10)
   page.value = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
   const parsedSize = Number.parseInt(s('size'), 10)
@@ -85,7 +89,7 @@ function fromQuery(q: LocationQuery) {
 
 function toQuery() {
   const q: Record<string, string> = {}
-  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status'] as const) {
+  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp'] as const) {
     const v = filter[k].trim()
     if (v) q[k] = v
   }
@@ -103,7 +107,7 @@ function toQuery() {
 function apiParams() {
   const q = new URLSearchParams({ page: String(page.value), size: String(pageSize.value) })
   const query = toQuery()
-  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status']) if (query[k]) q.set(k, query[k])
+  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp']) if (query[k]) q.set(k, query[k])
   if (query.from) q.set('from', query.from)
   if (query.to) q.set('to', query.to)
   const preset = RANGES.find((r) => r.key === filter.range)
@@ -163,12 +167,12 @@ function onSizeChange(next: number) {
 }
 
 function clearFilters() {
-  Object.assign(filter, { traceId: '', range: '24h', custom: null, model: '', userId: '', apiKeyId: '', channelId: '', status: '' })
+  Object.assign(filter, { traceId: '', range: '24h', custom: null, model: '', userId: '', apiKeyId: '', channelId: '', status: '', prefixHash: '', clientApp: '' })
   apply()
 }
 
 const activeCount = computed(() =>
-  ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status'].filter((k) => filter[k as FilterField | 'traceId'])
+  ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp'].filter((k) => filter[k as FilterField | 'traceId'])
     .length + (filter.range !== '24h' ? 1 : 0))
 
 function addFilter(field: FilterField, value: string) {
@@ -215,6 +219,8 @@ const filterSummary = computed(() => {
   if (filter.apiKeyId) parts.push(`Key = ${keyLabel(+filter.apiKeyId)}`)
   if (filter.channelId) parts.push(`渠道 = ${channelName(+filter.channelId)}`)
   if (filter.status) parts.push(`状态 = ${STATUSES.find((x) => x.value === filter.status)?.label ?? filter.status}`)
+  if (filter.prefixHash.trim()) parts.push(`前缀 = ${filter.prefixHash.trim()}`)
+  if (filter.clientApp.trim()) parts.push(`客户端 = ${filter.clientApp.trim()}`)
   const range = RANGES.find((r) => r.key === filter.range)?.label
   return `${range}${parts.length ? '，' + parts.join('，') : ''}`
 })
@@ -226,6 +232,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
   <section class="panel logs">
     <Teleport to="#page-actions" defer>
       <el-button v-if="activeCount" link type="primary" @click="clearFilters"><PhX :size="14" />清空筛选（{{ activeCount }}）</el-button>
+      <el-button @click="retentionDialog = true"><PhBroom :size="15" />留存与清理</el-button>
       <el-button :loading="loading" @click="load()"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
       <el-tooltip content="每 10 秒自动刷新第 1 页（翻页或打开详情时暂停）">
         <button type="button" class="live" :class="{ on: live }" @click="live = !live">
@@ -265,6 +272,16 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
         <el-select v-model="filter.status" placeholder="全部状态" clearable class="w-sm" :class="{ 'filter-active': filter.status }" @change="apply">
           <el-option v-for="st in STATUSES" :key="st.value" :value="st.value" :label="st.label" />
         </el-select>
+        <button v-if="filter.prefixHash.trim()" type="button" class="prefix-chip mono" title="点击清除前缀指纹筛选"
+          @click="filter.prefixHash = ''; apply()">
+          <span>前缀 {{ filter.prefixHash.trim() }}</span>
+          <PhX :size="12" />
+        </button>
+        <button v-if="filter.clientApp.trim()" type="button" class="prefix-chip" title="点击清除客户端筛选"
+          @click="filter.clientApp = ''; apply()">
+          <span>客户端 {{ filter.clientApp.trim() }}</span>
+          <PhX :size="12" />
+        </button>
       </div>
     </div>
 
@@ -289,7 +306,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
         <template #default="{ row }">
           <div class="two-line">
             <span class="primary-line" :title="userName(row.userId)">{{ userName(row.userId) }}</span>
-            <small :title="keyLabel(row.apiKeyId)">{{ keyLabel(row.apiKeyId) }}</small>
+            <small :title="keyLabel(row.apiKeyId)">{{ keyLabel(row.apiKeyId) }}<template v-if="row.clientApp"> · {{ row.clientApp }}</template></small>
           </div>
         </template>
       </el-table-column>
@@ -297,7 +314,10 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
         <template #default="{ row }">
           <div class="two-line">
             <span class="mono mono-line" :title="row.model">{{ row.model }}</span>
-            <small v-if="row.requestedModel" :title="`请求名 ${row.requestedModel}`">请求名 <span class="mono">{{ row.requestedModel }}</span></small>
+            <small v-if="row.fallbackFromModel" :title="`由 ${row.fallbackFromModel} 降级`">
+              降级自 <span class="mono">{{ row.fallbackFromModel }}</span>
+            </small>
+            <small v-else-if="row.requestedModel" :title="`请求名 ${row.requestedModel}`">请求名 <span class="mono">{{ row.requestedModel }}</span></small>
           </div>
         </template>
       </el-table-column>
@@ -308,7 +328,9 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
         <template #default="{ row }">
           <div class="badges">
             <StatusBadge :kind="row.statusCode == null ? 'err' : statusKind(row.statusCode)" :label="row.statusCode ?? (row.error ? '中断' : '-')" />
-            <StatusBadge v-if="row.attempts.length > 1" kind="warn" :icon="PhArrowsLeftRight" label="换渠道" />
+            <StatusBadge v-if="row.fallbackFromModel" kind="warn" :icon="PhArrowsLeftRight"
+              :label="row.fallbackReason === 'budget_fallback' ? '预算降级' : '模型降级'" />
+            <StatusBadge v-else-if="row.attempts.length > 1" kind="warn" :icon="PhArrowsLeftRight" label="换渠道" />
           </div>
         </template>
       </el-table-column>
@@ -336,6 +358,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 
     <TraceDrawer :log="current" :has-prev="(selected ?? 0) > 0" :has-next="selected != null && selected < rows.length - 1"
       @close="selected = null" @prev="move(-1)" @next="move(1)" @filter="addFilter" />
+    <TraceRetentionDialog v-model="retentionDialog" @cleaned="load()" />
   </section>
 </template>
 
@@ -348,6 +371,25 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 .w-custom { width: 270px; }
 .w-md { width: 148px; }
 .w-sm { width: 116px; }
+.prefix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
+}
+.prefix-chip:hover {
+  background: var(--surface-card-nested);
+  border-color: var(--accent);
+}
 
 .two-line {
   display: flex;

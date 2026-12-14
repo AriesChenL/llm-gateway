@@ -12,8 +12,9 @@ import java.util.List;
  * <p>标准统一定价时，四个价格（美元 / 百万 token）要么都填、要么都不填（未定价，调用会被拒绝）；
  * 开启上下文长度阶梯时，第 1 档单价会自动同步落入四个基础单价列。
  *
- * @param pricingRules 可选进阶定价规则（上下文长度阶梯、分时峰谷）
- * @param aliases 客户端别名，调用方用别名请求时按这个模型处理
+ * @param pricingRules   可选进阶定价规则（上下文长度阶梯、分时峰谷）
+ * @param aliases        客户端别名，调用方用别名请求时按这个模型处理
+ * @param fallbackModels 可选跨模型降级链（按顺序尝试的对外模型名，当前模型所有渠道不可用或失败时依次降级）
  */
 public record ModelRequest(
         @NotBlank String name,
@@ -22,5 +23,12 @@ public record ModelRequest(
         @PositiveOrZero BigDecimal cacheReadPrice,
         @PositiveOrZero BigDecimal cacheWritePrice,
         PricingRules pricingRules,
-        List<String> aliases) {
+        List<String> aliases,
+        List<String> fallbackModels) {
+
+    public ModelRequest(String name, BigDecimal inputPrice, BigDecimal outputPrice,
+                        BigDecimal cacheReadPrice, BigDecimal cacheWritePrice,
+                        PricingRules pricingRules, List<String> aliases) {
+        this(name, inputPrice, outputPrice, cacheReadPrice, cacheWritePrice, pricingRules, aliases, null);
+    }
 }

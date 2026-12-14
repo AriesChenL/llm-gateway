@@ -2,6 +2,7 @@ package com.lynn.gateway.cluster;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.lynn.gateway.alert.RedisAlertCooldownStore;
 import com.lynn.gateway.breaker.BreakerProperties;
 import com.lynn.gateway.breaker.BreakerRule;
 import com.lynn.gateway.breaker.BreakerSettings;
@@ -9,6 +10,7 @@ import com.lynn.gateway.breaker.CallHistory;
 import com.lynn.gateway.breaker.CallOutcome;
 import com.lynn.gateway.breaker.ChannelHealth;
 import com.lynn.gateway.breaker.RedisChannelHealthBackend;
+import com.lynn.gateway.breaker.RedisChannelLatencyStore;
 import com.lynn.gateway.breaker.Trip;
 import com.lynn.gateway.domain.ApiKey;
 import com.lynn.gateway.ratelimit.KeyRateLimiter;
@@ -279,5 +281,58 @@ class RedisClusterIntegrationTest {
             container.stop();
             container.destroy();
         }
+    }
+
+    @Test
+    void tpmRateLimitLatencyDegradationAndAlertCooldownShareAcrossInstances() {
+        // 1. 跨实例 TPM 限流共享
+        RedisRateLimitStore rlA = new RedisRateLimitStore(redisTemplate, redisProps);
+        RedisRateLimitStore rlB = new RedisRateLimitStore(redisTemplate, redisProps);
+        assertThat(rlA.checkTpm(201, 1000)).isEmpty();
+        rlA.recordTokens(201, 1000, 600);
+        assertThat(rlB.checkTpm(201, 1000)).isEmpty();
+        rlB.recordTokens(201, 1000, 500);
+        assertThat(rlA.checkTpm(201, 1000)).isPresent();
+        assertThat(rlB.checkTpm(201, 1000)).isPresent();
+        // 调高上限后立即放行
+        assertThat(rlA.checkTpm(201, 5000)).isEmpty();
+
+        // 2. 跨实例慢渠道 TTFT 软降级、滞后恢复与手动重置
+        RedisChannelLatencyStore latA = new RedisChannelLatencyStore(redisTemplate, redisProps);
+        RedisChannelLatencyStore latB = new RedisChannelLatencyStore(redisTemplate, redisProps);
+        BreakerSettings.SlowRouting cfg = new BreakerSettings.SlowRouting(true, 3000, 4, 3, Duration.ofMinutes(2));
+
+        assertThat(latA.record(55, 3500, cfg).newlyDegraded()).isFalse();
+        assertThat(latB.record(55, 4200, cfg).newlyDegraded()).isFalse();
+        var third = latA.record(55, 5000, cfg);
+        assertThat(third.newlyDegraded()).isTrue();
+        assertThat(third.p90TtftMs()).isEqualTo(5000);
+        // 节点 B 立即感知到软降级与 P90
+        assertThat(latB.isDegraded(55, cfg)).isTrue();
+        assertThat(latB.snapshot(55, cfg).degraded()).isTrue();
+        assertThat(latB.snapshot(55, cfg).p90TtftMs()).isEqualTo(5000);
+
+        // 连续快响应拉低 P90 至阈值 80%（2400ms）以下，提前自动恢复
+        latA.record(55, 500, cfg);
+        latB.record(55, 600, cfg);
+        latA.record(55, 700, cfg);
+        latB.record(55, 800, cfg);
+        assertThat(latA.isDegraded(55, cfg)).isFalse();
+        assertThat(latB.isDegraded(55, cfg)).isFalse();
+
+        // 再次降权后，节点 A 手动 reset，节点 B 立即恢复
+        latA.record(56, 4000, cfg);
+        latB.record(56, 4500, cfg);
+        latA.record(56, 5000, cfg);
+        assertThat(latB.isDegraded(56, cfg)).isTrue();
+        latA.reset(56);
+        assertThat(latB.isDegraded(56, cfg)).isFalse();
+
+        // 3. 跨实例告警防刷屏互斥
+        RedisAlertCooldownStore cdA = new RedisAlertCooldownStore(redisTemplate, redisProps);
+        RedisAlertCooldownStore cdB = new RedisAlertCooldownStore(redisTemplate, redisProps);
+        assertThat(cdA.tryAcquire("1:channel_tripped:channel:55", 60)).isTrue();
+        assertThat(cdB.tryAcquire("1:channel_tripped:channel:55", 60)).isFalse();
+        assertThat(cdB.tryAcquire("1:channel_tripped:channel:56", 60)).isTrue();
     }
 }

@@ -8,16 +8,20 @@ import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.domain.ApiKeyOverview;
 import com.lynn.gateway.domain.ApiKeySummary;
+import com.lynn.gateway.domain.BudgetPeriod;
 import com.lynn.gateway.domain.UserSummary;
 import com.lynn.gateway.entity.ApiKeyEntity;
 import com.lynn.gateway.entity.UserEntity;
 import com.lynn.gateway.repository.AnalyticsRepository;
 import com.lynn.gateway.repository.ApiKeyRepository;
+import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.repository.UserRepository;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -31,13 +35,15 @@ public class UserAdminService {
 
     private final UserRepository users;
     private final ApiKeyRepository keys;
+    private final ModelRepository models;
     private final ApplicationEventPublisher events;
     private final AnalyticsRepository analytics;
 
-    public UserAdminService(UserRepository users, ApiKeyRepository keys, ApplicationEventPublisher events,
-                            AnalyticsRepository analytics) {
+    public UserAdminService(UserRepository users, ApiKeyRepository keys, ModelRepository models,
+                            ApplicationEventPublisher events, AnalyticsRepository analytics) {
         this.users = users;
         this.keys = keys;
+        this.models = models;
         this.events = events;
         this.analytics = analytics;
     }
@@ -86,18 +92,21 @@ public class UserAdminService {
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
         String key = "sk-" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-        ApiKeyEntity saved = keys.save(new ApiKeyEntity(userId, Hashing.sha256Hex(key),
-                key.substring(0, KEY_PREFIX_LENGTH), req.name(), req.rpmLimit()));
+        ApiKeyEntity entity = new ApiKeyEntity(userId, Hashing.sha256Hex(key),
+                key.substring(0, KEY_PREFIX_LENGTH), req.name(), req.rpmLimit());
+        applyGovernance(entity, req);
+        ApiKeyEntity saved = keys.save(entity);
         // 新 Key 之前不可能被查过，但「查不到」也会缓存，保险起见一起清
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
         return new CreatedKeyResponse(saved.getId(), key);
     }
 
-    /** 修改备注、每分钟上限，以及启用 / 停用；提交后清掉 Key 缓存，下一个请求就按新配置。 */
+    /** 修改备注、限流、预算、白名单、过期时间以及启用 / 停用；提交后清掉 Key 缓存，下一个请求即生效。 */
     @Transactional
     public void updateKey(long keyId, ApiKeyRequest req) {
         ApiKeyEntity key = keys.findById(keyId).orElseThrow(() -> GatewayException.notFound("key " + keyId + " not found"));
         key.configure(req.name(), req.rpmLimit());
+        applyGovernance(key, req);
         if (Boolean.TRUE.equals(req.enabled())) key.enable();
         if (Boolean.FALSE.equals(req.enabled())) key.disable();
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
@@ -107,6 +116,24 @@ public class UserAdminService {
     public void disableKey(long keyId) {
         keys.findById(keyId).ifPresent(ApiKeyEntity::disable);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
+    }
+
+    private void applyGovernance(ApiKeyEntity entity, ApiKeyRequest req) {
+        BudgetPeriod period = req.budgetUsd() == null ? null : BudgetPeriod.fromCode(req.budgetPeriod());
+        String fallbackModel = req.budgetFallbackModel() == null ? null : req.budgetFallbackModel().trim();
+        if (fallbackModel != null && fallbackModel.isEmpty()) fallbackModel = null;
+        if (fallbackModel != null && !models.existsById(fallbackModel)) {
+            throw GatewayException.badRequest("budgetFallbackModel does not exist in catalog: " + fallbackModel);
+        }
+        Set<String> allowed = new LinkedHashSet<>();
+        if (req.allowedModels() != null) {
+            for (String raw : req.allowedModels()) {
+                if (raw == null) continue;
+                String m = raw.trim();
+                if (!m.isEmpty()) allowed.add(m);
+            }
+        }
+        entity.configureGovernance(req.tpmLimit(), req.budgetUsd(), period, fallbackModel, allowed, req.expiresAt());
     }
 
     private UserEntity find(long id) {

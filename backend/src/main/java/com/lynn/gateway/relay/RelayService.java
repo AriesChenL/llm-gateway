@@ -2,8 +2,11 @@ package com.lynn.gateway.relay;
 
 import com.lynn.gateway.billing.BillingService;
 import com.lynn.gateway.common.GatewayException;
+import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.observability.GatewayMetrics;
+import com.lynn.gateway.observability.TraceDiagnostics;
 import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.ratelimit.KeyRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -25,12 +28,17 @@ public class RelayService {
     private final List<RelayFilter> filters;
     private final BillingService billing;
     private final GatewayMetrics metrics;
+    private final TraceDiagnostics traceDiagnostics;
+    private final KeyRateLimiter rateLimiter;
 
     /** Spring 注入的过滤器已按 {@code @Order} 排好序。 */
-    public RelayService(List<RelayFilter> filters, BillingService billing, GatewayMetrics metrics) {
+    public RelayService(List<RelayFilter> filters, BillingService billing, GatewayMetrics metrics,
+                        TraceDiagnostics traceDiagnostics, KeyRateLimiter rateLimiter) {
         this.filters = filters;
         this.billing = billing;
         this.metrics = metrics;
+        this.traceDiagnostics = traceDiagnostics;
+        this.rateLimiter = rateLimiter;
     }
 
     public void handle(ProtocolAdapter protocol, HttpServletRequest req, HttpServletResponse res) throws IOException {
@@ -52,9 +60,19 @@ public class RelayService {
     }
 
     private void settle(RelayContext ctx) {
+        if (ctx.prefixSnapshot() == null && ctx.body() != null) {
+            ctx.prefixSnapshot(traceDiagnostics.captureBody(ctx.protocol(), ctx.body()));
+        }
+        Usage u = ctx.usage();
+        long totalTokens = Math.max(0, u.input) + Math.max(0, u.output)
+                + Math.max(0, u.cacheRead) + Math.max(0, u.cacheWrite);
+        if (totalTokens > 0) {
+            rateLimiter.recordTokens(ctx.apiKey(), totalTokens);
+        }
         BigDecimal cost = ctx.quote() == null ? BigDecimal.ZERO : billing.cost(ctx.quote(), ctx.usage(), ctx.startedAt());
         try {
             billing.settle(ctx.toLog(cost));
+            billing.checkPostSettleAlerts(ctx.apiKey(), cost, ctx.startedAt());
         } catch (RuntimeException e) {
             log.error("failed to settle trace {}, cost {} not charged", ctx.traceId(), cost, e);
         }

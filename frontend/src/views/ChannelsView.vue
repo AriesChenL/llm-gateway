@@ -5,7 +5,7 @@ import {
   PhFlask, PhPlus, PhInfo, PhArrowRight, PhArrowClockwise, PhShieldWarning, PhCheckCircle, PhXCircle, PhWarning, PhGlobe,
   PhDotsThree, PhMagnifyingGlass, PhTrash,
 } from '@phosphor-icons/vue'
-import { api, type Channel } from '../api'
+import { api, fmtInt, type Channel } from '../api'
 import { formatProxyHostPort } from '../constants/channelTemplates'
 import { getProtocolBadgeLabel, protocolBadgeStyle } from '../constants/protocols'
 import { toast, confirmDanger } from '../notify'
@@ -19,10 +19,11 @@ import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
 import ChannelFormDialog from '../components/ChannelFormDialog.vue'
 
-/** 渠道的熔断状态，见后端 ChannelHealthStatus。 */
+/** 渠道的熔断与软降级状态，见后端 ChannelHealthStatus。 */
 interface Health {
   channelId: number; state: 'CLOSED' | 'OPEN' | 'HALF_OPEN'; failureRate: number; recentCalls: number
   openUntil: string | null; reason: string | null
+  degraded?: boolean; p90TtftMs?: number | null; degradedUntil?: string | null
 }
 
 const route = useRoute()
@@ -78,7 +79,7 @@ const STATE = {
   HALF_OPEN: { kind: 'warn', label: '试探中', icon: PhArrowClockwise },
 } as const
 
-function eta(until: string | null) {
+function eta(until: string | null | undefined) {
   if (!until) return null
   const s = Math.round((new Date(until).getTime() - Date.now()) / 1000)
   if (s <= 0) return '下一个请求时'
@@ -140,6 +141,7 @@ async function onChannelSaved() {
 
 interface TestResult { ok: boolean; status: number; latencyMs: number; model: string; upstreamModel: string; message: string }
 const testing = ref<Channel | null>(null)
+const testingHealth = computed(() => (testing.value ? health.value[testing.value.id] ?? null : null))
 const testModel = ref('')
 const testRunning = ref(false)
 const testResult = ref<TestResult | null>(null)
@@ -167,7 +169,7 @@ async function resetAfterTest() {
   testing.value = null
 }
 
-const isBroken = (c: Channel) => Boolean(health.value[c.id] && health.value[c.id].state !== 'CLOSED')
+const isBroken = (c: Channel) => Boolean(health.value[c.id] && (health.value[c.id].state !== 'CLOSED' || health.value[c.id].degraded))
 const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
 </script>
 
@@ -239,7 +241,7 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
       <el-table-column column-key="weight" prop="weight" label="权重" :width="colWidth('weight')" min-width="72" align="right" header-align="right">
         <template #default="{ row }"><span class="num">{{ row.weight }}</span></template>
       </el-table-column>
-      <el-table-column column-key="health" label="熔断状态" :width="colWidth('health')" min-width="118">
+      <el-table-column column-key="health" label="健康状态" :width="colWidth('health')" min-width="138">
         <template #default="{ row }">
           <template v-if="health[row.id]">
             <el-popover v-if="health[row.id].state !== 'CLOSED'" placement="bottom-end" :width="280" trigger="hover">
@@ -253,7 +255,18 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
                 <p v-if="eta(health[row.id].openUntil)">预计恢复：<b class="num">{{ eta(health[row.id].openUntil) }}</b> 自动进入试探</p>
               </div>
             </el-popover>
+            <el-popover v-else-if="health[row.id].degraded" placement="bottom-end" :width="280" trigger="hover">
+              <template #reference>
+                <span><StatusBadge kind="warn" label="响应偏慢" :icon="PhWarning" /></span>
+              </template>
+              <div class="breaker-pop">
+                <p class="t"><PhWarning :size="14" />软降级降权中 · 优先走健康渠道</p>
+                <p v-if="health[row.id].p90TtftMs != null">近期 P90 首字耗时：<b class="num">{{ fmtInt(health[row.id].p90TtftMs!) }} ms</b></p>
+                <p v-if="eta(health[row.id].degradedUntil)">预计恢复：<b class="num">{{ eta(health[row.id].degradedUntil!) }}</b></p>
+              </div>
+            </el-popover>
             <StatusBadge v-else kind="ok" label="正常" />
+            <div v-if="health[row.id].p90TtftMs != null" class="sub num">P90 {{ fmtInt(health[row.id].p90TtftMs!) }} ms</div>
             <div v-if="health[row.id].failureRate >= 0" class="sub num">错误率 {{ health[row.id].failureRate.toFixed(1) }}%</div>
           </template>
         </template>
@@ -307,8 +320,8 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
       <template #header>
         <div class="test-title">
           <span class="el-dialog__title">测试渠道「{{ testing?.name }}」</span>
-          <StatusBadge v-if="testing && health[testing.id] && health[testing.id].state !== 'CLOSED'"
-            :kind="STATE[health[testing.id].state].kind" :label="STATE[health[testing.id].state].label" :icon="STATE[health[testing.id].state].icon" />
+          <StatusBadge v-if="testingHealth && testingHealth.state !== 'CLOSED'"
+            :kind="STATE[testingHealth.state].kind" :label="STATE[testingHealth.state].label" :icon="STATE[testingHealth.state].icon" />
         </div>
       </template>
       <p class="desc">使用该渠道当前配置向上游发送一条 ping 请求，验证 Key 与网络连通性。测试不计费、不记入 Trace，也不影响熔断统计。</p>
@@ -328,7 +341,7 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
         <div class="meta">发送的上游模型名：<b class="mono">{{ testResult.upstreamModel }}</b></div>
         <pre class="mono">{{ testResult.message || '（空响应）' }}</pre>
       </div>
-      <div v-if="testResult?.ok && testing && health[testing.id]?.state !== 'CLOSED'" class="restore-bar">
+      <div v-if="testResult?.ok && testingHealth && testingHealth.state !== 'CLOSED'" class="restore-bar">
         <span><PhWarning :size="15" />该渠道目前仍在熔断状态，测试已通过可立即恢复路由</span>
         <button type="button" class="op-btn warn" @click="resetAfterTest">现在恢复</button>
       </div>
@@ -409,7 +422,7 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
 .mono-input :deep(.el-input__inner),
 .mono-input :deep(.el-select__selected-item),
 :deep(.mono-input .el-input__inner) {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
 }
 
 .test-title { display: flex; align-items: center; gap: 8px; }

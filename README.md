@@ -8,19 +8,22 @@
   - 对外暴露 OpenAI `POST /v1/chat/completions`、OpenAI Responses `POST /v1/responses`、Anthropic `POST /v1/messages` 以及 `GET /v1/models`，支持流式与非流式、工具调用与多模态图片输入。
   - 上游支持 6 种原生厂商协议：`openai`、`openai_responses`、`anthropic`、`gemini`、`deepseek`、`glm`。
   - **同协议零损耗直通，跨协议统一 IR 双向适配**：入口与渠道协议一致时原样透传（保留缓存标记与扩展字段）；跨协议时通过统一 IR + 各厂商官方 Java SDK（OpenAI / Anthropic / Google GenAI / ZAI）自动转换。
-- **统一模型目录**：后台维护对外模型目录与别名（参照 LiteLLM 的 `model_name` / `model_group_alias`）。各渠道对同一模型叫法不同没关系，在渠道里配置对应的上游模型名即可参与同一模型组的负载均衡和失败切换。
+- **统一模型目录与跨模型降级链**：后台维护对外模型目录、别名与有序降级链（`fallbackModels`），并支持一键同步 OpenRouter 官方标价。当主模型的所有可用渠道均失败或熔断时，自动按序尝试备选模型，按实际执行模型计费并在响应头返回 `x-fallback-model`。
 - **渠道管理与独立代理**：每个渠道可配置提供哪些对外模型（支持从上游拉取模型列表）、优先级、权重、启用状态以及渠道级 HTTP / HTTPS / SOCKS5 代理。上游 Key 与代理凭据均经 AES-GCM 加密落库，后台不回显。
-- **缓存友好的路由**：基于加权 Rendezvous Hashing，同一个会话尽量命中同一个渠道，提高上游 Prompt Cache 命中率；不同会话按权重分散。
-- **自动切换与可视化熔断**：上游连不上、超时、返回 `401/403/429/5xx` 或命中熔断规则时自动切换下一个渠道；其他 `4xx` 原样返回给调用方。熔断参数、内置规则和自定义规则均可在后台「熔断策略」页热修改，保存后立即生效。
-- **限流**：按 API Key 配置每分钟请求上限（`rpmLimit`，留空不限），超限返回 `429` 并带 `Retry-After`，修改上限后立即生效。
-- **灵活定价与计费**：支持基础四类 token 单价（输入、输出、缓存读、缓存写），并可选配置**上下文长度阶梯价**（整段 / 超额累进）与**分时峰谷规则**（倍率折扣 / 覆盖单价，支持时区与跨午夜时段），最终乘以用户倍率。余额不足或模型未定价时直接拒绝，不发往上游。
-- **多实例扩展（可选 Redis）**：配置 `REDIS_URL`（或 `gateway.redis.enabled=true`）后自动启用分布式模式——多副本共享 API Key 限流计数、共享渠道熔断状态/半开试探名额/调用历史，并通过 Redis Pub/Sub 实时广播缓存失效与熔断配置重载。未配置 Redis 时自动回退单机内存实现，零侵入本地开发。
+- **缓存友好的路由与软降级感知**：基于加权 Rendezvous Hashing，同一个会话尽量命中同一个渠道提高 Prompt Cache 命中率；内置 **TTFT 慢渠道自动降权（软降级感知路由）**，实时统计各渠道 P90 首字耗时，响应偏慢时自动排在健康快渠道之后（无备选时仍可兜底），回落至阈值 80% 以下提前恢复。
+- **自动切换与可视化熔断**：上游连不上、超时、返回 `401/403/429/5xx` 或命中熔断规则时自动切换下一个渠道；其他 `4xx` 原样返回给调用方。熔断参数、软降级参数、内置规则和自定义规则均可在后台「熔断策略」页热修改，保存后立即生效。
+- **API Key 细粒度治理**：按 API Key 支持 RPM 与 TPM 双维度滑动窗口限流、周期预算（日/周/月/总计）与超限自动降级模型（`budgetFallbackModel`）、模型白名单、自动过期时间，以及客户端来源自动识别（Claude Code / Cursor / Codex CLI / Cherry Studio 等）。
+- **灵活定价与计费**：支持基础四类 token 单价（输入、输出、缓存读、缓存写），全零单价的免费模型自动豁免余额与预算拦截；可选配置**上下文长度阶梯价**（整段 / 超额累进）与**分时峰谷规则**（倍率折扣 / 覆盖单价，支持时区与跨午夜时段），最终乘以用户倍率。
+- **内置 Webhook 告警通知**：原生支持飞书交互卡片（含官方 HMAC 签名）、企业微信 Markdown、Slack、Discord 与自定义签名 JSON Webhook；覆盖渠道熔断/恢复、慢渠道降权、Key 预算 80%/100% 预警与用户低余额告警，通过虚拟线程 + 并发背压异步投递，内置防刷屏冷却去重。
+- **Trace 前缀诊断与两级自动留存**：记录 Prompt Cache 前缀指纹（`systemHash`/`prefixHash`）与脱敏上游请求快照，支持按前缀哈希筛选排查缓存失效；内置两级留存自动清理（先清快照大文本、再分批删除历史行，PostgreSQL Advisory Lock 保障多实例互斥）。
+- **多实例扩展（可选 Redis）**：配置 `REDIS_URL`（或 `gateway.redis.enabled=true`）后自动启用分布式模式——多副本共享 API Key RPM/TPM 限流、共享渠道熔断与半开试探名额、共享软降级 TTFT 窗口与降权状态、共享告警防刷屏冷却，并通过 Redis Pub/Sub 实时广播目录缓存、告警通道与熔断配置失效。未配置 Redis 时自动回退单机内存实现，零侵入本地开发。
 - **生产可运维性**：内置 Spring Boot Actuator（`/actuator/health`、`liveness`、`readiness`）与 Prometheus 指标（`/actuator/prometheus`，含请求数、耗时、token 用量），支持优雅停机，并提供完整的 Docker / Nginx / Compose 生产编排与 GitHub Actions CI。
-- **管理后台（Vue 3）**：扁平白卡风格，支持浅色 / 深色主题切换与跟随系统，提供 9 个业务页面与 `⌘K` / `Ctrl+K` 命令面板：
-  - **监控统计**：请求数、错误率、缓存命中率、费用指标卡，趋势图与 Top 排行，点击即可下钻筛选好的 Trace。
-  - **请求 Trace**：多维筛选（条件写入 URL 可分享）、侧滑详情抽屉、渠道尝试时间轴、键盘 `↑↓` / `j/k` 切换、实时自动刷新。
+- **管理后台（Vue 3）**：扁平白卡风格，支持浅色 / 深色主题切换与跟随系统，提供 10 个业务页面与 `⌘K` / `Ctrl+K` 命令面板：
+  - **监控统计**：请求数、错误率、缓存命中率、费用指标卡，趋势图与 2×2 Top 排行（模型 / 渠道 / 用户 / 客户端工具），点击即可下钻筛选好的 Trace。
+  - **请求 Trace**：多维筛选（含 `prefixHash` 与客户端筛选，条件写入 URL 可分享）、侧滑详情抽屉、缓存前缀诊断与脱敏请求快照、两级留存清理弹窗、渠道尝试时间轴、键盘 `↑↓` / `j/k` 切换。
   - **模型调试（Playground）**：多轮对话测试各入口协议与指定渠道，实时观测 SSE 原始帧、路由链路、TTFT/总耗时与 Prompt Caching 命中。
-  - **渠道 / 模型 / 熔断策略 / API Key / 用户**：含渠道一键连通性测试、手动恢复熔断、定价规则可视化试算器、用户充值/冲正。
+  - **告警通知**：管理飞书/企微/Slack/Discord/自定义 Webhook 通道、签名密钥、订阅事件、冷却时长与一键测试推送。
+  - **渠道 / 模型 / 熔断策略 / API Key / 用户**：含渠道一键连通性测试、实时 P90 TTFT 与软降级恢复、OpenRouter 官方标价一键同步、定价规则试算器、Key 预算与模型白名单配置。
   - **接入指南**：自动生成 curl / Python / Node.js 与 Claude Code / Codex CLI / Cursor / Cherry Studio 配置片段。
 
 ## 目录结构
@@ -41,12 +44,13 @@ compose.yaml        完整生产栈编排：PostgreSQL + Redis + Backend + Front
 | `protocol` | 协议适配器与统一 IR（`protocol/ir`）：OpenAI Chat、OpenAI Responses、Anthropic、Gemini、DeepSeek、GLM | 新协议加 `ProtocolAdapter` 实现 |
 | `upstream` | OkHttp 4.12 直连/代理客户端、流空闲超时守卫，以及 `upstream/sdk` 厂商官方 SDK 执行器 | 新厂商 SDK 加 `VendorSdkExecutor` |
 | `routing` | 渠道尝试顺序（默认 `AffinityChannelSelector`） | 换路由策略实现 `ChannelSelector` |
-| `breaker` | 渠道熔断（单机 Resilience4j / 多实例 Redis Lua）与可插拔 `BreakerRule` | 新规则加 `BreakerRule` Bean |
-| `ratelimit` | API Key 限流（单机 Resilience4j / 多实例 Redis Lua） | 自定义后端实现 `RateLimitStore` |
+| `breaker` | 渠道熔断（`ChannelHealthBackend`）、TTFT 软降级感知（`ChannelLatencyStore`）与可插拔 `BreakerRule` | 新规则加 `BreakerRule` Bean；自定义存储实现对应 Store |
+| `alert` | Webhook 告警派发、策略化消息格式化、防刷屏冷却（`AlertCooldownStore`） | 新渠道加 `AlertChannelFormatter` Bean |
+| `ratelimit` | API Key RPM / TPM 双维限流（单机 / 多实例 Redis Lua） | 自定义后端实现 `RateLimitStore` |
 | `cluster` | 可选 Redis 连接、Pub/Sub 集群失效广播与 Redis 健康检查 | |
-| `billing` | 余额检查、标准/阶梯/分时计价引擎（`PricingCalculator`）、事务结算 | 换计价方式实现 `PricingPolicy` |
-| `catalog` | 转发热路径数据（Key、渠道、价格、模型别名）Caffeine 缓存 + 提交后失效与广播 | |
-| `observability` | Prometheus / Micrometer 网关指标采集（`GatewayMetrics`） | |
+| `billing` | 余额与周期预算检查、标准/阶梯/分时计价引擎（`PricingCalculator`）、事务结算 | 换计价方式实现 `PricingPolicy` |
+| `catalog` | 转发热路径数据（Key、渠道、价格、模型别名、降级链）Caffeine 缓存 + 提交后失效与广播 | |
+| `observability` | Prometheus / Micrometer 指标（`GatewayMetrics`）、缓存前缀诊断与客户端来源识别 | |
 | `admin` | 管理接口、Playground 调试与统计查询 | |
 | `entity` / `repository` / `domain` / `security` | JPA 实体、Spring Data 仓库、领域模型、管理员鉴权与字段加密 | |
 
@@ -126,10 +130,11 @@ curl http://localhost:8080/v1/messages \
 
 通过配置 `REDIS_URL`（例如 `redis://redis:6379` 或 `rediss://:password@host:6379/0`）即可水平扩展多个 `backend` 实例：
 
-- **分布式限流**：`RedisRateLimitStore` 通过 Lua 原子脚本在 Redis 中维护每分钟固定窗口计数，修改 `rpmLimit` 后全集群立即生效。
-- **共享渠道熔断**：`RedisChannelHealthBackend` 将熔断状态（`CLOSED` / `OPEN` / `HALF_OPEN`）、截止时间、错误率滑动窗口、调用历史与半开试探名额存储在 Redis 中（统一使用 Redis 服务端时钟，避免节点时钟漂移）；任一实例触发熔断或管理员手动恢复后，所有副本立即同步。
-- **跨实例缓存失效广播**：管理员修改 API Key、渠道、模型目录或熔断策略后，通过 Redis Pub/Sub（`<prefix>:events`）即时通知其他副本失效本地 Caffeine 缓存或重载熔断配置（同时保留 30 秒 TTL/定时重载作为兜底）。
-- **容错降级**：默认开启 `gateway.redis.fail-open=true`，当 Redis 短暂抖动时自动降级到本机内存限流/熔断，避免阻塞线上流量；`/actuator/health/readiness` 会自动纳入 `gatewayRedis` 健康检查。
+- **分布式限流**：`RedisRateLimitStore` 通过 Lua 原子脚本在 Redis 中维护每分钟 RPM 与 TPM 固定窗口计数，修改上限后全集群立即生效。
+- **共享渠道熔断与软降级**：`RedisChannelHealthBackend` 与 `RedisChannelLatencyStore` 将熔断状态（`CLOSED` / `OPEN` / `HALF_OPEN`）、错误率滑动窗口、调用历史、半开试探名额以及 P90 TTFT 慢渠道降权窗口存储在 Redis 中（统一使用 Redis 服务端时钟，避免节点时钟漂移）；任一实例触发熔断、慢降权或管理员手动恢复后，所有副本立即同步。
+- **跨实例告警防刷屏与清理互斥**：`RedisAlertCooldownStore` 通过 `SET NX EX` 在集群内原子去重告警，避免多副本重复推送；`TraceRetentionService` 使用 PostgreSQL Advisory Lock 保证定时留存清理在多实例下互斥执行。
+- **跨实例缓存失效广播**：管理员修改 API Key、渠道、模型目录、熔断策略或告警通道后，通过 Redis Pub/Sub（`<prefix>:events`）即时通知其他副本失效本地缓存或重载配置（同时保留 30 秒 TTL 作为兜底）。
+- **容错降级**：默认开启 `gateway.redis.fail-open=true`，当 Redis 短暂抖动时自动降级到本机内存限流/熔断/软降级/冷却，避免阻塞线上流量；`/actuator/health/readiness` 会自动纳入 `gatewayRedis` 健康检查。
 
 ## 关键行为说明
 

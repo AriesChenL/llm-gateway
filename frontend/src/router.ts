@@ -7,6 +7,7 @@ import ModelsView from './views/ModelsView.vue'
 import BreakerView from './views/BreakerView.vue'
 import KeysView from './views/KeysView.vue'
 import UsersView from './views/UsersView.vue'
+import AlertsView from './views/AlertsView.vue'
 import GuideView from './views/GuideView.vue'
 
 declare module 'vue-router' {
@@ -26,6 +27,7 @@ const router = createRouter({
     { path: '/stats', component: loadStats, meta: { title: '监控统计', subtitle: '按渠道和模型看请求量、错误、耗时和缓存命中' } },
     { path: '/logs', component: LogsView, meta: { title: '请求 Trace', subtitle: '每个请求的渠道尝试、耗时、用量和费用' } },
     { path: '/playground', component: PlaygroundView, meta: { title: '模型调试', subtitle: '多轮对话调试模型 · 实时观测请求响应、路由渠道与 Prompt Caching 命中' } },
+    { path: '/alerts', component: AlertsView, meta: { title: '告警通知', subtitle: '配置飞书、企业微信、Slack、Discord 或自定义 Webhook，及时推送熔断、慢渠道与预算告警' } },
     { path: '/channels', component: ChannelsView, meta: { title: '渠道', subtitle: '上游账号、模型映射、路由优先级和熔断状态' } },
     { path: '/models', component: ModelsView, meta: { title: '模型', subtitle: '对外统一的模型名、别名、价格，以及各渠道上游的叫法' } },
     { path: '/breaker', component: BreakerView, meta: { title: '熔断策略', subtitle: '渠道出错时什么情况下暂停使用、暂停多久，保存后立即生效' } },
@@ -40,7 +42,7 @@ router.beforeEach((to) => {
 })
 
 setUnauthorizedHandler(() => {
-  router.push('/login')
+  void router.push('/login')
 })
 
 // 登录后在浏览器空闲时预加载监控统计页（含 ECharts），切回看板时秒开

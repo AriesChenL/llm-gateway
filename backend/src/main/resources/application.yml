@@ -21,7 +21,7 @@ spring:
       ddl-auto: none
     open-in-view: false
   cache:
-    cache-names: apiKeys,channels,prices,modelNames,modelResolution
+    cache-names: apiKeys,channels,prices,modelNames,modelResolution,modelFallbacks
     # 后台修改会立即清缓存；30 秒过期只是多实例部署时的兜底
     caffeine:
       spec: maximumSize=10000,expireAfterWrite=30s
@@ -53,3 +53,7 @@ gateway:
     key-prefix: ${GATEWAY_REDIS_PREFIX:llmgw}
     command-timeout: ${GATEWAY_REDIS_TIMEOUT:2s}
     fail-open: ${GATEWAY_REDIS_FAIL_OPEN:true}
+  # Trace 前缀指纹与发往上游请求快照配置（用于排查 Prompt Cache 命中/失效）
+  trace:
+    store-request-preview: ${GATEWAY_TRACE_STORE_REQUEST_PREVIEW:true}
+    max-preview-chars: ${GATEWAY_TRACE_MAX_PREVIEW_CHARS:16384}

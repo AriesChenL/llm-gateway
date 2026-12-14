@@ -5,7 +5,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import {
   PhArrowRight, PhCopy, PhPlus, PhMagnifyingGlass, PhCheckCircle, PhShieldWarning, PhDotsThree, PhProhibit, PhCheck,
 } from '@phosphor-icons/vue'
-import { api, copyText, fmtAgo, fmtInt, fmtTime } from '../api'
+import { api, copyText, fmtAgo, fmtInt, fmtTime, fmtUsd, type BudgetPeriod } from '../api'
 import { toast, confirmDanger } from '../notify'
 import { useLookups } from '../lookups'
 import { useClientPagination } from '../composables/useClientPagination'
@@ -24,8 +24,38 @@ import {
 } from '../utils/guideSnippets'
 
 interface KeyRow {
-  id: number; name: string | null; keyPrefix: string; keySuffix?: string | null; enabled: boolean; rpmLimit: number | null; createdAt: string
+  id: number; name: string | null; keyPrefix: string; keySuffix?: string | null; enabled: boolean
+  rpmLimit: number | null; tpmLimit: number | null
+  budgetUsd: number | null; budgetPeriod: BudgetPeriod | null; budgetFallbackModel: string | null
+  allowedModels: string[]; expiresAt: string | null; createdAt: string
   userId: number; userName: string; lastUsedAt: string | null; requests24h: number; cost24h: number
+  periodCost: number | null
+}
+
+const BUDGET_PERIODS: readonly { value: BudgetPeriod; label: string; short: string }[] = [
+  { value: 'daily', label: '每日（UTC 零点重置）', short: '今日' },
+  { value: 'weekly', label: '每周（周一零点重置）', short: '本周' },
+  { value: 'monthly', label: '每月（1 号零点重置）', short: '本月' },
+  { value: 'total', label: '累计总预算（不重置）', short: '累计' },
+]
+
+function periodLabel(p: BudgetPeriod | null | undefined): string {
+  return BUDGET_PERIODS.find((x) => x.value === (p ?? 'monthly'))?.short ?? '本月'
+}
+
+function isExpired(k: KeyRow): boolean {
+  return !!k.expiresAt && new Date(k.expiresAt).getTime() <= Date.now()
+}
+
+function budgetRatio(k: KeyRow): number {
+  if (!k.budgetUsd || k.budgetUsd <= 0) return 0
+  return Math.min(100, Math.round((Number(k.periodCost ?? 0) / Number(k.budgetUsd)) * 100))
+}
+
+function fmtTpm(v: number): string {
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(v % 1_000_000 === 0 ? 0 : 1)}M`
+  if (v >= 1_000) return `${(v / 1_000).toFixed(v % 1_000 === 0 ? 0 : 1)}k`
+  return String(v)
 }
 
 const route = useRoute()
@@ -42,8 +72,24 @@ const dialog = ref(false)
 const saving = ref(false)
 const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
-const form = ref({ userId: '', name: '', limited: false, rpmLimit: 60 })
+const form = ref({
+  userId: '',
+  name: '',
+  limited: false,
+  rpmLimit: 60,
+  tpmLimited: false,
+  tpmLimit: 100000,
+  budgetEnabled: false,
+  budgetUsd: 10,
+  budgetPeriod: 'monthly' as BudgetPeriod,
+  budgetFallbackModel: '',
+  allowedModels: [] as string[],
+  expiresAt: null as Date | null,
+})
 const created = ref<{ key: string; userId: string; name: string; rpmLimit: number | null } | null>(null)
+function copyCreatedKey() {
+  if (created.value) copyText(created.value.key, '已复制密钥')
+}
 const quickTab = ref<QuickKeySnippetId>('curl')
 const QUICK_TABS: readonly { id: QuickKeySnippetId; label: string }[] = [
   { id: 'curl', label: 'curl' },
@@ -72,6 +118,10 @@ const rules: FormRules = {
   userId: [{ required: true, message: '请选择这个密钥属于哪个用户', trigger: 'change' }],
   rpmLimit: [{ validator: (_: unknown, v: number, cb: (e?: Error) => void) =>
     (!form.value.limited || (Number.isInteger(v) && v > 0) ? cb() : cb(new Error('请输入大于 0 的整数，或关闭限流开关设为「不限」'))), trigger: 'blur' }],
+  tpmLimit: [{ validator: (_: unknown, v: number, cb: (e?: Error) => void) =>
+    (!form.value.tpmLimited || (Number.isInteger(v) && v > 0) ? cb() : cb(new Error('请输入大于 0 的整数'))), trigger: 'blur' }],
+  budgetUsd: [{ validator: (_: unknown, v: number, cb: (e?: Error) => void) =>
+    (!form.value.budgetEnabled || (Number.isFinite(v) && v > 0) ? cb() : cb(new Error('请输入大于 0 的美元金额'))), trigger: 'blur' }],
 }
 
 async function load() {
@@ -99,14 +149,40 @@ function onUserChange() {
 
 function openCreate() {
   editingId.value = null
-  form.value = { userId: userId.value || (lookups.users[0] ? String(lookups.users[0].id) : ''), name: '', limited: false, rpmLimit: 60 }
+  form.value = {
+    userId: userId.value || (lookups.users[0] ? String(lookups.users[0].id) : ''),
+    name: '',
+    limited: false,
+    rpmLimit: 60,
+    tpmLimited: false,
+    tpmLimit: 100000,
+    budgetEnabled: false,
+    budgetUsd: 10,
+    budgetPeriod: 'monthly',
+    budgetFallbackModel: '',
+    allowedModels: [],
+    expiresAt: null,
+  }
   dialog.value = true
   formRef.value?.clearValidate()
 }
 
 function openEdit(k: KeyRow) {
   editingId.value = k.id
-  form.value = { userId: String(k.userId), name: k.name ?? '', limited: k.rpmLimit != null, rpmLimit: k.rpmLimit ?? 60 }
+  form.value = {
+    userId: String(k.userId),
+    name: k.name ?? '',
+    limited: k.rpmLimit != null,
+    rpmLimit: k.rpmLimit ?? 60,
+    tpmLimited: k.tpmLimit != null,
+    tpmLimit: k.tpmLimit ?? 100000,
+    budgetEnabled: k.budgetUsd != null,
+    budgetUsd: k.budgetUsd != null ? Number(k.budgetUsd) : 10,
+    budgetPeriod: (k.budgetPeriod ?? 'monthly') as BudgetPeriod,
+    budgetFallbackModel: k.budgetFallbackModel ?? '',
+    allowedModels: [...(k.allowedModels ?? [])],
+    expiresAt: k.expiresAt ? new Date(k.expiresAt) : null,
+  }
   dialog.value = true
   formRef.value?.clearValidate()
 }
@@ -114,7 +190,16 @@ function openEdit(k: KeyRow) {
 async function save() {
   if (!(await formRef.value?.validate().catch(() => false))) return
   const f = form.value
-  const body = { name: f.name.trim() || null, rpmLimit: f.limited ? f.rpmLimit : null }
+  const body = {
+    name: f.name.trim() || null,
+    rpmLimit: f.limited ? f.rpmLimit : null,
+    tpmLimit: f.tpmLimited ? f.tpmLimit : null,
+    budgetUsd: f.budgetEnabled ? f.budgetUsd : null,
+    budgetPeriod: f.budgetEnabled ? f.budgetPeriod : null,
+    budgetFallbackModel: f.budgetEnabled && f.budgetFallbackModel ? f.budgetFallbackModel : null,
+    allowedModels: f.allowedModels,
+    expiresAt: f.expiresAt ? f.expiresAt.toISOString() : null,
+  }
   saving.value = true
   try {
     if (editingId.value == null) {
@@ -140,7 +225,17 @@ async function disable(k: KeyRow) {
 }
 
 async function enable(k: KeyRow) {
-  await api('PUT', `/keys/${k.id}`, { name: k.name, rpmLimit: k.rpmLimit, enabled: true })
+  await api('PUT', `/keys/${k.id}`, {
+    name: k.name,
+    rpmLimit: k.rpmLimit,
+    tpmLimit: k.tpmLimit,
+    budgetUsd: k.budgetUsd,
+    budgetPeriod: k.budgetPeriod,
+    budgetFallbackModel: k.budgetFallbackModel,
+    allowedModels: k.allowedModels,
+    expiresAt: k.expiresAt,
+    enabled: true,
+  })
   toast.success(`密钥 ${k.keyPrefix}… 已重新启用`)
   await load()
 }
@@ -213,11 +308,38 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       <el-table-column column-key="userName" prop="userName" label="所属用户" :width="colWidth('userName')" min-width="180" show-overflow-tooltip>
         <template #default="{ row }"><span class="cell-ellipsis">{{ row.userName }}</span></template>
       </el-table-column>
-      <el-table-column column-key="rpmLimit" label="每分钟上限" :width="colWidth('rpmLimit')" min-width="116" align="right" header-align="right">
-        <template #default="{ row }"><span v-if="row.rpmLimit != null" class="num nowrap">{{ row.rpmLimit }} / 分</span><span v-else class="muted nowrap">不限</span></template>
+      <el-table-column column-key="rpmLimit" label="限流 / 预算 / 白名单" :width="colWidth('rpmLimit')" min-width="230">
+        <template #default="{ row }">
+          <div class="gov-cell">
+            <div class="gov-tags">
+              <span v-if="row.rpmLimit != null" class="gov-tag num">{{ row.rpmLimit }} RPM</span>
+              <span v-if="row.tpmLimit != null" class="gov-tag num">{{ fmtTpm(row.tpmLimit) }} TPM</span>
+              <el-tooltip v-if="row.allowedModels?.length" :content="`仅允许访问：${row.allowedModels.join(', ')}`">
+                <span class="gov-tag accent">限 {{ row.allowedModels.length }} 模型</span>
+              </el-tooltip>
+              <span v-if="row.rpmLimit == null && row.tpmLimit == null && !row.allowedModels?.length && row.budgetUsd == null" class="muted">不限</span>
+            </div>
+            <div v-if="row.budgetUsd != null" class="budget-mini">
+              <div class="budget-line num">
+                <span>{{ periodLabel(row.budgetPeriod) }} {{ fmtUsd(row.periodCost ?? 0) }} / {{ fmtUsd(row.budgetUsd) }}</span>
+                <span v-if="row.budgetFallbackModel" class="fb-mini mono" :title="`预算用尽自动降级到 ${row.budgetFallbackModel}`">→ {{ row.budgetFallbackModel }}</span>
+              </div>
+              <div class="budget-track">
+                <i :class="{ warn: budgetRatio(row) >= 80 && budgetRatio(row) < 100, over: budgetRatio(row) >= 100 }"
+                  :style="{ width: budgetRatio(row) + '%' }" />
+              </div>
+            </div>
+          </div>
+        </template>
       </el-table-column>
-      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="104">
-        <template #default="{ row }"><StatusBadge :kind="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '启用' : '已停用'" /></template>
+      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="116">
+        <template #default="{ row }">
+          <el-tooltip v-if="row.expiresAt" :content="`过期时间：${fmtTime(row.expiresAt)}`">
+            <StatusBadge :kind="!row.enabled ? 'neutral' : isExpired(row) ? 'err' : 'ok'"
+              :label="!row.enabled ? '已停用' : isExpired(row) ? '已过期' : '启用'" />
+          </el-tooltip>
+          <StatusBadge v-else :kind="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '启用' : '已停用'" />
+        </template>
       </el-table-column>
       <el-table-column column-key="lastUsedAt" label="最近使用" :width="colWidth('lastUsedAt')" min-width="112">
         <template #default="{ row }">
@@ -260,23 +382,59 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       :loading="loading"
     />
 
-    <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新建密钥' : '编辑密钥'" width="460px">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" @submit.prevent>
+    <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新建密钥' : '编辑密钥'" width="540px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="104px" @submit.prevent>
         <el-form-item label="用户" prop="userId">
           <el-select v-model="form.userId" filterable :disabled="editingId != null" placeholder="选择用户" style="width: 100%">
             <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
           </el-select>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="form.name" placeholder="可选，比如用在哪台机器" />
+          <el-input v-model="form.name" placeholder="可选，比如 Claude Code / CI 专用" />
         </el-form-item>
-        <el-form-item label="限制请求数">
+        <el-form-item label="RPM 限流">
           <el-switch v-model="form.limited" />
-          <span class="switch-text">{{ form.limited ? '超过上限返回 429' : '不限' }}</span>
+          <template v-if="form.limited">
+            <el-input-number v-model="form.rpmLimit" :min="1" :step="10" style="margin-left: 10px" />
+            <span class="switch-text">次 / 分钟</span>
+          </template>
+          <span v-else class="switch-text">不限</span>
         </el-form-item>
-        <el-form-item v-if="form.limited" label="每分钟上限" prop="rpmLimit">
-          <el-input-number v-model="form.rpmLimit" :min="1" :step="10" />
-          <span class="switch-text">次 / 分钟</span>
+        <el-form-item label="TPM 限流" prop="tpmLimit">
+          <el-switch v-model="form.tpmLimited" />
+          <template v-if="form.tpmLimited">
+            <el-input-number v-model="form.tpmLimit" :min="100" :step="10000" style="margin-left: 10px" />
+            <span class="switch-text">Tokens / 分钟</span>
+          </template>
+          <span v-else class="switch-text">不限</span>
+        </el-form-item>
+        <el-form-item label="周期预算" prop="budgetUsd">
+          <el-switch v-model="form.budgetEnabled" />
+          <span class="switch-text">{{ form.budgetEnabled ? '免费模型与 /v1/models 始终豁免拦截' : '不限（仅受所属用户余额限制）' }}</span>
+        </el-form-item>
+        <template v-if="form.budgetEnabled">
+          <el-form-item label="预算上限" prop="budgetUsd">
+            <div class="budget-inputs">
+              <el-input-number v-model="form.budgetUsd" :min="0.01" :precision="2" :step="5" />
+              <span class="unit">USD</span>
+              <el-select v-model="form.budgetPeriod" style="flex: 1">
+                <el-option v-for="p in BUDGET_PERIODS" :key="p.value" :value="p.value" :label="p.label" />
+              </el-select>
+            </div>
+          </el-form-item>
+          <el-form-item label="超限降级模型">
+            <el-select v-model="form.budgetFallbackModel" filterable clearable placeholder="留空则超限返回 402；选择模型则自动降级" style="width: 100%">
+              <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
+            </el-select>
+          </el-form-item>
+        </template>
+        <el-form-item label="模型白名单">
+          <el-select v-model="form.allowedModels" multiple filterable clearable placeholder="留空表示允许全部模型；选择后仅放行所选模型" style="width: 100%">
+            <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="过期时间">
+          <el-date-picker v-model="form.expiresAt" type="datetime" clearable placeholder="留空表示永不过期" style="width: 100%" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -300,7 +458,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
         </div>
         <div class="new-key">
           <code class="mono">{{ created.key }}</code>
-          <el-button type="primary" size="small" @click="copyText(created.key, '已复制密钥')"><PhCopy :size="13" />复制密钥</el-button>
+          <el-button type="primary" size="small" @click="copyCreatedKey"><PhCopy :size="13" />复制密钥</el-button>
         </div>
         <p class="meta">
           用户：<b>{{ userName(+created.userId) }}</b><i>·</i>备注：<b>{{ created.name || '-' }}</b><i>·</i>上限：<b class="num">{{ created.rpmLimit == null ? '不限' : created.rpmLimit + ' / 分' }}</b>
@@ -384,6 +542,55 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 .nowrap { white-space: nowrap; }
 .usage-cell { display: inline-flex; align-items: baseline; justify-content: flex-end; font-size: 13px; }
 .switch-text { margin-left: 10px; font-size: 13px; color: var(--text-secondary); }
+.gov-cell { display: flex; flex-direction: column; gap: 5px; }
+.gov-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.gov-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  color: var(--text-secondary);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+.gov-tag.accent {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+.budget-mini { display: flex; flex-direction: column; gap: 3px; }
+.budget-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.fb-mini {
+  font-size: 11px;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 110px;
+}
+.budget-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--surface-recessed-strong);
+  overflow: hidden;
+}
+.budget-track i {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--ok-dot);
+}
+.budget-track i.warn { background: var(--warn-dot); }
+.budget-track i.over { background: var(--err-dot); }
+.budget-inputs { display: flex; align-items: center; gap: 8px; width: 100%; }
+.budget-inputs .unit { font-size: 12px; color: var(--text-tertiary); }
 .created-title { display: inline-flex; align-items: center; gap: 7px; }
 .created-title svg { color: var(--ok-dot); }
 .once {

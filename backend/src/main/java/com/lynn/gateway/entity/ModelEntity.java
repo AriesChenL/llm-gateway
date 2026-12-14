@@ -11,7 +11,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -30,6 +32,9 @@ public class ModelEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "pricing_rules")
     private PricingRules pricingRules;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "fallback_models")
+    private List<String> fallbackModels = new ArrayList<>();
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "model_aliases", joinColumns = @JoinColumn(name = "model"))
     @Column(name = "alias")
@@ -44,6 +49,10 @@ public class ModelEntity {
     public String getName() { return name; }
 
     public PricingRules getPricingRules() { return pricingRules; }
+
+    public List<String> getFallbackModels() {
+        return fallbackModels == null ? List.of() : List.copyOf(fallbackModels);
+    }
 
     public Set<String> getAliases() { return Set.copyOf(aliases); }
 
@@ -82,6 +91,10 @@ public class ModelEntity {
     public void replaceAliases(Collection<String> newAliases) {
         aliases.clear();
         aliases.addAll(newAliases);
+    }
+
+    public void replaceFallbackModels(Collection<String> newFallbacks) {
+        this.fallbackModels = newFallbacks == null ? new ArrayList<>() : new ArrayList<>(newFallbacks);
     }
 
     /** 基础 4 价或进阶 pricingRules 任意存在即视为已定价。 */

@@ -1,24 +1,42 @@
 package com.lynn.gateway.routing;
 
+import com.lynn.gateway.breaker.ChannelLatencyTracker;
 import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.domain.Channel;
 import java.nio.ByteBuffer;
 import java.util.Comparator;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 先按优先级从高到低，同优先级内按亲和键做加权 rendezvous 哈希：同一个会话总是优先同一个渠道
- * （上游 prompt cache 才能命中），不同会话按权重分散；停用一个渠道时只有原本落在它上面的会话会迁移。
+ * 软降级感知 + 优先级 + 加权会话亲和路由：
+ * <ol>
+ *   <li>先将响应正常的健康渠道排在因 TTFT 偏慢被自动降权的渠道之前（无健康备选时降权渠道仍可兜底）；</li>
+ *   <li>同健康分层内按优先级从高到低；</li>
+ *   <li>同优先级内按亲和键做加权 rendezvous 哈希，保证同会话稳定命中同一渠道以最大化 Prompt Cache 命中。</li>
+ * </ol>
  */
 @Component
 public class AffinityChannelSelector implements ChannelSelector {
+    private final ChannelLatencyTracker latencyTracker;
+
+    /** 供单测直接构造（不启用延迟降权）。 */
+    public AffinityChannelSelector() {
+        this(null);
+    }
+
+    @Autowired
+    public AffinityChannelSelector(ChannelLatencyTracker latencyTracker) {
+        this.latencyTracker = latencyTracker;
+    }
 
     @Override
     public List<Channel> order(List<Channel> candidates, String affinityKey) {
         long seed = ByteBuffer.wrap(Hashing.sha256(affinityKey)).getLong();
         return candidates.stream()
-                .sorted(Comparator.comparingInt(Channel::priority).reversed()
+                .sorted(Comparator.comparing((Channel c) -> latencyTracker != null && latencyTracker.isDegraded(c.id()))
+                        .thenComparing(Comparator.comparingInt(Channel::priority).reversed())
                         .thenComparing(Comparator.comparingDouble((Channel c) -> score(seed, c)).reversed()))
                 .toList();
     }

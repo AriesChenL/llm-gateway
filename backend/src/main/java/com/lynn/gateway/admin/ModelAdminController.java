@@ -1,11 +1,15 @@
 package com.lynn.gateway.admin;
 
+import com.lynn.gateway.admin.dto.ApplyOfficialPricingRequest;
+import com.lynn.gateway.admin.dto.ApplyOfficialPricingResult;
 import com.lynn.gateway.admin.dto.ModelRequest;
+import com.lynn.gateway.admin.dto.OfficialPricingCatalogView;
 import com.lynn.gateway.domain.CatalogModel;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -35,5 +39,15 @@ public class ModelAdminController {
     @DeleteMapping
     public void delete(@RequestParam String name) {
         service.delete(name);
+    }
+
+    @GetMapping("/official-pricing")
+    public OfficialPricingCatalogView officialPricing(@RequestParam(defaultValue = "false") boolean refresh) {
+        return service.officialPricing(refresh);
+    }
+
+    @PostMapping("/apply-official-pricing")
+    public ApplyOfficialPricingResult applyOfficialPricing(@RequestBody ApplyOfficialPricingRequest req) {
+        return service.applyOfficialPricing(req);
     }
 }

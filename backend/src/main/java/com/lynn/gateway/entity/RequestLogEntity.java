@@ -47,6 +47,13 @@ public class RequestLogEntity implements Persistable<UUID> {
     private long cacheReadTokens;
     private long cacheWriteTokens;
     private BigDecimal cost;
+    private String systemHash;
+    private String prefixHash;
+    private Integer messageCount;
+    private String requestPreview;
+    private String fallbackFromModel;
+    private String fallbackReason;
+    private String clientApp;
     @Transient
     private boolean isNew = true;
 
@@ -73,13 +80,21 @@ public class RequestLogEntity implements Persistable<UUID> {
         e.cacheReadTokens = l.cacheReadTokens();
         e.cacheWriteTokens = l.cacheWriteTokens();
         e.cost = l.cost();
+        e.systemHash = l.systemHash();
+        e.prefixHash = l.prefixHash();
+        e.messageCount = l.messageCount();
+        e.requestPreview = l.requestPreview();
+        e.fallbackFromModel = l.fallbackFromModel();
+        e.fallbackReason = l.fallbackReason();
+        e.clientApp = l.clientApp();
         return e;
     }
 
     public RequestLog toLog() {
         return new RequestLog(traceId, createdAt, userId, apiKeyId, protocol, model, requestedModel, stream, channelId, upstreamModel,
                 statusCode, error, attempts, ttftMs, durationMs, inputTokens, outputTokens, cacheReadTokens,
-                cacheWriteTokens, cost);
+                cacheWriteTokens, cost, systemHash, prefixHash, messageCount, requestPreview,
+                fallbackFromModel, fallbackReason, clientApp);
     }
 
     @Override

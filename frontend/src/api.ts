@@ -102,6 +102,7 @@ export interface Model {
   cacheWritePrice: number | null
   pricingRules?: PricingRules | null
   aliases: string[]
+  fallbackModels?: string[]
   deployments: ModelDeployment[]
 }
 
@@ -113,6 +114,110 @@ export interface ModelUpsert {
   cacheWritePrice?: number | null
   pricingRules?: PricingRules | null
   aliases: string[]
+  fallbackModels?: string[]
+}
+
+export type BudgetPeriod = 'daily' | 'weekly' | 'monthly' | 'total'
+
+export interface TraceRetentionView {
+  previewRetentionDays: number | null
+  logRetentionDays: number | null
+  autoCleanupEnabled: boolean
+  lastCleanupAt: string | null
+  lastPreviewsCleared: number
+  lastLogsDeleted: number
+  totalLogs: number
+  logsWithPreview: number
+  oldestLogAt: string | null
+}
+
+export interface TraceRetentionRequest {
+  previewRetentionDays: number | null
+  logRetentionDays: number | null
+  autoCleanupEnabled: boolean
+}
+
+export type AlertProvider = 'generic' | 'feishu' | 'wecom' | 'slack' | 'discord'
+
+export type AlertEventCode =
+  | 'channel_tripped'
+  | 'channel_recovered'
+  | 'channel_degraded'
+  | 'key_budget_warning'
+  | 'key_budget_exceeded'
+  | 'user_low_balance'
+
+export interface AlertWebhook {
+  id: number
+  name: string
+  provider: AlertProvider
+  url: string
+  hasSecret: boolean
+  events: AlertEventCode[]
+  lowBalanceThreshold: number
+  cooldownSeconds: number
+  enabled: boolean
+  lastTriggeredAt: string | null
+  lastStatus: number | null
+  lastError: string | null
+  createdAt: string
+}
+
+export interface AlertWebhookUpsert {
+  name: string
+  provider: AlertProvider
+  url: string
+  secret?: string | null
+  clearSecret?: boolean
+  events: AlertEventCode[]
+  lowBalanceThreshold: number
+  cooldownSeconds: number
+  enabled: boolean
+}
+
+export interface AlertTestResult {
+  ok: boolean
+  statusCode: number
+  latencyMs: number
+  message: string
+}
+
+export interface OfficialModelPrice {
+  provider: string
+  providerLabel: string
+  name: string
+  openrouterId?: string | null
+  contextLength?: number | null
+  aliases: string[]
+  inputPrice: number
+  outputPrice: number
+  cacheReadPrice: number
+  cacheWritePrice: number
+  pricingRules?: PricingRules | null
+  popular: boolean
+  note: string
+}
+
+export interface OfficialPricingCatalog {
+  source: 'openrouter' | 'builtin' | string
+  updatedAt: string
+  notice?: string | null
+  models: OfficialModelPrice[]
+}
+
+export interface ApplyOfficialPricingRequest {
+  models: string[]
+  overwriteExisting: boolean
+  includeAliases: boolean
+  syncExistingCatalog: boolean
+}
+
+export interface ApplyOfficialPricingResult {
+  created: number
+  updated: number
+  skipped: number
+  appliedModels: string[]
+  skippedModels: string[]
 }
 
 const TOKEN_KEY = 'gateway-admin-token'

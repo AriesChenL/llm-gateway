@@ -26,6 +26,9 @@ import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.entity.RequestLogEntity;
+import com.lynn.gateway.observability.TraceDiagnostics;
+import com.lynn.gateway.observability.TracePrefixSnapshot;
+import com.lynn.gateway.observability.TraceProperties;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.protocol.ir.CanonicalMessage;
@@ -71,6 +74,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -104,8 +108,10 @@ public class PlaygroundService {
     private final UpstreamClient upstream;
     private final PricingPolicy pricing;
     private final RequestLogRepository requestLogs;
+    private final TraceDiagnostics traceDiagnostics;
     private final JsonMapper json;
 
+    @Autowired
     public PlaygroundService(RelayCatalog catalog,
                              ChannelRepository channelRepo,
                              ChannelSelector selector,
@@ -115,6 +121,7 @@ public class PlaygroundService {
                              UpstreamClient upstream,
                              PricingPolicy pricing,
                              RequestLogRepository requestLogs,
+                             TraceDiagnostics traceDiagnostics,
                              JsonMapper json) {
         this.catalog = catalog;
         this.channelRepo = channelRepo;
@@ -125,7 +132,23 @@ public class PlaygroundService {
         this.upstream = upstream;
         this.pricing = pricing;
         this.requestLogs = requestLogs;
+        this.traceDiagnostics = traceDiagnostics;
         this.json = json;
+    }
+
+    /** 便于单元测试使用的便捷构造器，默认启用 Trace 前缀诊断与请求快照。 */
+    PlaygroundService(RelayCatalog catalog,
+                      ChannelRepository channelRepo,
+                      ChannelSelector selector,
+                      ChannelHealth health,
+                      ProtocolRegistry protocols,
+                      VendorSdkRegistry sdkRegistry,
+                      UpstreamClient upstream,
+                      PricingPolicy pricing,
+                      RequestLogRepository requestLogs,
+                      JsonMapper json) {
+        this(catalog, channelRepo, selector, health, protocols, sdkRegistry, upstream, pricing, requestLogs,
+                new TraceDiagnostics(TraceProperties.defaults(), json), json);
     }
 
     /** 执行一轮 Playground 调试并按流式 / 非流式协议写入 HTTP 响应。 */
@@ -163,6 +186,8 @@ public class PlaygroundService {
         String requestedModel = req.model().trim();
         CanonicalRequest canonicalIngress = toCanonicalRequest(requestedModel, req, stream);
         ObjectNode ingressBody = ingressAdapter.buildPlaygroundRequest(canonicalIngress, req.promptCachingEnabled());
+        AtomicReference<TracePrefixSnapshot> prefixSnapshotRef = new AtomicReference<>(
+                traceDiagnostics.captureBody(ingressAdapter, ingressBody));
         RequestInfo requestInfo = new RequestInfo(
                 "POST",
                 ingressAdapter.path(),
@@ -182,7 +207,7 @@ public class PlaygroundService {
             String msg = "模型「" + requestedModel + "」不在模型目录中，请先在模型管理页配置";
             boolean stored = saveTrace(traceId, ingressId, requestedModel, null, stream,
                     null, null, 404, msg, List.of(), null, ChannelExecutionSupport.elapsedMs(startNanos),
-                    CanonicalUsage.EMPTY, BigDecimal.ZERO);
+                    CanonicalUsage.EMPTY, BigDecimal.ZERO, prefixSnapshotRef.get(), null, null);
             sink.onError(new ErrorResult(true, 404, "model_not_found", msg, msg, traceIdStr, stored,
                     requestInfo, errorResponseSnapshot(404, traceIdStr, ingressAdapter.errorBody("model_not_found", msg), List.of()),
                     emptyRouting(List.of()), new TimingInfo(null, ChannelExecutionSupport.elapsedMs(startNanos))));
@@ -193,96 +218,119 @@ public class PlaygroundService {
         String aliasRequested = canonicalModel.equals(requestedModel) ? null : requestedModel;
 
         boolean directChannel = req.channelId() != null;
-        List<Channel> ordered = resolveCandidates(
+        List<CandidatePlan> plans = resolveCandidatePlans(
                 req, directChannel, canonicalModel, aliasRequested, traceId, traceIdStr,
-                ingressAdapter, requestInfo, stream, startNanos, sink);
-        if (ordered == null) {
+                ingressAdapter, requestInfo, prefixSnapshotRef.get(), stream, startNanos, sink);
+        if (plans == null) {
             return;
         }
 
+        boolean multiModel = plans.size() > 1;
         List<AttemptInfo> attemptInfos = new ArrayList<>();
         List<Attempt> domainAttempts = new ArrayList<>();
-        CanonicalRequest decodedIr = null;
         boolean triedAny = false;
         FailureDetail lastFailure = null;
 
-        for (Channel channel : ordered) {
-            String upstreamModel = channel.upstreamModel(canonicalModel);
-            if (!directChannel && !health.tryAcquire(channel.id())) {
-                ChannelHealthStatus status = health.status(channel.id());
-                String reason = ChannelExecutionSupport.breakerSkipReason(status);
-                attemptInfos.add(new AttemptInfo(channel.id(), channel.name(), channel.protocol(),
-                        upstreamModel, ChannelExecutionSupport.SKIPPED_BY_BREAKER, 0, reason));
-                domainAttempts.add(new Attempt(channel.id(), ChannelExecutionSupport.SKIPPED_BY_BREAKER, reason, 0));
-                continue;
-            }
+        for (CandidatePlan plan : plans) {
+            String candidateModel = plan.model();
+            boolean isFallback = !candidateModel.equals(canonicalModel);
+            String fallbackFrom = isFallback ? canonicalModel : null;
+            String fallbackReason = isFallback ? "model_fallback" : null;
+            String attemptModel = multiModel ? candidateModel : null;
+            CanonicalRequest decodedIr = null;
 
-            triedAny = true;
-            ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
-            boolean sameProtocol = ingressAdapter.id().equals(upstreamAdapter.id());
+            for (Channel channel : plan.channels()) {
+                String upstreamModel = channel.upstreamModel(candidateModel);
+                if (!directChannel && !health.tryAcquire(channel.id())) {
+                    ChannelHealthStatus status = health.status(channel.id());
+                    String reason = ChannelExecutionSupport.breakerSkipReason(status);
+                    attemptInfos.add(new AttemptInfo(channel.id(), channel.name(), channel.protocol(),
+                            upstreamModel, ChannelExecutionSupport.SKIPPED_BY_BREAKER, 0, reason));
+                    domainAttempts.add(new Attempt(channel.id(), ChannelExecutionSupport.SKIPPED_BY_BREAKER, reason, 0, attemptModel));
+                    continue;
+                }
 
-            ChannelOutcome outcome;
-            try {
-                if (sameProtocol) {
-                    outcome = executePassthrough(
-                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                            canonicalModel, upstreamModel, ingressBody, stream, directChannel,
-                            attemptInfos, domainAttempts, sink);
-                } else {
-                    if (decodedIr == null) {
-                        decodedIr = ingressAdapter.decodeRequest(ingressBody, canonicalModel, stream);
+                triedAny = true;
+                ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
+                boolean sameProtocol = ingressAdapter.id().equals(upstreamAdapter.id());
+
+                ChannelOutcome outcome;
+                try {
+                    if (sameProtocol) {
+                        outcome = executePassthrough(
+                                traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
+                                candidateModel, upstreamModel, ingressBody, stream, directChannel,
+                                attemptInfos, domainAttempts, prefixSnapshotRef, sink);
+                    } else {
+                        if (decodedIr == null) {
+                            decodedIr = ingressAdapter.decodeRequest(ingressBody, candidateModel, stream);
+                        }
+                        outcome = executeSdk(
+                                traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
+                                candidateModel, upstreamModel, decodedIr, stream, directChannel,
+                                attemptInfos, domainAttempts, prefixSnapshotRef, sink);
                     }
-                    outcome = executeSdk(
-                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                            canonicalModel, upstreamModel, decodedIr, stream, directChannel,
-                            attemptInfos, domainAttempts, sink);
+                } catch (ClientDisconnectedException e) {
+                    long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
+                    saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
+                            channel.id(), upstreamModel, 499, "client disconnected",
+                            domainAttempts, null, totalMs, CanonicalUsage.EMPTY, BigDecimal.ZERO,
+                            prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
+                    return;
                 }
-            } catch (ClientDisconnectedException e) {
-                long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
-                saveTrace(traceId, ingressId, canonicalModel, aliasRequested, stream,
-                        channel.id(), upstreamModel, 499, "client disconnected",
-                        domainAttempts, null, totalMs, CanonicalUsage.EMPTY, BigDecimal.ZERO);
-                return;
-            }
 
-            switch (outcome) {
-                case ChannelOutcome.Succeeded s -> {
-                    long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
-                    UsageInfo usageInfo = buildUsageInfo(s.usage(), canonicalModel, startedAt);
-                    RoutingInfo routing = new RoutingInfo(
-                            channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
-                            hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
-                    boolean stored = saveTrace(traceId, ingressId, canonicalModel, aliasRequested, stream,
-                            channel.id(), upstreamModel, s.response().status(), null,
-                            domainAttempts, s.ttftMs(), totalMs, s.usage(), usageInfo.costUsd());
-                    DoneResult done = new DoneResult(
-                            traceIdStr, stored, requestInfo, s.response(), routing,
-                            new TimingInfo(s.ttftMs(), totalMs), usageInfo, s.assistant());
-                    emitDoneQuietly(sink, done);
-                    return;
+                if (attemptModel != null && !domainAttempts.isEmpty()) {
+                    Attempt last = domainAttempts.getLast();
+                    if (last.model() == null) {
+                        domainAttempts.set(domainAttempts.size() - 1,
+                                new Attempt(last.channelId(), last.status(), last.error(), last.ms(), attemptModel));
+                    }
                 }
-                case ChannelOutcome.TerminalFailure f -> {
-                    long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
-                    RoutingInfo routing = new RoutingInfo(
-                            channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
-                            hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
-                    boolean stored = saveTrace(traceId, ingressId, canonicalModel, aliasRequested, stream,
-                            channel.id(), upstreamModel, f.detail().status(), truncate(f.detail().rawError()),
-                            domainAttempts, f.detail().ttftMs(), totalMs, f.detail().partialUsage(), BigDecimal.ZERO);
-                    ErrorResult err = new ErrorResult(
-                            true, f.detail().status(), f.detail().errorType(), f.detail().message(),
-                            f.detail().rawError(), traceIdStr, stored, requestInfo,
-                            f.detail().response(), routing, new TimingInfo(f.detail().ttftMs(), totalMs));
-                    emitErrorQuietly(sink, err);
-                    return;
+
+                switch (outcome) {
+                    case ChannelOutcome.Succeeded s -> {
+                        if (!directChannel && s.ttftMs() != null) {
+                            health.recordTtft(channel.id(), channel.name(), s.ttftMs());
+                        }
+                        long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
+                        UsageInfo usageInfo = buildUsageInfo(s.usage(), candidateModel, startedAt);
+                        RoutingInfo routing = new RoutingInfo(
+                                channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
+                                hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
+                        boolean stored = saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
+                                channel.id(), upstreamModel, s.response().status(), null,
+                                domainAttempts, s.ttftMs(), totalMs, s.usage(), usageInfo.costUsd(),
+                                prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
+                        DoneResult done = new DoneResult(
+                                traceIdStr, stored, requestInfo, s.response(), routing,
+                                new TimingInfo(s.ttftMs(), totalMs), usageInfo, s.assistant());
+                        emitDoneQuietly(sink, done);
+                        return;
+                    }
+                    case ChannelOutcome.TerminalFailure f -> {
+                        long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
+                        RoutingInfo routing = new RoutingInfo(
+                                channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
+                                hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
+                        boolean stored = saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
+                                channel.id(), upstreamModel, f.detail().status(), truncate(f.detail().rawError()),
+                                domainAttempts, f.detail().ttftMs(), totalMs, f.detail().partialUsage(), BigDecimal.ZERO,
+                                prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
+                        ErrorResult err = new ErrorResult(
+                                true, f.detail().status(), f.detail().errorType(), f.detail().message(),
+                                f.detail().rawError(), traceIdStr, stored, requestInfo,
+                                f.detail().response(), routing, new TimingInfo(f.detail().ttftMs(), totalMs));
+                        emitErrorQuietly(sink, err);
+                        return;
+                    }
+                    case ChannelOutcome.FailoverFailure f -> lastFailure = f.detail();
                 }
-                case ChannelOutcome.FailoverFailure f -> lastFailure = f.detail();
             }
         }
 
         emitAllChannelsFailed(
                 traceId, traceIdStr, ingressAdapter, canonicalModel, aliasRequested, stream,
-                startNanos, requestInfo, attemptInfos, domainAttempts, triedAny, lastFailure, sink);
+                startNanos, requestInfo, prefixSnapshotRef.get(), attemptInfos, domainAttempts, triedAny, lastFailure, sink);
     }
 
     private String validateRequest(PlaygroundChatRequest req) {
@@ -310,17 +358,20 @@ public class PlaygroundService {
         return null;
     }
 
-    private List<Channel> resolveCandidates(PlaygroundChatRequest req,
-                                            boolean directChannel,
-                                            String canonicalModel,
-                                            String aliasRequested,
-                                            UUID traceId,
-                                            String traceIdStr,
-                                            ProtocolAdapter ingressAdapter,
-                                            RequestInfo requestInfo,
-                                            boolean stream,
-                                            long startNanos,
-                                            EventSink sink) throws IOException {
+    private record CandidatePlan(String model, List<Channel> channels) {}
+
+    private List<CandidatePlan> resolveCandidatePlans(PlaygroundChatRequest req,
+                                                      boolean directChannel,
+                                                      String canonicalModel,
+                                                      String aliasRequested,
+                                                      UUID traceId,
+                                                      String traceIdStr,
+                                                      ProtocolAdapter ingressAdapter,
+                                                      RequestInfo requestInfo,
+                                                      TracePrefixSnapshot prefixSnapshot,
+                                                      boolean stream,
+                                                      long startNanos,
+                                                      EventSink sink) throws IOException {
         String ingressId = ingressAdapter.id();
         if (directChannel) {
             Optional<ChannelEntity> entityOpt = channelRepo.findById(req.channelId());
@@ -328,7 +379,7 @@ public class PlaygroundService {
                 String msg = "指定渠道 #" + req.channelId() + " 不存在";
                 boolean stored = saveTrace(traceId, ingressId, canonicalModel, aliasRequested, stream,
                         null, null, 404, msg, List.of(), null, ChannelExecutionSupport.elapsedMs(startNanos),
-                        CanonicalUsage.EMPTY, BigDecimal.ZERO);
+                        CanonicalUsage.EMPTY, BigDecimal.ZERO, prefixSnapshot, null, null);
                 sink.onError(new ErrorResult(true, 404, "channel_not_found", msg, msg, traceIdStr, stored,
                         requestInfo, errorResponseSnapshot(404, traceIdStr, ingressAdapter.errorBody("channel_not_found", msg), List.of()),
                         emptyRouting(List.of()), new TimingInfo(null, ChannelExecutionSupport.elapsedMs(startNanos))));
@@ -339,29 +390,37 @@ public class PlaygroundService {
                 String msg = "渠道「" + target.name() + "」未部署对外模型 " + canonicalModel;
                 boolean stored = saveTrace(traceId, ingressId, canonicalModel, aliasRequested, stream,
                         target.id(), null, 400, msg, List.of(), null, ChannelExecutionSupport.elapsedMs(startNanos),
-                        CanonicalUsage.EMPTY, BigDecimal.ZERO);
+                        CanonicalUsage.EMPTY, BigDecimal.ZERO, prefixSnapshot, null, null);
                 sink.onError(new ErrorResult(true, 400, "model_not_served_by_channel", msg, msg, traceIdStr, stored,
                         requestInfo, errorResponseSnapshot(400, traceIdStr, ingressAdapter.errorBody("invalid_request", msg), List.of()),
                         new RoutingInfo(target.id(), target.name(), target.protocol(), null, hasProxy(target), 0, List.of()),
                         new TimingInfo(null, ChannelExecutionSupport.elapsedMs(startNanos))));
                 return null;
             }
-            return List.of(target);
+            return List.of(new CandidatePlan(canonicalModel, List.of(target)));
         }
 
-        String affinityKey = buildAffinityKey(canonicalModel, req);
-        List<Channel> ordered = selector.order(catalog.servingChannels(canonicalModel), affinityKey);
-        if (ordered.isEmpty()) {
+        List<String> modelChain = catalog.resolveFallbackChain(canonicalModel);
+        if (modelChain.isEmpty()) modelChain = List.of(canonicalModel);
+        List<CandidatePlan> plans = new ArrayList<>();
+        for (String candidate : modelChain) {
+            String affinityKey = buildAffinityKey(candidate, req);
+            List<Channel> ordered = selector.order(catalog.servingChannels(candidate), affinityKey);
+            if (!ordered.isEmpty()) {
+                plans.add(new CandidatePlan(candidate, ordered));
+            }
+        }
+        if (plans.isEmpty()) {
             String msg = "没有已启用渠道提供模型 " + canonicalModel + "，请前往渠道页检查配置";
             boolean stored = saveTrace(traceId, ingressId, canonicalModel, aliasRequested, stream,
                     null, null, 503, msg, List.of(), null, ChannelExecutionSupport.elapsedMs(startNanos),
-                    CanonicalUsage.EMPTY, BigDecimal.ZERO);
+                    CanonicalUsage.EMPTY, BigDecimal.ZERO, prefixSnapshot, null, null);
             sink.onError(new ErrorResult(true, 503, "model_not_available", msg, msg, traceIdStr, stored,
                     requestInfo, errorResponseSnapshot(503, traceIdStr, ingressAdapter.errorBody("model_not_available", msg), List.of()),
                     emptyRouting(List.of()), new TimingInfo(null, ChannelExecutionSupport.elapsedMs(startNanos))));
             return null;
         }
-        return ordered;
+        return plans;
     }
 
     private void emitAllChannelsFailed(UUID traceId,
@@ -372,6 +431,7 @@ public class PlaygroundService {
                                        boolean stream,
                                        long startNanos,
                                        RequestInfo requestInfo,
+                                       TracePrefixSnapshot prefixSnapshot,
                                        List<AttemptInfo> attemptInfos,
                                        List<Attempt> domainAttempts,
                                        boolean triedAny,
@@ -413,7 +473,7 @@ public class PlaygroundService {
 
         boolean stored = saveTrace(traceId, ingressAdapter.id(), canonicalModel, aliasRequested, stream,
                 routing.channelId(), routing.upstreamModel(), status, truncate(rawError),
-                domainAttempts, null, totalMs, CanonicalUsage.EMPTY, BigDecimal.ZERO);
+                domainAttempts, null, totalMs, CanonicalUsage.EMPTY, BigDecimal.ZERO, prefixSnapshot, null, null);
         emitErrorQuietly(sink, new ErrorResult(true, status, errorType, message, rawError,
                 traceIdStr, stored, requestInfo, responseInfo, routing, new TimingInfo(null, totalMs)));
     }
@@ -432,9 +492,11 @@ public class PlaygroundService {
                                               boolean directChannel,
                                               List<AttemptInfo> attemptInfos,
                                               List<Attempt> domainAttempts,
+                                              AtomicReference<TracePrefixSnapshot> prefixSnapshotRef,
                                               EventSink sink) throws ClientDisconnectedException {
         long attemptStart = System.nanoTime();
         ObjectNode outgoingBody = upstreamAdapter.preparePassthroughBody(ingressBody, upstreamModel, stream);
+        prefixSnapshotRef.set(traceDiagnostics.captureBody(upstreamAdapter, outgoingBody));
 
         UpstreamResponse res;
         try {
@@ -720,10 +782,12 @@ public class PlaygroundService {
                                       boolean directChannel,
                                       List<AttemptInfo> attemptInfos,
                                       List<Attempt> domainAttempts,
+                                      AtomicReference<TracePrefixSnapshot> prefixSnapshotRef,
                                       EventSink sink) throws ClientDisconnectedException {
         long attemptStart = System.nanoTime();
         VendorSdkExecutor sdk = sdkRegistry.require(upstreamAdapter.protocol());
         CanonicalRequest upstreamRequest = decodedIr.withModel(upstreamModel);
+        prefixSnapshotRef.set(traceDiagnostics.captureUpstream(upstreamAdapter, upstreamRequest));
 
         if (!stream) {
             try {
@@ -950,9 +1014,13 @@ public class PlaygroundService {
                               Integer ttftMs,
                               long durationMs,
                               CanonicalUsage usage,
-                              BigDecimal cost) {
+                              BigDecimal cost,
+                              TracePrefixSnapshot prefixSnapshot,
+                              String fallbackFromModel,
+                              String fallbackReason) {
         if (requestLogs == null) return false;
         CanonicalUsage u = usage == null ? CanonicalUsage.EMPTY : usage;
+        TracePrefixSnapshot snap = prefixSnapshot == null ? TracePrefixSnapshot.EMPTY : prefixSnapshot;
         try {
             RequestLog record = new RequestLog(
                     traceId, null, 0L, 0L, protocol, model, requestedModel, stream,
@@ -960,7 +1028,9 @@ public class PlaygroundService {
                     ttftMs, Math.clamp(durationMs, 0, Integer.MAX_VALUE),
                     Math.max(0, u.inputTokens()), Math.max(0, u.outputTokens()),
                     Math.max(0, u.cacheReadTokens()), Math.max(0, u.cacheWriteTokens()),
-                    cost == null ? BigDecimal.ZERO : cost);
+                    cost == null ? BigDecimal.ZERO : cost,
+                    snap.systemHash(), snap.prefixHash(), snap.messageCount(), snap.requestPreview(),
+                    fallbackFromModel, fallbackReason, "Playground");
             requestLogs.save(RequestLogEntity.of(record));
             return true;
         } catch (RuntimeException e) {

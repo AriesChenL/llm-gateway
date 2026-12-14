@@ -30,4 +30,14 @@ public class KeyRateLimiter {
     public Optional<Duration> tryAcquire(ApiKey key) {
         return store.tryAcquire(key.id(), key.rpmLimit());
     }
+
+    /** 检查该 Key 当前分钟窗口是否已触发 TPM 上限。 */
+    public Optional<Duration> checkTpm(ApiKey key) {
+        return store.checkTpm(key.id(), key.tpmLimit());
+    }
+
+    /** 请求结算后累加实际消耗 Token 到当前分钟窗口。 */
+    public void recordTokens(ApiKey key, long totalTokens) {
+        store.recordTokens(key.id(), key.tpmLimit(), totalTokens);
+    }
 }

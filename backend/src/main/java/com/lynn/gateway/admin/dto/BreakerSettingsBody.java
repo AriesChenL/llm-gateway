@@ -19,10 +19,29 @@ public record BreakerSettingsBody(
         @Min(1) @Max(100) int halfOpenCalls,
         @NotNull @Valid Toggle authFailure,
         @NotNull @Valid Toggle quotaExhausted,
-        @NotNull @Valid Toggle retryAfter) {
+        @NotNull @Valid Toggle retryAfter,
+        @Valid SlowRoutingBody slowRouting) {
 
     /** 熔断时长上限 30 天，防止填错单位。 */
     public static final int MAX_SECONDS = 30 * 24 * 3600;
+
+    public record SlowRoutingBody(
+            boolean enabled,
+            @Min(500) @Max(120_000) int ttftThresholdMs,
+            @Min(3) @Max(200) int windowSize,
+            @Min(1) @Max(200) int minimumCalls,
+            @Min(10) @Max(MAX_SECONDS) int degradeSeconds) {
+
+        static SlowRoutingBody of(BreakerSettings.SlowRouting s) {
+            return new SlowRoutingBody(s.enabled(), s.ttftThresholdMs(), s.windowSize(),
+                    s.minimumCalls(), (int) s.degradeDuration().toSeconds());
+        }
+
+        BreakerSettings.SlowRouting toSlowRouting() {
+            return new BreakerSettings.SlowRouting(enabled, ttftThresholdMs, windowSize,
+                    minimumCalls, Duration.ofSeconds(degradeSeconds));
+        }
+    }
 
     public record Toggle(boolean enabled, @Min(1) @Max(MAX_SECONDS) int openSeconds) {
 
@@ -39,14 +58,17 @@ public record BreakerSettingsBody(
         BreakerSettings.ErrorRate r = s.errorRate();
         return new BreakerSettingsBody(r.windowSize(), r.minimumCalls(), r.failureRateThreshold(),
                 (int) r.openDuration().toSeconds(), r.halfOpenCalls(),
-                Toggle.of(s.authFailure()), Toggle.of(s.quotaExhausted()), Toggle.of(s.retryAfter()));
+                Toggle.of(s.authFailure()), Toggle.of(s.quotaExhausted()), Toggle.of(s.retryAfter()),
+                SlowRoutingBody.of(s.slowRouting()));
     }
 
     /** 不含自定义规则的那部分配置。 */
     public BreakerSettings toSettings() {
+        BreakerSettings.SlowRouting slow = slowRouting == null
+                ? BreakerSettings.SlowRouting.defaults() : slowRouting.toSlowRouting();
         return new BreakerSettings(
                 new BreakerSettings.ErrorRate(windowSize, minimumCalls, failureRateThreshold,
                         Duration.ofSeconds(openSeconds), halfOpenCalls),
-                authFailure.toToggle(), quotaExhausted.toToggle(), retryAfter.toToggle(), List.of());
+                authFailure.toToggle(), quotaExhausted.toToggle(), retryAfter.toToggle(), List.of(), slow);
     }
 }
