@@ -5,7 +5,9 @@ import {
   PhBell,
   PhBookOpenText,
   PhChartLineUp,
+  PhClipboardText,
   PhFlask,
+  PhGridFour,
   PhHexagon,
   PhKey,
   PhListMagnifyingGlass,
@@ -68,10 +70,12 @@ const groups = [
     { path: '/logs', label: '请求 Trace', icon: PhListMagnifyingGlass },
     { path: '/playground', label: '模型调试', icon: PhFlask },
     { path: '/alerts', label: '告警通知', icon: PhBell },
+    { path: '/ops', label: '审计与备份', icon: PhClipboardText },
   ] },
   { label: '路由', items: [
     { path: '/channels', label: '渠道', icon: PhTreeStructure, badge: true },
     { path: '/models', label: '模型', icon: PhStack },
+    { path: '/matrix', label: '容灾矩阵', icon: PhGridFour },
     { path: '/breaker', label: '熔断策略', icon: PhShieldWarning },
   ] },
   { label: '访问', items: [

@@ -1638,4 +1638,110 @@ class RelayIntegrationTest {
                 {"model":"text-embedding-3-small"}""", "Authorization", "Bearer " + KEY);
         assertThat(badRes.statusCode()).isEqualTo(400);
     }
+
+    @Test
+    void opsAuditLogsConfigExportImportAndResilienceMatrixWork() throws Exception {
+        // 1. 执行一组管理写操作，验证审计日志自动记录且绝不泄露上游明文密钥
+        HttpResponse<String> putModel = admin("PUT", "/admin/models", """
+                {"name":"ops-model-a","inputPrice":1.0,"outputPrice":2.0,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":["ops-a"]}""");
+        assertThat(putModel.statusCode()).isEqualTo(200);
+
+        Upstream up = jsonUpstream(200, "{}");
+        HttpResponse<String> createCh = admin("POST", "/admin/channels", """
+                {
+                  "name": "ops-ch-1",
+                  "protocol": "openai",
+                  "baseUrl": "%s",
+                  "apiKey": "sk-top-secret-never-audit",
+                  "deployments": [{"model":"ops-model-a","upstreamModel":"ops-model-a"}],
+                  "priority": 10, "weight": 1, "enabled": true
+                }""".formatted(up.url()));
+        assertThat(createCh.statusCode()).isEqualTo(200);
+
+        HttpResponse<String> topUp = admin("POST", "/admin/users/" + userId + "/topup", "{\"amount\":25}");
+        assertThat(topUp.statusCode()).isEqualTo(200);
+
+        HttpResponse<String> auditRes = admin("GET", "/admin/ops/audit-logs?page=1&size=20", null);
+        assertThat(auditRes.statusCode()).isEqualTo(200);
+        assertThat(auditRes.body()).doesNotContain("sk-top-secret-never-audit");
+        JsonNode auditItems = json.readTree(auditRes.body()).path("items");
+        assertThat(auditItems.size()).isGreaterThanOrEqualTo(3);
+
+        // 2. 导出脱敏快照：不含明文 apiKey
+        HttpResponse<String> exportRes = admin("GET", "/admin/ops/config/export", null);
+        assertThat(exportRes.statusCode()).isEqualTo(200);
+        assertThat(exportRes.body()).doesNotContain("sk-top-secret-never-audit");
+        assertThat(json.readTree(exportRes.body()).path("schemaVersion").asInt()).isEqualTo(1);
+
+        // 3. Dry-Run 预检导入：含新模型、降级链、自定义熔断规则与不存在渠道提示
+        String importPayload = """
+                {
+                  "mode": "merge",
+                  "dryRun": true,
+                  "snapshot": {
+                    "schemaVersion": 1,
+                    "models": [
+                      {"name":"ops-model-b","inputPrice":0.5,"outputPrice":1.0,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[],"fallbackModels":[]},
+                      {"name":"ops-model-a","inputPrice":1.2,"outputPrice":2.4,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":["ops-a"],"fallbackModels":["ops-model-b"]}
+                    ],
+                    "breakerRules": [
+                      {"name":"ops-rule-529","statusCodes":[529],"keyword":"overloaded","openSeconds":120,"enabled":true}
+                    ],
+                    "channels": [
+                      {"name":"ops-missing-ch","protocol":"openai","baseUrl":"https://api.example.com","deployments":{"ops-model-b":"ops-model-b"},"priority":5,"weight":1,"enabled":true}
+                    ],
+                    "alertWebhooks": []
+                  }
+                }""";
+        HttpResponse<String> dryRes = admin("POST", "/admin/ops/config/import", importPayload);
+        assertThat(dryRes.statusCode()).isEqualTo(200);
+        JsonNode dryNode = json.readTree(dryRes.body());
+        assertThat(dryNode.path("dryRun").asBoolean()).isTrue();
+        assertThat(dryNode.path("modelsCreated").asInt()).isEqualTo(1);
+        assertThat(dryNode.path("modelsUpdated").asInt()).isEqualTo(1);
+        assertThat(dryNode.path("channelsSkipped").asInt()).isEqualTo(1);
+        assertThat(dryNode.path("warnings")).hasSize(1);
+        // Dry-Run 不改库
+        assertThat(models.existsById("ops-model-b")).isFalse();
+
+        // 4. 正式导入
+        HttpResponse<String> applyRes = admin("POST", "/admin/ops/config/import",
+                importPayload.replace("\"dryRun\": true", "\"dryRun\": false"));
+        assertThat(applyRes.statusCode()).isEqualTo(200);
+        assertThat(models.existsById("ops-model-b")).isTrue();
+        assertThat(models.findById("ops-model-a").orElseThrow().getFallbackModels()).containsExactly("ops-model-b");
+
+        // 5. 循环降级链导入被拒绝（400）
+        String cyclicPayload = """
+                {
+                  "mode": "merge",
+                  "dryRun": true,
+                  "snapshot": {
+                    "schemaVersion": 1,
+                    "models": [
+                      {"name":"cyc-a","inputPrice":1,"outputPrice":1,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[],"fallbackModels":["cyc-b"]},
+                      {"name":"cyc-b","inputPrice":1,"outputPrice":1,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[],"fallbackModels":["cyc-a"]}
+                    ]
+                  }
+                }""";
+        HttpResponse<String> cycRes = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/admin/ops/config/import"))
+                        .header("Authorization", "Bearer " + ADMIN)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(cyclicPayload)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(cycRes.statusCode()).isEqualTo(400);
+
+        // 6. 模型 × 渠道容灾矩阵：ops-model-a 有 1 健康渠道 + 降级链 -> healthy；ops-model-b 无渠道 -> unavailable
+        HttpResponse<String> matrixRes = admin("GET", "/admin/ops/matrix", null);
+        assertThat(matrixRes.statusCode()).isEqualTo(200);
+        JsonNode matrix = json.readTree(matrixRes.body());
+        assertThat(matrix.at("/summary/totalChannels").asInt()).isGreaterThanOrEqualTo(1);
+        Map<String, String> riskByModel = new java.util.HashMap<>();
+        for (JsonNode row : matrix.path("rows")) {
+            riskByModel.put(row.path("model").asString(), row.path("riskLevel").asString());
+        }
+        assertThat(riskByModel).containsEntry("ops-model-a", "healthy");
+        assertThat(riskByModel).containsEntry("ops-model-b", "unavailable");
+    }
 }

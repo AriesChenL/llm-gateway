@@ -3,6 +3,7 @@ package com.lynn.gateway.alert;
 import com.lynn.gateway.admin.dto.AlertTestResult;
 import com.lynn.gateway.admin.dto.AlertWebhookRequest;
 import com.lynn.gateway.admin.dto.AlertWebhookView;
+import com.lynn.gateway.audit.AdminAuditService;
 import com.lynn.gateway.cluster.ClusterBroadcaster;
 import com.lynn.gateway.cluster.ClusterEvent;
 import com.lynn.gateway.common.GatewayException;
@@ -71,6 +72,7 @@ public class AlertDispatcher implements AlertPublisher {
     private final AlertCooldownStore cooldownStore;
     private final ClusterBroadcaster broadcaster;
     private final AlertWebhookFormatter formatter;
+    private final AdminAuditService audit;
     private final HttpClient httpClient;
     private final ExecutorService executor;
     private final Semaphore deliveryPermits = new Semaphore(MAX_CONCURRENT_DELIVERIES);
@@ -78,13 +80,14 @@ public class AlertDispatcher implements AlertPublisher {
 
     public AlertDispatcher(AlertWebhookRepository repo, TransactionTemplate tx, JsonMapper json,
                            AlertCooldownStore cooldownStore, ClusterBroadcaster broadcaster,
-                           List<AlertChannelFormatter> customFormatters) {
+                           List<AlertChannelFormatter> customFormatters, AdminAuditService audit) {
         this.repo = repo;
         this.tx = tx;
         this.json = json;
         this.cooldownStore = cooldownStore;
         this.broadcaster = broadcaster;
         this.formatter = new AlertWebhookFormatter(customFormatters);
+        this.audit = audit == null ? AdminAuditService.NOOP : audit;
         this.httpClient = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
     }
@@ -120,13 +123,17 @@ public class AlertDispatcher implements AlertPublisher {
         AlertWebhookEntity saved = repo.save(new AlertWebhookEntity(
                 req.name().trim(), provider, url, secret, events, threshold, cooldown, enabled));
         invalidateAfterCommit();
-        return AlertWebhookView.of(saved);
+        AlertWebhookView view = AlertWebhookView.of(saved);
+        audit.record("alert_webhook.create", "alert_webhook", Long.toString(saved.getId()),
+                "创建告警通道「" + view.name() + "」（" + provider + "）", null, view);
+        return view;
     }
 
     @Transactional
     public AlertWebhookView update(long id, AlertWebhookRequest req) {
         AlertWebhookEntity entity = repo.findById(id)
                 .orElseThrow(() -> GatewayException.notFound("alert webhook " + id));
+        AlertWebhookView before = AlertWebhookView.of(entity);
         String provider = AlertProvider.fromCode(req.provider()).code();
         String url = validateUrl(req.url());
         List<String> events = validateEvents(req.events());
@@ -138,14 +145,20 @@ public class AlertDispatcher implements AlertPublisher {
                 events, threshold, cooldown, enabled);
         AlertWebhookView view = AlertWebhookView.of(repo.save(entity));
         invalidateAfterCommit();
+        audit.record("alert_webhook.update", "alert_webhook", Long.toString(id),
+                "更新告警通道「" + view.name() + "」", before, view);
         return view;
     }
 
     @Transactional
     public void delete(long id) {
-        if (!repo.existsById(id)) throw GatewayException.notFound("alert webhook " + id);
+        AlertWebhookEntity entity = repo.findById(id)
+                .orElseThrow(() -> GatewayException.notFound("alert webhook " + id));
+        AlertWebhookView before = AlertWebhookView.of(entity);
         repo.deleteById(id);
         invalidateAfterCommit();
+        audit.record("alert_webhook.delete", "alert_webhook", Long.toString(id),
+                "删除告警通道「" + before.name() + "」", before, null);
     }
 
     /** 同步发送一条测试告警消息，返回真实 HTTP 状态码、耗时与结果说明。 */

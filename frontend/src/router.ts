@@ -8,6 +8,8 @@ import BreakerView from './views/BreakerView.vue'
 import KeysView from './views/KeysView.vue'
 import UsersView from './views/UsersView.vue'
 import AlertsView from './views/AlertsView.vue'
+import MatrixView from './views/MatrixView.vue'
+import OpsView from './views/OpsView.vue'
 import GuideView from './views/GuideView.vue'
 
 declare module 'vue-router' {
@@ -28,8 +30,10 @@ const router = createRouter({
     { path: '/logs', component: LogsView, meta: { title: '请求 Trace', subtitle: '每个请求的渠道尝试、耗时、用量和费用' } },
     { path: '/playground', component: PlaygroundView, meta: { title: '模型调试', subtitle: '多轮对话调试模型 · 实时观测请求响应、路由渠道与 Prompt Caching 命中' } },
     { path: '/alerts', component: AlertsView, meta: { title: '告警通知', subtitle: '配置飞书、企业微信、Slack、Discord 或自定义 Webhook，及时推送熔断、慢渠道与预算告警' } },
+    { path: '/ops', component: OpsView, meta: { title: '审计与备份', subtitle: '追溯后台全部变更记录，支持脱敏配置快照导出、预检与安全导入' } },
     { path: '/channels', component: ChannelsView, meta: { title: '渠道', subtitle: '上游账号、模型映射、路由优先级和熔断状态' } },
     { path: '/models', component: ModelsView, meta: { title: '模型', subtitle: '对外统一的模型名、别名、价格，以及各渠道上游的叫法' } },
+    { path: '/matrix', component: MatrixView, meta: { title: '容灾矩阵', subtitle: '一览所有模型 × 渠道的实时覆盖度、P90 延迟、熔断状态与单点风险' } },
     { path: '/breaker', component: BreakerView, meta: { title: '熔断策略', subtitle: '渠道出错时什么情况下暂停使用、暂停多久，保存后立即生效' } },
     { path: '/keys', component: KeysView, meta: { title: 'API Key', subtitle: '所有密钥的用户、上限、最近使用和近 24 小时用量' } },
     { path: '/users', component: UsersView, meta: { title: '用户', subtitle: '余额、倍率和充值' } },

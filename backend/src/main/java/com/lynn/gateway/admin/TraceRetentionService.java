@@ -2,6 +2,7 @@ package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.TraceRetentionRequest;
 import com.lynn.gateway.admin.dto.TraceRetentionView;
+import com.lynn.gateway.audit.AdminAuditService;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.entity.TraceRetentionEntity;
 import com.lynn.gateway.repository.RequestLogRepository;
@@ -39,14 +40,16 @@ public class TraceRetentionService {
     private final RequestLogRepository logRepo;
     private final TransactionTemplate tx;
     private final JdbcTemplate jdbc;
+    private final AdminAuditService audit;
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     public TraceRetentionService(TraceRetentionRepository settingsRepo, RequestLogRepository logRepo,
-                                 TransactionTemplate tx, JdbcTemplate jdbc) {
+                                 TransactionTemplate tx, JdbcTemplate jdbc, AdminAuditService audit) {
         this.settingsRepo = settingsRepo;
         this.logRepo = logRepo;
         this.tx = tx;
         this.jdbc = jdbc;
+        this.audit = audit == null ? AdminAuditService.NOOP : audit;
     }
 
     @Transactional(readOnly = true)
@@ -62,9 +65,13 @@ public class TraceRetentionService {
         }
         TraceRetentionEntity s = settingsRepo.findById(TraceRetentionEntity.ID)
                 .orElseGet(TraceRetentionEntity::defaults);
+        TraceRetentionView before = toView(s);
         s.updatePolicy(req.previewRetentionDays(), req.logRetentionDays(), req.autoCleanupEnabled());
         settingsRepo.save(s);
-        return toView(s);
+        TraceRetentionView after = toView(s);
+        audit.record("trace_retention.update", "trace_retention", "global",
+                "更新 Trace 两级留存策略", before, after);
+        return after;
     }
 
     /** 每小时检查一次；仅在开启自动清理时执行，单机与多实例均防并发重入。 */
@@ -134,7 +141,14 @@ public class TraceRetentionService {
                     .orElseGet(TraceRetentionEntity::defaults);
             entity.recordCleanup(now, finalPreviews, finalDeleted);
             settingsRepo.save(entity);
-            return toView(entity);
+            TraceRetentionView updatedView = toView(entity);
+            if (finalPreviews > 0 || finalDeleted > 0) {
+                audit.record("trace_retention.cleanup", "trace_retention", "global",
+                        String.format("执行 Trace 留存清理：清空快照 %d 条，删除历史 Trace %d 条",
+                                finalPreviews, finalDeleted),
+                        null, updatedView);
+            }
+            return updatedView;
         });
         if (previewsCleared > 0 || logsDeleted > 0) {
             log.info("trace retention cleanup finished: previewsCleared={}, logsDeleted={}",

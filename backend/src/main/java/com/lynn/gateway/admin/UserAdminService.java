@@ -3,6 +3,7 @@ package com.lynn.gateway.admin;
 import com.lynn.gateway.admin.dto.ApiKeyRequest;
 import com.lynn.gateway.admin.dto.CreatedKeyResponse;
 import com.lynn.gateway.admin.dto.UserRequest;
+import com.lynn.gateway.audit.AdminAuditService;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.common.Hashing;
@@ -19,9 +20,12 @@ import com.lynn.gateway.repository.UserRepository;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -38,14 +42,23 @@ public class UserAdminService {
     private final ModelRepository models;
     private final ApplicationEventPublisher events;
     private final AnalyticsRepository analytics;
+    private final AdminAuditService audit;
 
     public UserAdminService(UserRepository users, ApiKeyRepository keys, ModelRepository models,
                             ApplicationEventPublisher events, AnalyticsRepository analytics) {
+        this(users, keys, models, events, analytics, AdminAuditService.NOOP);
+    }
+
+    @Autowired
+    public UserAdminService(UserRepository users, ApiKeyRepository keys, ModelRepository models,
+                            ApplicationEventPublisher events, AnalyticsRepository analytics,
+                            AdminAuditService audit) {
         this.users = users;
         this.keys = keys;
         this.models = models;
         this.events = events;
         this.analytics = analytics;
+        this.audit = audit == null ? AdminAuditService.NOOP : audit;
     }
 
     @Transactional(readOnly = true)
@@ -55,23 +68,39 @@ public class UserAdminService {
 
     @Transactional
     public long create(UserRequest req) {
-        return users.save(new UserEntity(req.name().trim(), req.groupRatio() == null ? BigDecimal.ONE : req.groupRatio()))
-                .getId();
+        UserEntity saved = users.save(new UserEntity(req.name().trim(), req.groupRatio() == null ? BigDecimal.ONE : req.groupRatio()));
+        audit.record("user.create", "user", Long.toString(saved.getId()),
+                "创建用户「" + saved.toSummary().name() + "」", null, saved.toSummary());
+        return saved.getId();
     }
 
     @Transactional
     public void update(long id, UserRequest req) {
         UserEntity user = find(id);
+        UserSummary before = user.toSummary();
         user.rename(req.name().trim());
         if (req.groupRatio() != null) user.changeGroupRatio(req.groupRatio());
+        audit.record("user.update", "user", Long.toString(id),
+                "更新用户「" + user.toSummary().name() + "」信息", before, user.toSummary());
     }
 
     /** @return 充值后的余额 */
     @Transactional
     public BigDecimal topUp(long id, BigDecimal amount) {
         if (amount.signum() == 0) throw GatewayException.badRequest("amount must be non-zero");
+        UserSummary before = find(id).toSummary();
         if (users.addBalance(id, amount) == 0) throw GatewayException.notFound("user " + id + " not found");
-        return find(id).toAccount().balance();
+        BigDecimal afterBal = find(id).toAccount().balance();
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("name", before.name());
+        after.put("delta", amount);
+        after.put("balanceBefore", before.balance());
+        after.put("balanceAfter", afterBal);
+        String verb = amount.signum() > 0 ? "充值 $" + amount.stripTrailingZeros().toPlainString()
+                : "冲正 -$" + amount.abs().stripTrailingZeros().toPlainString();
+        audit.record("user.topup", "user", Long.toString(id),
+                "用户「" + before.name() + "」" + verb, before, after);
+        return afterBal;
     }
 
     /** 全部 Key（可按用户、关键字筛选），带最近使用时间和近 24 小时用量。 */
@@ -98,6 +127,9 @@ public class UserAdminService {
         ApiKeyEntity saved = keys.save(entity);
         // 新 Key 之前不可能被查过，但「查不到」也会缓存，保险起见一起清
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
+        audit.record("api_key.create", "api_key", Long.toString(saved.getId()),
+                "为用户 #" + userId + " 创建 API Key「" + (req.name() == null || req.name().isBlank() ? saved.toSummary().keyPrefix() : req.name().trim()) + "」",
+                null, saved.toSummary());
         return new CreatedKeyResponse(saved.getId(), key);
     }
 
@@ -105,16 +137,24 @@ public class UserAdminService {
     @Transactional
     public void updateKey(long keyId, ApiKeyRequest req) {
         ApiKeyEntity key = keys.findById(keyId).orElseThrow(() -> GatewayException.notFound("key " + keyId + " not found"));
+        ApiKeySummary before = key.toSummary();
         key.configure(req.name(), req.rpmLimit());
         applyGovernance(key, req);
         if (Boolean.TRUE.equals(req.enabled())) key.enable();
         if (Boolean.FALSE.equals(req.enabled())) key.disable();
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
+        audit.record("api_key.update", "api_key", Long.toString(keyId),
+                "更新 API Key #" + keyId + " 治理配置", before, key.toSummary());
     }
 
     @Transactional
     public void disableKey(long keyId) {
-        keys.findById(keyId).ifPresent(ApiKeyEntity::disable);
+        keys.findById(keyId).ifPresent(k -> {
+            ApiKeySummary before = k.toSummary();
+            k.disable();
+            audit.record("api_key.disable", "api_key", Long.toString(keyId),
+                    "停用 API Key #" + keyId + "（" + before.keyPrefix() + "）", before, k.toSummary());
+        });
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.API_KEYS));
     }
 

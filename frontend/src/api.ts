@@ -608,3 +608,108 @@ export async function playgroundChatStream(
     }
   }
 }
+
+/* ---------- 运维中心：审计日志、配置快照与容灾矩阵 ---------- */
+
+export interface AuditLogView {
+  id: number
+  createdAt: string
+  action: string
+  resourceType: string
+  resourceId: string | null
+  summary: string
+  beforeState: unknown
+  afterState: unknown
+  actorIp: string | null
+}
+
+export interface AuditLogPage {
+  items: AuditLogView[]
+  total: number
+  page: number
+  size: number
+}
+
+export interface ConfigSnapshot {
+  schemaVersion: number
+  exportedAt: string
+  models: unknown[]
+  breakerSettings: unknown
+  breakerRules: unknown[]
+  channels: unknown[]
+  alertWebhooks: unknown[]
+  traceRetention: unknown
+}
+
+export interface ConfigImportResult {
+  dryRun: boolean
+  mode: string
+  modelsCreated: number
+  modelsUpdated: number
+  modelsSkipped: number
+  breakerSettingsUpdated: boolean
+  breakerRulesCreated: number
+  breakerRulesUpdated: number
+  breakerRulesSkipped: number
+  channelsUpdated: number
+  channelsSkipped: number
+  alertWebhooksCreated: number
+  alertWebhooksUpdated: number
+  alertWebhooksSkipped: number
+  traceRetentionUpdated: boolean
+  warnings: string[]
+}
+
+export interface MatrixSummary {
+  totalModels: number
+  healthyModels: number
+  singlePointModels: number
+  degradedModels: number
+  unavailableModels: number
+  totalChannels: number
+  enabledChannels: number
+  openBreakerChannels: number
+  slowDegradedChannels: number
+}
+
+export interface MatrixChannelColumn {
+  id: number
+  name: string
+  protocol: Protocol
+  priority: number
+  weight: number
+  enabled: boolean
+  state: 'CLOSED' | 'OPEN' | 'HALF_OPEN'
+  degraded: boolean
+  p90TtftMs: number | null
+  openUntil: string | null
+  degradedUntil: string | null
+  reason: string | null
+  modelCount: number
+}
+
+export interface MatrixCell {
+  upstreamModel: string
+  status: 'healthy' | 'degraded' | 'open' | 'half_open' | 'disabled'
+  p90TtftMs: number | null
+  reason: string | null
+}
+
+export interface MatrixModelRow {
+  model: string
+  aliases: string[]
+  fallbackModels: string[]
+  priced: boolean
+  riskLevel: 'healthy' | 'single_point' | 'degraded' | 'unavailable'
+  healthyChannelCount: number
+  degradedChannelCount: number
+  totalChannelCount: number
+  cells: Record<string, MatrixCell>
+}
+
+export interface ResilienceMatrixView {
+  summary: MatrixSummary
+  channels: MatrixChannelColumn[]
+  rows: MatrixModelRow[]
+}
+

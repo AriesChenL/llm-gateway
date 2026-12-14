@@ -18,13 +18,16 @@
 - **Trace 前缀诊断与两级自动留存**：记录 Prompt Cache 前缀指纹（`systemHash`/`prefixHash`）与脱敏上游请求快照，支持按前缀哈希筛选排查缓存失效；内置两级留存自动清理（先清快照大文本、再分批删除历史行，PostgreSQL Advisory Lock 保障多实例互斥）。
 - **多实例扩展（可选 Redis）**：配置 `REDIS_URL`（或 `gateway.redis.enabled=true`）后自动启用分布式模式——多副本共享 API Key RPM/TPM 限流、共享渠道熔断与半开试探名额、共享软降级 TTFT 窗口与降权状态、共享告警防刷屏冷却，并通过 Redis Pub/Sub 实时广播目录缓存、告警通道与熔断配置失效。未配置 Redis 时自动回退单机内存实现，零侵入本地开发。
 - **生产可运维性**：内置 Spring Boot Actuator（`/actuator/health`、`liveness`、`readiness`）与 Prometheus 指标（`/actuator/prometheus`，含请求数、耗时、token 用量），支持优雅停机，并提供完整的 Docker / Nginx / Compose 生产编排与 GitHub Actions CI。
-- **管理后台（Vue 3）**：扁平白卡风格，支持浅色 / 深色主题切换与跟随系统，提供 10 个业务页面与 `⌘K` / `Ctrl+K` 命令面板：
+- **管理审计日志、配置快照与容灾矩阵**：全量记录渠道、模型定价、用户充值、API Key、熔断策略、告警通道与配置导入的脱敏前后快照；支持脱敏 JSON 快照导出、Dry-Run 预检与原子导入（绝不导出明文密钥）；内置「模型 × 渠道容灾矩阵」，一眼定位单点风险模型、慢响应降权与熔断缺口。
+- **管理后台（Vue 3）**：扁平白卡风格，支持浅色 / 深色主题切换与跟随系统，提供 12 个业务页面与 `⌘K` / `Ctrl+K` 命令面板：
   - **监控统计**：请求数、错误率、缓存命中率、费用指标卡，趋势图与 2×2 Top 排行（模型 / 渠道 / 用户 / 客户端工具），点击即可下钻筛选好的 Trace。
   - **请求 Trace**：多维筛选（含 `prefixHash` 与客户端筛选，条件写入 URL 可分享）、侧滑详情抽屉、缓存前缀诊断与脱敏请求快照、两级留存清理弹窗、渠道尝试时间轴、键盘 `↑↓` / `j/k` 切换。
   - **模型调试（Playground）**：多轮对话测试各入口协议与指定渠道，实时观测 SSE 原始帧、路由链路、TTFT/总耗时与 Prompt Caching 命中。
   - **告警通知**：管理飞书/企微/Slack/Discord/自定义 Webhook 通道、签名密钥、订阅事件、冷却时长与一键测试推送。
+  - **审计与备份**：按资源类型/关键词检索操作审计日志并对比变更前后快照；一键导出脱敏配置 JSON、预检 Dry-Run 差异并原子导入。
+  - **容灾矩阵**：可视化展示全部模型 × 渠道实时覆盖度、P90 首字耗时、单点风险评级并支持矩阵内一键恢复。
   - **渠道 / 模型 / 熔断策略 / API Key / 用户**：含渠道一键连通性测试、实时 P90 TTFT 与软降级恢复、OpenRouter 官方标价一键同步、定价规则试算器、Key 预算与模型白名单配置。
-  - **接入指南**：自动生成 curl / Python / Node.js 与 Claude Code / Codex CLI / Cursor / Cherry Studio 配置片段。
+  - **接入指南**：自动生成 curl / Python / Node.js 与 Claude Code / Codex CLI / Cursor / Cherry Studio 配置片段（含 Chat / Responses / Anthropic / Embeddings 四套入口）。
 
 ## 目录结构
 
@@ -174,6 +177,9 @@ curl http://localhost:8080/v1/messages \
 | `GET /admin/logs` | 请求 Trace 分页与多维筛选 |
 | `GET /admin/stats`，`GET /admin/stats/series`，`GET /admin/stats/breakdown` | 监控汇总、趋势图与 Top 排行 |
 | `GET /admin/lookups` | 用户、渠道、Key、模型名称映射表 |
+| `GET /admin/ops/audit-logs` | 分页检索管理员操作审计日志与变更前后脱敏快照 |
+| `GET /admin/ops/config/export`，`POST /admin/ops/config/import` | 导出脱敏配置快照，支持 Dry-Run 预检与安全合并导入 |
+| `GET /admin/ops/matrix` | 获取模型 × 渠道实时容灾覆盖矩阵与单点风险评级 |
 | `POST /admin/playground/chat` | 管理后台模型调试台（支持流式 SSE 与非流式） |
 
 ## 开发与测试

@@ -1,6 +1,7 @@
 package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.ChannelRequest;
+import com.lynn.gateway.audit.AdminAuditService;
 import com.lynn.gateway.breaker.ChannelHealth;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
@@ -15,6 +16,7 @@ import com.lynn.gateway.upstream.ProxyConfig;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,14 +28,23 @@ public class ChannelAdminService {
     private final ChannelHealth health;
     private final ApplicationEventPublisher events;
     private final ProtocolRegistry protocols;
+    private final AdminAuditService audit;
 
     public ChannelAdminService(ChannelRepository channels, ModelRepository models, ChannelHealth health,
                                ApplicationEventPublisher events, ProtocolRegistry protocols) {
+        this(channels, models, health, events, protocols, AdminAuditService.NOOP);
+    }
+
+    @Autowired
+    public ChannelAdminService(ChannelRepository channels, ModelRepository models, ChannelHealth health,
+                               ApplicationEventPublisher events, ProtocolRegistry protocols,
+                               AdminAuditService audit) {
         this.channels = channels;
         this.models = models;
         this.health = health;
         this.events = events;
         this.protocols = protocols;
+        this.audit = audit == null ? AdminAuditService.NOOP : audit;
     }
 
     @Transactional(readOnly = true)
@@ -47,8 +58,12 @@ public class ChannelAdminService {
         ChannelEntity channel = new ChannelEntity(req.apiKey());
         String proxyUrl = ProxyConfig.normalize(req.proxyUrl());
         configure(channel, req, proxyUrl);
-        long id = channels.save(channel).getId();
+        ChannelEntity saved = channels.save(channel);
+        long id = saved.getId();
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
+        audit.record("channel.create", "channel", Long.toString(id),
+                "创建渠道「" + saved.getName() + "」（" + saved.toSummary().protocol() + "）",
+                null, saved.toSummary());
         return id;
     }
 
@@ -57,18 +72,26 @@ public class ChannelAdminService {
     public void update(long id, ChannelRequest req) {
         ChannelEntity channel = channels.findById(id)
                 .orElseThrow(() -> GatewayException.notFound("channel " + id + " not found"));
+        ChannelSummary before = channel.toSummary();
         String proxyUrl = ProxyConfig.resolveForUpdate(req.proxyUrl(), channel.getProxyUrl());
         configure(channel, req, proxyUrl);
         if (!isBlank(req.apiKey())) channel.replaceKey(req.apiKey());
         health.reset(id);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
+        audit.record("channel.update", "channel", Long.toString(id),
+                "更新渠道「" + channel.getName() + "」配置",
+                before, channel.toSummary());
     }
 
     @Transactional
     public void delete(long id) {
+        ChannelSummary before = channels.findById(id).map(ChannelEntity::toSummary).orElse(null);
         channels.deleteById(id);
         health.forget(id);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
+        audit.record("channel.delete", "channel", Long.toString(id),
+                "删除渠道" + (before != null ? "「" + before.name() + "」" : " #" + id),
+                before, null);
     }
 
     @Transactional(readOnly = true)
@@ -77,9 +100,15 @@ public class ChannelAdminService {
     }
 
     /** 管理员确认渠道已经修好后手动恢复，不用等熔断到期。 */
+    @Transactional
     public void resetBreaker(long id) {
-        if (!channels.existsById(id)) throw GatewayException.notFound("channel " + id + " not found");
+        ChannelEntity channel = channels.findById(id)
+                .orElseThrow(() -> GatewayException.notFound("channel " + id + " not found"));
+        ChannelHealthStatus before = health.status(id);
         health.reset(id);
+        audit.record("channel.reset_breaker", "channel", Long.toString(id),
+                "手动恢复渠道「" + channel.getName() + "」健康状态",
+                before, health.status(id));
     }
 
     private void configure(ChannelEntity channel, ChannelRequest req, String proxyUrl) {

@@ -5,6 +5,7 @@ import com.lynn.gateway.admin.dto.ApplyOfficialPricingResult;
 import com.lynn.gateway.admin.dto.ModelRequest;
 import com.lynn.gateway.admin.dto.OfficialModelPrice;
 import com.lynn.gateway.admin.dto.OfficialPricingCatalogView;
+import com.lynn.gateway.audit.AdminAuditService;
 import com.lynn.gateway.billing.PricingRulesValidator;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
@@ -18,6 +19,7 @@ import com.lynn.gateway.repository.ModelRepository;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,18 +40,25 @@ public class ModelAdminService {
     private final ChannelRepository channels;
     private final ApplicationEventPublisher events;
     private final OfficialPricingCatalog officialPricing;
+    private final AdminAuditService audit;
 
     public ModelAdminService(ModelRepository models, ChannelRepository channels, ApplicationEventPublisher events) {
-        this(models, channels, events, new OfficialPricingCatalog(JsonMapper.builder().build()));
+        this(models, channels, events, new OfficialPricingCatalog(JsonMapper.builder().build()), AdminAuditService.NOOP);
+    }
+
+    public ModelAdminService(ModelRepository models, ChannelRepository channels, ApplicationEventPublisher events,
+                             OfficialPricingCatalog officialPricing) {
+        this(models, channels, events, officialPricing, AdminAuditService.NOOP);
     }
 
     @Autowired
     public ModelAdminService(ModelRepository models, ChannelRepository channels, ApplicationEventPublisher events,
-                             OfficialPricingCatalog officialPricing) {
+                             OfficialPricingCatalog officialPricing, AdminAuditService audit) {
         this.models = models;
         this.channels = channels;
         this.events = events;
         this.officialPricing = officialPricing;
+        this.audit = audit == null ? AdminAuditService.NOOP : audit;
     }
 
     @Transactional(readOnly = true)
@@ -78,7 +87,9 @@ public class ModelAdminService {
     @Transactional
     public void put(ModelRequest req) {
         String name = req.name().trim();
-        ModelEntity model = models.findById(name).orElseGet(() -> new ModelEntity(name));
+        Optional<ModelEntity> existingOpt = models.findById(name);
+        Map<String, Object> before = existingOpt.map(ModelAdminService::modelSnapshot).orElse(null);
+        ModelEntity model = existingOpt.orElseGet(() -> new ModelEntity(name));
         model.price(price(name, req));
         model.replaceAliases(aliases(name, req.aliases()));
         if (req.fallbackModels() != null) {
@@ -86,6 +97,9 @@ public class ModelAdminService {
         }
         models.save(model);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
+        audit.record("model.put", "model", name,
+                (before == null ? "新增模型「" : "更新模型「") + name + "」",
+                before, modelSnapshot(model));
     }
 
     /** 还有渠道在提供这个模型、或被其他模型的降级链引用时不能删。 */
@@ -103,8 +117,10 @@ public class ModelAdminService {
             throw new GatewayException(409, "conflict",
                     "model " + name + " is still referenced in fallback chains of " + referrers);
         }
+        Map<String, Object> before = models.findById(name).map(ModelAdminService::modelSnapshot).orElse(null);
         models.deleteById(name);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
+        audit.record("model.delete", "model", name, "删除模型「" + name + "」", before, null);
     }
 
     /** 返回统一模型标价库（优先 OpenRouter 实时标价，离线回退内置参考价）。 */
@@ -172,10 +188,31 @@ public class ModelAdminService {
             }
         }
 
+        ApplyOfficialPricingResult res = new ApplyOfficialPricingResult(
+                created, updated, skipped, List.copyOf(appliedModels), List.copyOf(skippedModels));
         if (created + updated > 0) {
             events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
+            audit.record("model.apply_official_pricing", "model", "batch",
+                    String.format("批量套用官方标价：新增 %d，更新 %d，跳过 %d", created, updated, skipped),
+                    null, res);
         }
-        return new ApplyOfficialPricingResult(created, updated, skipped, List.copyOf(appliedModels), List.copyOf(skippedModels));
+        return res;
+    }
+
+    private static Map<String, Object> modelSnapshot(ModelEntity m) {
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("name", m.getName());
+        ModelPrice p = m.toPrice();
+        if (p != null) {
+            snap.put("inputPrice", p.inputPrice());
+            snap.put("outputPrice", p.outputPrice());
+            snap.put("cacheReadPrice", p.cacheReadPrice());
+            snap.put("cacheWritePrice", p.cacheWritePrice());
+            snap.put("pricingRules", p.pricingRules());
+        }
+        snap.put("aliases", m.getAliases().stream().sorted().toList());
+        snap.put("fallbackModels", m.getFallbackModels());
+        return snap;
     }
 
     private static ModelPrice toModelPrice(String modelName, OfficialModelPrice official) {

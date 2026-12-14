@@ -1,0 +1,69 @@
+package com.lynn.gateway.admin.dto;
+
+import com.lynn.gateway.domain.PricingRules;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 网关脱敏配置快照（供备份、审计与跨环境迁移使用；绝不包含上游明文 apiKey、代理密码或 Webhook 签名密钥）。
+ */
+public record ConfigSnapshot(
+        int schemaVersion,
+        OffsetDateTime exportedAt,
+        List<ModelEntry> models,
+        BreakerSettingsBody breakerSettings,
+        List<BreakerRuleEntry> breakerRules,
+        List<ChannelEntry> channels,
+        List<AlertWebhookEntry> alertWebhooks,
+        TraceRetentionEntry traceRetention
+) {
+    public static final int CURRENT_VERSION = 1;
+
+    public record ModelEntry(
+            String name,
+            BigDecimal inputPrice,
+            BigDecimal outputPrice,
+            BigDecimal cacheReadPrice,
+            BigDecimal cacheWritePrice,
+            PricingRules pricingRules,
+            List<String> aliases,
+            List<String> fallbackModels
+    ) {}
+
+    public record BreakerRuleEntry(
+            String name,
+            Set<Integer> statusCodes,
+            String keyword,
+            long openSeconds,
+            boolean enabled
+    ) {}
+
+    public record ChannelEntry(
+            String name,
+            String protocol,
+            String baseUrl,
+            Map<String, String> deployments,
+            int priority,
+            int weight,
+            boolean enabled
+    ) {}
+
+    public record AlertWebhookEntry(
+            String name,
+            String provider,
+            String url,
+            List<String> events,
+            BigDecimal lowBalanceThreshold,
+            int cooldownSeconds,
+            boolean enabled
+    ) {}
+
+    public record TraceRetentionEntry(
+            Integer previewRetentionDays,
+            Integer logRetentionDays,
+            boolean autoCleanupEnabled
+    ) {}
+}

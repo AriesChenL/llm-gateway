@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  PhChartLineUp, PhListMagnifyingGlass, PhFlask, PhPlugs, PhCurrencyDollar, PhUsers, PhKey, PhBookOpenText, PhPlus, PhMagnifyingGlass, PhFunnel, PhShieldWarning,
+  PhBell, PhChartLineUp, PhClipboardText, PhGridFour, PhListMagnifyingGlass, PhFlask, PhPlugs, PhCurrencyDollar, PhUsers, PhKey, PhBookOpenText, PhPlus, PhMagnifyingGlass, PhFunnel, PhShieldWarning,
   PhSun, PhMoon, PhDesktop,
 } from '@phosphor-icons/vue'
 import { gateway } from '../health'
@@ -24,8 +24,11 @@ const base: Command[] = [
   { id: 'stats', label: '监控统计', group: '跳转', icon: PhChartLineUp, keywords: 'stats dashboard 看板 监控', run: go('/stats'), hint: '/stats' },
   { id: 'logs', label: '请求 Trace', group: '跳转', icon: PhListMagnifyingGlass, keywords: 'logs trace 日志 请求', run: go('/logs'), hint: '/logs' },
   { id: 'playground', label: '模型调试', group: '跳转', icon: PhFlask, keywords: 'playground debug chat test cache 模型 调试 对话 缓存', run: go('/playground'), hint: '/playground' },
+  { id: 'alerts', label: '告警通知', group: '跳转', icon: PhBell, keywords: 'alerts webhook feishu slack discord 告警 通知 飞书', run: go('/alerts'), hint: '/alerts' },
+  { id: 'ops', label: '审计与备份', group: '跳转', icon: PhClipboardText, keywords: 'audit ops backup export import 审计 日志 备份 导出 导入', run: go('/ops'), hint: '/ops' },
   { id: 'channels', label: '渠道', group: '跳转', icon: PhPlugs, keywords: 'channels 渠道 上游', run: go('/channels'), hint: '/channels' },
   { id: 'models', label: '模型', group: '跳转', icon: PhCurrencyDollar, keywords: 'models price alias 价格 模型 别名 目录', run: go('/models'), hint: '/models' },
+  { id: 'matrix', label: '容灾矩阵', group: '跳转', icon: PhGridFour, keywords: 'matrix resilience single point 容灾 矩阵 单点 覆盖', run: go('/matrix'), hint: '/matrix' },
   { id: 'breaker', label: '熔断策略', group: '跳转', icon: PhShieldWarning, keywords: 'breaker circuit 熔断 降级 规则', run: go('/breaker'), hint: '/breaker' },
   { id: 'keys', label: 'API Key', group: '跳转', icon: PhKey, keywords: 'keys api key 密钥', run: go('/keys'), hint: '/keys' },
   { id: 'users', label: '用户', group: '跳转', icon: PhUsers, keywords: 'users 用户 充值', run: go('/users'), hint: '/users' },
