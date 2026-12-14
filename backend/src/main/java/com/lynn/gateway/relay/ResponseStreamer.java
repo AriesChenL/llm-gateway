@@ -2,6 +2,7 @@ package com.lynn.gateway.relay;
 
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.protocol.ir.CanonicalStreamEvent;
@@ -93,6 +94,27 @@ public class ResponseStreamer {
             }
             throw e;
         }
+    }
+
+    /** 转发向量化上游响应：读取用量并按需跨协议转换为标准 OpenAI Embeddings JSON 后写回调用方。 */
+    public void writeEmbeddingResponse(RelayContext ctx, EmbeddingAdapter adapter, UpstreamResponse upstream,
+                                       String externalModel) throws IOException {
+        byte[] raw;
+        try (InputStream in = upstream.body()) {
+            raw = readAll(in);
+        }
+        byte[] outBytes;
+        try {
+            outBytes = adapter.transformResponse(raw, ctx.body(), externalModel, ctx.usage(), json);
+        } catch (IOException e) {
+            throw new UpstreamStreamException(e);
+        }
+        HttpServletResponse res = ctx.response();
+        res.setStatus(upstream.status());
+        String contentType = adapter.isPassthrough() ? upstream.header("content-type") : null;
+        res.setContentType(contentType != null ? contentType : "application/json");
+        ctx.firstByte();
+        writeBody(res.getOutputStream(), outBytes);
     }
 
     /** 把上游的非故障 4xx 错误返回给调用方；同协议原样透传，跨协议转成入口协议错误格式。 */

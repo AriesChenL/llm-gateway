@@ -87,7 +87,14 @@ public class UpstreamClient {
     public UpstreamResponse send(Channel channel, ProtocolAdapter protocol, String upstreamModel,
                                  byte[] body, boolean stream, HttpServletRequest client)
             throws IOException, InterruptedException {
-        URI uri = resolveUri(channel.baseUrl(), protocol.upstreamPath(upstreamModel, stream));
+        return sendPath(channel, protocol, protocol.upstreamPath(upstreamModel, stream), body, stream, client);
+    }
+
+    /** 向渠道指定相对路径发送 JSON POST 请求（复用于对话转发与 Embeddings 等非对话端点）。 */
+    public UpstreamResponse sendPath(Channel channel, ProtocolAdapter protocol, String relativePath,
+                                     byte[] body, boolean stream, HttpServletRequest client)
+            throws IOException, InterruptedException {
+        URI uri = resolveUri(channel.baseUrl(), relativePath);
         Request.Builder reqBuilder = new Request.Builder()
                 .url(uri.toString())
                 .header("Content-Type", "application/json")
@@ -103,9 +110,12 @@ public class UpstreamClient {
         ExecutedCall executed = execute(channel, reqBuilder.build(), headerTimeout, socketReadTimeout);
         Response res = executed.response();
         ResponseBody resBody = res.body();
-        InputStream streamBody = resBody != null ? resBody.byteStream() : InputStream.nullInputStream();
+        if (resBody == null) {
+            res.close();
+            return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), InputStream.nullInputStream());
+        }
         return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()),
-                new IdleTimeoutInputStream(streamBody, properties.idleTimeout(), watchdogs, executed.call()::cancel));
+                new IdleTimeoutInputStream(resBody.byteStream(), properties.idleTimeout(), watchdogs, executed.call()::cancel));
     }
 
     /** 不带请求体的 GET，比如拉取上游模型列表；响应体一次读完，不需要空闲超时。 */
@@ -120,8 +130,11 @@ public class UpstreamClient {
         Duration timeout = properties.streamResponseTimeout();
         Response res = execute(channel, reqBuilder.build(), timeout, timeout).response();
         ResponseBody resBody = res.body();
-        InputStream streamBody = resBody != null ? resBody.byteStream() : InputStream.nullInputStream();
-        return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), streamBody);
+        if (resBody == null) {
+            res.close();
+            return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), InputStream.nullInputStream());
+        }
+        return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), resBody.byteStream());
     }
 
     private record ExecutedCall(Call call, Response response) {}

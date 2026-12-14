@@ -19,6 +19,7 @@ import tools.jackson.databind.node.ObjectNode;
 /** 一次转发请求在 {@link RelayFilter} 链中流转时的状态，最终生成这次请求的 trace。 */
 public class RelayContext {
     private final ProtocolAdapter protocol;
+    private final RelayOperation operation;
     private final HttpServletRequest request;
     private final HttpServletResponse response;
     private final UUID traceId = UUID.randomUUID();
@@ -44,12 +45,21 @@ public class RelayContext {
     private String clientApp;
 
     public RelayContext(ProtocolAdapter protocol, HttpServletRequest request, HttpServletResponse response) {
+        this(protocol, RelayOperation.CHAT, request, response);
+    }
+
+    public RelayContext(ProtocolAdapter protocol, RelayOperation operation,
+                        HttpServletRequest request, HttpServletResponse response) {
         this.protocol = protocol;
+        this.operation = operation == null ? RelayOperation.CHAT : operation;
         this.request = request;
         this.response = response;
     }
 
     public ProtocolAdapter protocol() { return protocol; }
+    public boolean isEmbedding() { return operation == RelayOperation.EMBEDDING; }
+    /** 写入 Trace 与 Prometheus 指标的入口协议标识（向量请求独立标记为 openai_embeddings）。 */
+    public String traceProtocol() { return isEmbedding() ? "openai_embeddings" : protocol.id(); }
     public HttpServletRequest request() { return request; }
     public HttpServletResponse response() { return response; }
     public UUID traceId() { return traceId; }
@@ -127,7 +137,7 @@ public class RelayContext {
 
     public RequestLog toLog(BigDecimal cost) {
         TracePrefixSnapshot snap = prefixSnapshot == null ? TracePrefixSnapshot.EMPTY : prefixSnapshot;
-        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), protocol.id(), model, requestedModel, stream, channelId,
+        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), traceProtocol(), model, requestedModel, stream, channelId,
                 upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, elapsedMs(),
                 usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost,
                 snap.systemHash(), snap.prefixHash(), snap.messageCount(), snap.requestPreview(),

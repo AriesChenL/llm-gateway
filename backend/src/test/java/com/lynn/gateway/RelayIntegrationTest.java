@@ -1563,4 +1563,79 @@ class RelayIntegrationTest {
         assertThat(saved.statusCode()).isEqualTo(200);
         assertThat(json.readTree(saved.body()).at("/settings/slowRouting/ttftThresholdMs").asInt()).isEqualTo(600);
     }
+
+    @Test
+    void embeddingsSupportOpenAiPassthroughGlmGeminiFallbackBillingAndChannelProbe() throws Exception {
+        // 1. OpenAI 同协议直通 + 计费 + Trace (protocol=openai_embeddings) + 后台向量探活
+        price("text-embedding-3-small", "0.02", "0", "0", "0");
+        Upstream openaiUp = jsonUpstream(200, """
+                {"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.11,0.22]}],"model":"text-embedding-3-small","usage":{"prompt_tokens":100000,"total_tokens":100000}}""");
+        long openaiChannelId = channel("openai", openaiUp, "sk-emb-up", "text-embedding-3-small", Map.of(), 10);
+
+        HttpResponse<String> openaiRes = post("/v1/embeddings", """
+                {"model":"text-embedding-3-small","input":["hello","world"],"dimensions":512}""",
+                "Authorization", "Bearer " + KEY);
+        assertThat(openaiRes.statusCode()).isEqualTo(200);
+        assertThat(openaiUp.headers.getFirst()).containsEntry("path", "/v1/embeddings");
+        assertThat(json.readTree(openaiUp.bodies.getFirst()).path("dimensions").asInt()).isEqualTo(512);
+        RequestLog embLog = log(openaiRes);
+        assertThat(embLog.protocol()).isEqualTo("openai_embeddings");
+        assertThat(embLog.inputTokens()).isEqualTo(100_000);
+        assertThat(embLog.outputTokens()).isZero();
+        assertThat(embLog.cost()).isEqualByComparingTo("0.002000"); // 100k * $0.02 / 1M
+        assertThat(embLog.messageCount()).isEqualTo(2);
+
+        // 后台「测试渠道」检测到向量模型时自动发 POST /v1/embeddings
+        HttpResponse<String> probeRes = admin("POST", "/admin/channels/" + openaiChannelId + "/test",
+                "{\"model\":\"text-embedding-3-small\"}");
+        assertThat(probeRes.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(probeRes.body()).path("ok").asBoolean()).isTrue();
+        assertThat(openaiUp.headers.getLast()).containsEntry("path", "/v1/embeddings");
+
+        // 2. GLM 原生路径 /embeddings（不拼 /v1）
+        price("embedding-3", "0.07", "0", "0", "0");
+        Upstream glmUp = jsonUpstream(200, """
+                {"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.33,0.44]}],"model":"embedding-3","usage":{"prompt_tokens":50,"total_tokens":50}}""");
+        channel("glm", glmUp, "sk-glm-up", "embedding-3", Map.of(), 10);
+        HttpResponse<String> glmRes = post("/v1/embeddings", """
+                {"model":"embedding-3","input":"智谱向量测试"}""", "Authorization", "Bearer " + KEY);
+        assertThat(glmRes.statusCode()).isEqualTo(200);
+        assertThat(glmUp.headers.getFirst()).containsEntry("path", "/embeddings");
+
+        // 3. Gemini 跨协议转换（OpenAI /v1/embeddings -> Gemini :batchEmbedContents，含 base64 编码）
+        price("gemini-embedding-001", "0.15", "0", "0", "0");
+        Upstream geminiUp = jsonUpstream(200, """
+                {"embeddings":[{"values":[0.5,-1.25],"statistics":{"tokenCount":12}},{"values":[1.0,2.0],"statistics":{"tokenCount":8}}]}""");
+        channel("gemini", geminiUp, "AIza-emb", "gemini-embedding-001", Map.of(), 10);
+        HttpResponse<String> geminiRes = post("/v1/embeddings", """
+                {"model":"gemini-embedding-001","input":["doc1","doc2"],"dimensions":256,"encoding_format":"base64"}""",
+                "Authorization", "Bearer " + KEY);
+        assertThat(geminiRes.statusCode()).isEqualTo(200);
+        assertThat(geminiUp.headers.getFirst()).containsEntry("path", "/v1beta/models/gemini-embedding-001:batchEmbedContents");
+        JsonNode geminiOut = json.readTree(geminiRes.body());
+        assertThat(geminiOut.path("object").asString()).isEqualTo("list");
+        assertThat(geminiOut.path("data")).hasSize(2);
+        assertThat(geminiOut.at("/data/0/embedding").isString()).isTrue();
+        assertThat(geminiOut.at("/usage/prompt_tokens").asLong()).isEqualTo(20);
+
+        // 4. 不支持向量的渠道（Anthropic）优雅跳过并跨模型降级到 OpenAI 向量模型
+        price("emb-primary", "0.05", "0", "0", "0");
+        ModelEntity primaryModel = models.findById("emb-primary").orElseThrow();
+        primaryModel.replaceFallbackModels(List.of("text-embedding-3-small"));
+        models.save(primaryModel);
+        Upstream anthUp = jsonUpstream(200, "{}");
+        channel("anthropic", anthUp, "sk-ant", "emb-primary", Map.of(), 10);
+        caches.getCacheNames().forEach(n -> { var c = caches.getCache(n); if (c != null) c.clear(); });
+
+        HttpResponse<String> fbRes = post("/v1/embeddings", """
+                {"model":"emb-primary","input":"fallback test"}""", "Authorization", "Bearer " + KEY);
+        assertThat(fbRes.statusCode()).isEqualTo(200);
+        assertThat(fbRes.headers().firstValue("x-fallback-model")).contains("text-embedding-3-small");
+        assertThat(anthUp.bodies).isEmpty();
+
+        // 5. 缺少 input 返回 400
+        HttpResponse<String> badRes = post("/v1/embeddings", """
+                {"model":"text-embedding-3-small"}""", "Authorization", "Bearer " + KEY);
+        assertThat(badRes.statusCode()).isEqualTo(400);
+    }
 }

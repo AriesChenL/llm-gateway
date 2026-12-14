@@ -54,10 +54,11 @@ class GeminiGenerateContentAdapterTest {
                   "models": [
                     {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent", "countTokens"]},
                     {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]},
-                    {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]}
+                    {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+                    {"name": "models/aqa", "supportedGenerationMethods": ["generateAnswer"]}
                   ]
                 }""");
-        assertThat(gemini.parseModelIds(list)).containsExactly("gemini-2.5-pro", "gemini-2.5-flash");
+        assertThat(gemini.parseModelIds(list)).containsExactly("gemini-2.5-pro", "gemini-2.5-flash", "text-embedding-004");
     }
 
     @Test

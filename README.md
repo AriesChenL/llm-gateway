@@ -5,8 +5,8 @@
 ## 功能
 
 - **多协议统一入口与透明转译**：
-  - 对外暴露 OpenAI `POST /v1/chat/completions`、OpenAI Responses `POST /v1/responses`、Anthropic `POST /v1/messages` 以及 `GET /v1/models`，支持流式与非流式、工具调用与多模态图片输入。
-  - 上游支持 6 种原生厂商协议：`openai`、`openai_responses`、`anthropic`、`gemini`、`deepseek`、`glm`。
+  - 对外暴露 OpenAI `POST /v1/chat/completions`、OpenAI Responses `POST /v1/responses`、Anthropic `POST /v1/messages`、**OpenAI Embeddings `POST /v1/embeddings`** 以及 `GET /v1/models`，支持流式与非流式、工具调用、多模态图片输入与 RAG 文本向量化。
+  - 上游支持 6 种原生厂商协议：`openai`、`openai_responses`、`anthropic`、`gemini`、`deepseek`、`glm`（Embeddings 支持 OpenAI / 兼容中转 / GLM 直通及 Gemini `:batchEmbedContents` 跨协议转译）。
   - **同协议零损耗直通，跨协议统一 IR 双向适配**：入口与渠道协议一致时原样透传（保留缓存标记与扩展字段）；跨协议时通过统一 IR + 各厂商官方 Java SDK（OpenAI / Anthropic / Google GenAI / ZAI）自动转换。
 - **统一模型目录与跨模型降级链**：后台维护对外模型目录、别名与有序降级链（`fallbackModels`），并支持一键同步 OpenRouter 官方标价。当主模型的所有可用渠道均失败或熔断时，自动按序尝试备选模型，按实际执行模型计费并在响应头返回 `x-fallback-model`。
 - **渠道管理与独立代理**：每个渠道可配置提供哪些对外模型（支持从上游拉取模型列表）、优先级、权重、启用状态以及渠道级 HTTP / HTTPS / SOCKS5 代理。上游 Key 与代理凭据均经 AES-GCM 加密落库，后台不回显。

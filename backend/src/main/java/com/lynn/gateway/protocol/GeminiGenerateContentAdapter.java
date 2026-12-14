@@ -92,7 +92,7 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
         return "/v1beta/models";
     }
 
-    /** 解析 Gemini GET /v1beta/models 响应：过滤支持 generateContent 的模型并剥离 {@code models/} 前缀。 */
+    /** 解析 Gemini GET /v1beta/models 响应：保留支持 generateContent 或 embedContent 的模型并剥离 {@code models/} 前缀。 */
     @Override
     public List<String> parseModelIds(JsonNode body) {
         List<String> ids = new ArrayList<>();
@@ -470,7 +470,8 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
         JsonNode methods = modelNode.path("supportedGenerationMethods");
         if (!methods.isArray() || methods.isEmpty()) return true;
         for (JsonNode m : methods) {
-            if ("generateContent".equals(m.asString(""))) return true;
+            String method = m.asString("");
+            if ("generateContent".equals(method) || "embedContent".equals(method)) return true;
         }
         return false;
     }

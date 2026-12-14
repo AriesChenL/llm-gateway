@@ -50,6 +50,11 @@ public class RelayController {
         relay.handle(anthropic, req, res);
     }
 
+    @PostMapping("/v1/embeddings")
+    public void embeddings(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        relay.handleEmbedding(openai, req, res);
+    }
+
     /** 返回当前 API Key 可访问的已启用模型；绝不因余额/预算耗尽而拦截元信息查询。 */
     @GetMapping("/v1/models")
     public ResponseEntity<Object> models(HttpServletRequest req) {

@@ -181,7 +181,8 @@ class ChannelProxyAdminTest {
         ChannelRepository channelRepo = mock(ChannelRepository.class);
         when(channelRepo.findById(42L)).thenReturn(Optional.of(savedChannel));
 
-        ChannelTester tester = new ChannelTester(channelRepo, upstreamClient, json, protocols, sdkRegistry);
+        ChannelTester tester = new ChannelTester(channelRepo, upstreamClient, json, protocols,
+                new com.lynn.gateway.protocol.embedding.EmbeddingRegistry(List.of()), sdkRegistry);
 
         // 1. 新建态 openai + 临时代理
         upstream.status = 200;
@@ -204,15 +205,16 @@ class ChannelProxyAdminTest {
         assertThat(upstream.lastHeaders.get("x-api-key")).isEqualTo("sk-ant");
         assertThat(upstream.lastHeaders.get("anthropic-version")).isNotBlank();
 
-        // 4. 新建态 gemini + 临时代理（剥离 models/ 并过滤 generateContent）
+        // 4. 新建态 gemini + 临时代理（剥离 models/，保留 generateContent 与 embedContent，过滤其他方法）
         upstream.body = """
                 {"models":[
                   {"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]},
-                  {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}
+                  {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]},
+                  {"name":"models/aqa","supportedGenerationMethods":["generateAnswer"]}
                 ]}""";
         UpstreamModels gmModels = tester.upstreamModels(
                 new UpstreamModelsRequest("gemini", upstream.url(), "AIza-k", authProxy, null));
-        assertThat(gmModels.models()).containsExactly("gemini-2.5-pro");
+        assertThat(gmModels.models()).containsExactly("gemini-2.5-pro", "text-embedding-004");
         assertThat(proxy.paths).contains("/v1beta/models");
 
         // 5. 新建态 deepseek + 临时代理

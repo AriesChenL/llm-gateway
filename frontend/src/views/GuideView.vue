@@ -411,7 +411,7 @@ function goTrace() {
       </div>
     </section>
 
-    <!-- 区块 A：3 套标准协议入口速查卡 + GET /v1/models 发现端点 -->
+    <!-- 区块 A：4 套标准协议入口速查卡（对话 + 向量）+ GET /v1/models 发现端点 -->
     <section class="proto-section" aria-label="标准协议入口">
       <div class="proto-grid">
         <div
@@ -690,7 +690,7 @@ function goTrace() {
 
 .mono-input :deep(.el-input__inner),
 .mono-select :deep(.el-select__selected-item) {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
   font-size: 13px;
 }
 
@@ -753,7 +753,7 @@ function goTrace() {
 
 .proto-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -1129,7 +1129,7 @@ function goTrace() {
 }
 
 .err-type {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono), monospace;
   font-size: 13px;
   color: var(--text-primary);
   word-break: break-word;

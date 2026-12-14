@@ -42,7 +42,16 @@ public class RelayService {
     }
 
     public void handle(ProtocolAdapter protocol, HttpServletRequest req, HttpServletResponse res) throws IOException {
-        RelayContext ctx = new RelayContext(protocol, req, res);
+        execute(new RelayContext(protocol, RelayOperation.CHAT, req, res));
+    }
+
+    /** 处理标准 OpenAI {@code POST /v1/embeddings} 向量化请求，完整复用鉴权、限流、路由、熔断、计费与 Trace 链路。 */
+    public void handleEmbedding(ProtocolAdapter protocol, HttpServletRequest req, HttpServletResponse res) throws IOException {
+        execute(new RelayContext(protocol, RelayOperation.EMBEDDING, req, res));
+    }
+
+    private void execute(RelayContext ctx) throws IOException {
+        HttpServletResponse res = ctx.response();
         res.setHeader("x-trace-id", ctx.traceId().toString());
         try {
             new RelayChain(filters).next(ctx);
@@ -61,7 +70,9 @@ public class RelayService {
 
     private void settle(RelayContext ctx) {
         if (ctx.prefixSnapshot() == null && ctx.body() != null) {
-            ctx.prefixSnapshot(traceDiagnostics.captureBody(ctx.protocol(), ctx.body()));
+            ctx.prefixSnapshot(ctx.isEmbedding()
+                    ? traceDiagnostics.captureEmbeddingBody(ctx.body())
+                    : traceDiagnostics.captureBody(ctx.protocol(), ctx.body()));
         }
         Usage u = ctx.usage();
         long totalTokens = Math.max(0, u.input) + Math.max(0, u.output)

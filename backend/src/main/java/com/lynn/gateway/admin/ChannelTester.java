@@ -8,6 +8,8 @@ import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.ProtocolRegistry;
+import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
+import com.lynn.gateway.protocol.embedding.EmbeddingRegistry;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.upstream.ProxyConfig;
 import com.lynn.gateway.upstream.UpstreamClient;
@@ -18,7 +20,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -34,14 +38,16 @@ public class ChannelTester {
     private final UpstreamClient upstream;
     private final JsonMapper json;
     private final ProtocolRegistry protocols;
+    private final EmbeddingRegistry embeddings;
     private final VendorSdkRegistry sdkRegistry;
 
     public ChannelTester(ChannelRepository channels, UpstreamClient upstream, JsonMapper json,
-                         ProtocolRegistry protocols, VendorSdkRegistry sdkRegistry) {
+                         ProtocolRegistry protocols, EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry) {
         this.channels = channels;
         this.upstream = upstream;
         this.json = json;
         this.protocols = protocols;
+        this.embeddings = embeddings;
         this.sdkRegistry = sdkRegistry;
     }
 
@@ -54,6 +60,13 @@ public class ChannelTester {
         if (!models.contains(model)) throw GatewayException.badRequest("channel does not serve model " + model);
         ProtocolAdapter protocol = protocols.require(channel.protocol());
         String upstreamModel = channel.upstreamModel(model);
+
+        if (isEmbeddingModelName(model) || isEmbeddingModelName(upstreamModel)) {
+            Optional<EmbeddingAdapter> embOpt = embeddings.find(protocol.protocol());
+            if (embOpt.isPresent()) {
+                return probeEmbedding(channel, protocol, embOpt.get(), model, upstreamModel);
+            }
+        }
 
         if (protocol.usesSdkForAdminProbe()) {
             return sdkRegistry.require(protocol.protocol()).probe(channel, model, upstreamModel);
@@ -74,6 +87,37 @@ public class ChannelTester {
             Thread.currentThread().interrupt();
             return new ChannelTestResult(false, 0, msSince(started), model, upstreamModel, "interrupted");
         }
+    }
+
+    private ChannelTestResult probeEmbedding(Channel channel, ProtocolAdapter protocol, EmbeddingAdapter embAdapter,
+                                             String model, String upstreamModel) {
+        long started = System.nanoTime();
+        try {
+            UpstreamResponse res = upstream.sendPath(channel, protocol,
+                    embAdapter.upstreamPath(protocol, upstreamModel),
+                    json.writeValueAsBytes(embAdapter.probeBody(upstreamModel)), false, null);
+            String body;
+            try (InputStream in = res.body()) {
+                body = new String(in.readNBytes(SNIPPET), StandardCharsets.UTF_8);
+            }
+            return new ChannelTestResult(res.status() / 100 == 2, res.status(), msSince(started), model, upstreamModel, body);
+        } catch (IOException e) {
+            return new ChannelTestResult(false, 0, msSince(started), model, upstreamModel, e.toString());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new ChannelTestResult(false, 0, msSince(started), model, upstreamModel, "interrupted");
+        }
+    }
+
+    static boolean isEmbeddingModelName(String name) {
+        if (name == null || name.isBlank()) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.contains("embed")
+                || lower.startsWith("bge-") || lower.contains("/bge-")
+                || lower.startsWith("e5-") || lower.contains("/e5-")
+                || lower.startsWith("gte-") || lower.contains("/gte-")
+                || lower.startsWith("m3e-") || lower.contains("/m3e-")
+                || lower.startsWith("voyage-") || lower.contains("/voyage-");
     }
 
     private static long msSince(long startNanos) {

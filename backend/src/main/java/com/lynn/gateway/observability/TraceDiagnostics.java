@@ -39,6 +39,8 @@ public class TraceDiagnostics {
     private static final int HASH_HEX_LENGTH = 12;
     private static final int BASE64_DATA_REDACT_MIN_LEN = 64;
     private static final int INLINE_MEDIA_REDACT_MIN_LEN = 128;
+    private static final int MAX_EMBEDDING_PREVIEW_ITEMS = 8;
+    private static final int MAX_EMBEDDING_PREVIEW_ITEM_CHARS = 1024;
 
     private final TraceProperties properties;
     private final JsonMapper json;
@@ -53,6 +55,80 @@ public class TraceDiagnostics {
         if (body == null) return TracePrefixSnapshot.EMPTY;
         Protocol protocol = adapter == null ? Protocol.OPENAI : adapter.protocol();
         return extractFromBody(protocol, body);
+    }
+
+    /**
+     * 为 Embeddings 向量请求采集输入条数与轻量截断快照（不计算对话 Prompt Cache 前缀哈希）。
+     * 针对大批量 RAG 文档输入先裁剪条目数与单条长度再序列化，避免大对象拷贝与 GC 压力。
+     */
+    public TracePrefixSnapshot captureEmbeddingBody(ObjectNode body) {
+        if (body == null) return TracePrefixSnapshot.EMPTY;
+        Integer itemCount = null;
+        JsonNode input = body.get("input");
+        if (input != null && !input.isNull()) {
+            if (input.isString()) {
+                itemCount = 1;
+            } else if (input.isArray()) {
+                // 区分单条 token ID 数组（如 [101, 204]）与批量字符串/二维数组
+                boolean allNumbers = !input.isEmpty();
+                for (JsonNode child : input) {
+                    if (!child.isNumber()) {
+                        allNumbers = false;
+                        break;
+                    }
+                }
+                itemCount = allNumbers ? 1 : input.size();
+            }
+        }
+        String preview = properties.storeRequestPreview() ? buildEmbeddingPreview(body) : null;
+        return new TracePrefixSnapshot(null, null, itemCount, preview);
+    }
+
+    private String buildEmbeddingPreview(ObjectNode body) {
+        ObjectNode compact = JsonNodeFactory.instance.objectNode();
+        for (Map.Entry<String, JsonNode> e : body.properties()) {
+            String key = e.getKey();
+            JsonNode val = e.getValue();
+            if ("input".equals(key)) {
+                compact.set(key, compactEmbeddingInput(val));
+            } else {
+                compact.set(key, sanitizeForPreview(val));
+            }
+        }
+        return buildPreview(compact);
+    }
+
+    private static JsonNode compactEmbeddingInput(JsonNode input) {
+        if (input == null || input.isNull()) return JsonNodeFactory.instance.nullNode();
+        if (input.isString()) {
+            return JsonNodeFactory.instance.stringNode(truncateEmbeddingItem(input.asString("")));
+        }
+        if (input.isArray()) {
+            ArrayNode out = JsonNodeFactory.instance.arrayNode();
+            int limit = Math.min(input.size(), MAX_EMBEDDING_PREVIEW_ITEMS);
+            for (int i = 0; i < limit; i++) {
+                JsonNode item = input.get(i);
+                if (item.isString()) {
+                    out.add(truncateEmbeddingItem(item.asString("")));
+                } else if (item.isArray() && item.size() > 32) {
+                    out.add("<token array: " + item.size() + " items>");
+                } else {
+                    out.add(item);
+                }
+            }
+            if (input.size() > limit) {
+                out.add("... (+" + (input.size() - limit) + " more items)");
+            }
+            return out;
+        }
+        return input;
+    }
+
+    private static String truncateEmbeddingItem(String text) {
+        if (text.length() <= MAX_EMBEDDING_PREVIEW_ITEM_CHARS) return text;
+        int cut = MAX_EMBEDDING_PREVIEW_ITEM_CHARS;
+        if (Character.isHighSurrogate(text.charAt(cut - 1))) cut--;
+        return text.substring(0, cut) + "... [" + text.length() + " chars]";
     }
 
     /**

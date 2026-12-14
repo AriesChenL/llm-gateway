@@ -5,8 +5,8 @@
 
 import { INGRESS_PROTOCOL_OPTIONS, type IngressProtocolId, type IngressProtocolOption } from '../constants/protocols'
 
-/** 入口协议 ID 与全站 protocols.ts 保持单一事实来源（'openai' | 'openai_responses' | 'anthropic'）。 */
-export type IngressProtocol = IngressProtocolId
+/** 接入指南覆盖的全部对外入口协议（含 3 套对话协议 + 1 套标准向量入口）。 */
+export type IngressProtocol = IngressProtocolId | 'openai_embeddings'
 export type SdkLang = 'curl' | 'python' | 'node'
 export type ClientApp = 'claude_code' | 'codex_cli' | 'cursor_cherry'
 export type QuickKeySnippetId = 'curl' | 'claude_code' | 'codex_cli' | 'openai_sdk'
@@ -25,13 +25,31 @@ export interface GeneratedSnippet {
   tips?: string[]
 }
 
-export type IngressProtocolSpec = IngressProtocolOption
+export type IngressProtocolSpec = Omit<IngressProtocolOption, 'id' | 'value'> & {
+  id: IngressProtocol
+  value: IngressProtocol
+}
 
 export const DEFAULT_API_KEY_PLACEHOLDER = 'sk-your-api-key'
 export const FALLBACK_MODELS = ['gpt-4o', 'claude-sonnet-4'] as const
 
-/** 网关实际对外暴露的三套 POST 转发入口（见 RelayController.java，复用 protocols.ts 注册表）。 */
-export const INGRESS_PROTOCOLS: readonly IngressProtocolSpec[] = INGRESS_PROTOCOL_OPTIONS
+const EMBEDDING_INGRESS_SPEC: IngressProtocolSpec = {
+  id: 'openai_embeddings',
+  value: 'openai_embeddings',
+  label: 'OpenAI Embeddings',
+  method: 'POST',
+  path: '/v1/embeddings',
+  endpoint: '/v1/embeddings',
+  authHeader: 'Authorization: Bearer <KEY>',
+  authNote: 'Bearer 鉴权；支持 OpenAI / 兼容中转 / GLM 直通与 Gemini 原生跨协议转译',
+  useCase: 'RAG 知识库检索、语义搜索、LangChain / LlamaIndex / Dify',
+}
+
+/** 网关实际对外暴露的四套 POST 转发入口（见 RelayController.java）。 */
+export const INGRESS_PROTOCOLS: readonly IngressProtocolSpec[] = [
+  ...INGRESS_PROTOCOL_OPTIONS,
+  EMBEDDING_INGRESS_SPEC,
+]
 
 /** 是否处于 Vite 本地开发模式（vite.config.ts 仅代理 /admin，未代理 /v1/**）。 */
 export function isDevGatewayFallback(): boolean {
@@ -148,6 +166,21 @@ export function buildSdkSnippet(
         ].join('\n'),
       }
     }
+    if (protocol === 'openai_embeddings') {
+      return {
+        filename: 'curl · POST /v1/embeddings',
+        lang: 'bash',
+        code: [
+          `curl -X POST "${escDq(base)}/v1/embeddings" \\`,
+          `  -H "Authorization: Bearer ${escDq(key)}" \\`,
+          `  -H "Content-Type: application/json" \\`,
+          `  -d '{`,
+          `    "model": ${escJson(model)},`,
+          `    "input": ["LLM Gateway 统一大模型 API 网关", "支持多协议路由与 RAG 向量检索"]`,
+          `  }'`,
+        ].join('\n'),
+      }
+    }
     return {
       filename: 'curl · POST /v1/messages',
       lang: 'bash',
@@ -207,6 +240,27 @@ export function buildSdkSnippet(
           '    input="用一句话介绍你自己",',
           ')',
           'print(resp.output_text)',
+        ].join('\n'),
+      }
+    }
+    if (protocol === 'openai_embeddings') {
+      return {
+        filename: 'embeddings.py',
+        lang: 'python',
+        code: [
+          '# pip install openai',
+          'from openai import OpenAI',
+          '',
+          'client = OpenAI(',
+          `    base_url="${escDq(base)}/v1",`,
+          `    api_key="${escDq(key)}",`,
+          ')',
+          '',
+          'resp = client.embeddings.create(',
+          `    model="${escDq(model)}",`,
+          '    input=["LLM Gateway 统一大模型 API 网关", "支持多协议路由与 RAG 向量检索"],',
+          ')',
+          'print(len(resp.data), "vectors, dim =", len(resp.data[0].embedding))',
         ].join('\n'),
       }
     }
@@ -272,6 +326,27 @@ export function buildSdkSnippet(
         "  input: '用一句话介绍你自己',",
         '})',
         'console.log(resp.output_text)',
+      ].join('\n'),
+    }
+  }
+  if (protocol === 'openai_embeddings') {
+    return {
+      filename: 'embeddings.ts',
+      lang: 'typescript',
+      code: [
+        '// npm install openai',
+        "import OpenAI from 'openai'",
+        '',
+        'const client = new OpenAI({',
+        `  baseURL: '${escSq(base)}/v1',`,
+        `  apiKey: '${escSq(key)}',`,
+        '})',
+        '',
+        'const resp = await client.embeddings.create({',
+        `  model: '${escSq(model)}',`,
+        "  input: ['LLM Gateway 统一大模型 API 网关', '支持多协议路由与 RAG 向量检索'],",
+        '})',
+        'console.log(resp.data.length, resp.data[0]?.embedding.length)',
       ].join('\n'),
     }
   }

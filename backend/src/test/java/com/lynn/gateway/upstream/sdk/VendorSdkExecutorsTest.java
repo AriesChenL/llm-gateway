@@ -190,11 +190,12 @@ class VendorSdkExecutorsTest {
                     {
                       "models": [
                         {"name": "models/gemini-2.5-pro", "supportedGenerationMethods": ["generateContent"]},
-                        {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]}
+                        {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
+                        {"name": "models/aqa", "supportedGenerationMethods": ["generateAnswer"]}
                       ]
                     }""";
             List<String> models = executor.listModels(ch);
-            assertThat(models).containsExactly("gemini-2.5-pro");
+            assertThat(models).containsExactly("gemini-2.5-pro", "text-embedding-004");
 
             // 4. 401 错误映射到 SdkInvocationException
             u.status = 401;

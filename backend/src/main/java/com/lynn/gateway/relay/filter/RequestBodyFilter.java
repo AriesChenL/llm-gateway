@@ -41,7 +41,32 @@ public class RequestBodyFilter implements RelayFilter {
         if (!(parsed instanceof ObjectNode body)) throw GatewayException.badRequest("body must be a JSON object");
         String model = body.path("model").asString("");
         if (model.isEmpty()) throw GatewayException.badRequest("model is required");
-        ctx.parsed(body, model, body.path("stream").asBoolean(false));
+        if (ctx.isEmbedding()) {
+            validateEmbeddingBody(body);
+            ctx.parsed(body, model, false);
+        } else {
+            ctx.parsed(body, model, body.path("stream").asBoolean(false));
+        }
         chain.next(ctx);
+    }
+
+    private static void validateEmbeddingBody(ObjectNode body) {
+        JsonNode input = body.get("input");
+        if (input == null || input.isNull()) {
+            throw GatewayException.badRequest("input is required");
+        }
+        if (input.isArray() && input.isEmpty()) {
+            throw GatewayException.badRequest("input array must not be empty");
+        }
+        if (!input.isString() && !input.isArray()) {
+            throw GatewayException.badRequest("input must be a string or non-empty array");
+        }
+        JsonNode fmt = body.get("encoding_format");
+        if (fmt != null && !fmt.isNull()) {
+            String v = fmt.asString("");
+            if (!"float".equals(v) && !"base64".equals(v)) {
+                throw GatewayException.badRequest("encoding_format must be 'float' or 'base64'");
+            }
+        }
     }
 }

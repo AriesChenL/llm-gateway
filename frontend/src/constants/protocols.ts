@@ -223,9 +223,39 @@ export const INGRESS_PROTOCOL_OPTIONS: readonly IngressProtocolOption[] = PROTOC
 export const SUPPORTED_UPSTREAM_SUMMARY = PROTOCOL_LIST.map((p) => p.label).join(' / ')
 export const QUOTA_RULE_VENDOR_SUMMARY = 'OpenAI、Anthropic、Gemini、DeepSeek、GLM'
 
-export function getProtocolMeta(protocol: string | null | undefined): ProtocolMeta | null {
+/** 非渠道级协议、但会在 Trace / 接入指南中出现的独立入口操作元数据（如 /v1/embeddings）。 */
+const EXTRA_PROTOCOL_META: Readonly<Record<string, Omit<ProtocolMeta, 'id'> & { id: string }>> = Object.freeze({
+  openai_embeddings: {
+    id: 'openai_embeddings',
+    label: 'OpenAI Embeddings',
+    shortLabel: 'Embeddings',
+    badgeLabel: 'embeddings',
+    displayName: 'OpenAI Embeddings',
+    ingressLabel: 'OpenAI Embeddings',
+    endpointPath: '/v1/embeddings',
+    supportsIngress: true,
+    ingress: {
+      method: 'POST',
+      authHeader: 'Authorization: Bearer <KEY>',
+      authNote: 'Bearer 鉴权；透明适配 OpenAI / 兼容中转 / GLM 与 Gemini 原生向量端点',
+      useCase: 'RAG 知识库检索、语义搜索、LangChain / LlamaIndex / Dify',
+    },
+    badgeTone: {
+      color: '#6d28d9',
+      bg: 'rgba(124, 58, 237, 0.1)',
+      border: 'rgba(124, 58, 237, 0.28)',
+      darkColor: '#a78bfa',
+      darkBg: 'rgba(139, 92, 246, 0.16)',
+      darkBorder: 'rgba(167, 139, 250, 0.34)',
+    },
+  },
+})
+
+export function getProtocolMeta(protocol: string | null | undefined): (Omit<ProtocolMeta, 'id'> & { id: string }) | null {
   if (!protocol) return null
-  return (PROTOCOL_REGISTRY as Record<string, ProtocolMeta | undefined>)[protocol] ?? null
+  return (PROTOCOL_REGISTRY as Record<string, ProtocolMeta | undefined>)[protocol]
+    ?? EXTRA_PROTOCOL_META[protocol]
+    ?? null
 }
 
 export function getProtocolLabel(protocol: string | null | undefined): string {

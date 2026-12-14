@@ -392,6 +392,71 @@
       "pricingRules": null,
       "popular": false,
       "note": "智谱高性价比轻量版"
+    },
+    {
+      "provider": "openai",
+      "providerLabel": "OpenAI",
+      "name": "text-embedding-3-small",
+      "aliases": [],
+      "inputPrice": 0.02,
+      "outputPrice": 0,
+      "cacheReadPrice": 0,
+      "cacheWritePrice": 0,
+      "pricingRules": null,
+      "popular": true,
+      "note": "通用高性价比向量模型（1536 维，支持降维）"
+    },
+    {
+      "provider": "openai",
+      "providerLabel": "OpenAI",
+      "name": "text-embedding-3-large",
+      "aliases": [],
+      "inputPrice": 0.13,
+      "outputPrice": 0,
+      "cacheReadPrice": 0,
+      "cacheWritePrice": 0,
+      "pricingRules": null,
+      "popular": true,
+      "note": "高精度多语种向量模型（3072 维，支持降维）"
+    },
+    {
+      "provider": "openai",
+      "providerLabel": "OpenAI",
+      "name": "text-embedding-ada-002",
+      "aliases": [],
+      "inputPrice": 0.1,
+      "outputPrice": 0,
+      "cacheReadPrice": 0,
+      "cacheWritePrice": 0,
+      "pricingRules": null,
+      "popular": false,
+      "note": "经典 1536 维文本向量模型"
+    },
+    {
+      "provider": "google",
+      "providerLabel": "Google",
+      "name": "gemini-embedding-001",
+      "aliases": ["text-embedding-004"],
+      "inputPrice": 0.15,
+      "outputPrice": 0,
+      "cacheReadPrice": 0,
+      "cacheWritePrice": 0,
+      "pricingRules": null,
+      "popular": true,
+      "note": "Gemini 原生多语种向量模型（支持经 /v1/embeddings 自动跨协议转译）"
+    },
+    {
+      "provider": "glm",
+      "providerLabel": "智谱 GLM",
+      "name": "embedding-3",
+      "aliases": [],
+      "inputPrice": 0.07,
+      "outputPrice": 0,
+      "cacheReadPrice": 0,
+      "cacheWritePrice": 0,
+      "pricingRules": null,
+      "popular": false,
+      "note": "智谱第三代高维文本向量模型（支持自定义维度）"
     }
   ]
 }

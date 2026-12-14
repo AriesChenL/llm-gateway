@@ -23,7 +23,7 @@ describe('guideSnippets', () => {
     expect(pickDefaultModel([], 'anthropic')).toBe('claude-sonnet-4')
   })
 
-  it('generates accurate SDK snippets for all 3 ingress protocols', () => {
+  it('generates accurate SDK snippets for all 4 ingress protocols', () => {
     const params = { baseUrl: 'https://gw.example.com/v1', model: 'gpt-4o', apiKey: 'sk-live-key' }
 
     const chat = buildSdkSnippet('curl', 'openai', params)
@@ -37,6 +37,14 @@ describe('guideSnippets', () => {
     const anth = buildSdkSnippet('node', 'anthropic', params)
     expect(anth.code).toContain("baseURL: 'https://gw.example.com'")
     expect(anth.code).not.toContain("baseURL: 'https://gw.example.com/v1'")
+
+    const embParams = { baseUrl: 'https://gw.example.com', model: 'text-embedding-3-small', apiKey: 'sk-live-key' }
+    const embCurl = buildSdkSnippet('curl', 'openai_embeddings', embParams)
+    expect(embCurl.code).toContain('https://gw.example.com/v1/embeddings')
+    const embPy = buildSdkSnippet('python', 'openai_embeddings', embParams)
+    expect(embPy.code).toContain('client.embeddings.create(')
+    const embNode = buildSdkSnippet('node', 'openai_embeddings', embParams)
+    expect(embNode.code).toContain('client.embeddings.create({')
   })
 
   it('generates client app and quick key snippets', () => {

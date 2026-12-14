@@ -169,7 +169,7 @@ public class GeminiSdkExecutor implements VendorSdkExecutor {
                 if (stripped.isEmpty()) continue;
                 allIds.add(stripped);
                 List<String> actions = m.supportedActions().orElse(List.of());
-                if (!actions.isEmpty() && !actions.contains("generateContent")) continue;
+                if (!actions.isEmpty() && !actions.contains("generateContent") && !actions.contains("embedContent")) continue;
                 ids.add(stripped);
             }
             return ids.isEmpty() ? allIds : ids;

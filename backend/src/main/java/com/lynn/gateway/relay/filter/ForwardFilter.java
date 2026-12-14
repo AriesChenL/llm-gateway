@@ -13,6 +13,8 @@ import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.observability.TraceDiagnostics;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.ProtocolRegistry;
+import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
+import com.lynn.gateway.protocol.embedding.EmbeddingRegistry;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.relay.ChannelExecutionSupport;
@@ -63,19 +65,22 @@ public class ForwardFilter implements RelayFilter {
     private final UpstreamClient upstream;
     private final ResponseStreamer streamer;
     private final ProtocolRegistry protocols;
+    private final EmbeddingRegistry embeddings;
     private final VendorSdkRegistry sdkRegistry;
     private final TraceDiagnostics traceDiagnostics;
     private final JsonMapper json;
 
     public ForwardFilter(RelayCatalog catalog, ChannelSelector selector, ChannelHealth health,
                          UpstreamClient upstream, ResponseStreamer streamer, ProtocolRegistry protocols,
-                         VendorSdkRegistry sdkRegistry, TraceDiagnostics traceDiagnostics, JsonMapper json) {
+                         EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry,
+                         TraceDiagnostics traceDiagnostics, JsonMapper json) {
         this.catalog = catalog;
         this.selector = selector;
         this.health = health;
         this.upstream = upstream;
         this.streamer = streamer;
         this.protocols = protocols;
+        this.embeddings = embeddings;
         this.sdkRegistry = sdkRegistry;
         this.traceDiagnostics = traceDiagnostics;
         this.json = json;
@@ -87,10 +92,13 @@ public class ForwardFilter implements RelayFilter {
         List<String> modelChain = catalog.resolveFallbackChain(primaryModel);
         if (modelChain.isEmpty()) modelChain = List.of(primaryModel);
         boolean multiModel = modelChain.size() > 1;
-        String convPrefix = ctx.protocol().conversationPrefix(ctx.body());
+        String convPrefix = ctx.isEmbedding()
+                ? embeddingAffinityPrefix(ctx.body())
+                : ctx.protocol().conversationPrefix(ctx.body());
 
         boolean anyChannelConfigured = false;
         boolean triedAny = false;
+        boolean anyEmbeddingUnsupported = false;
 
         for (String candidateModel : modelChain) {
             boolean isFallback = !candidateModel.equals(primaryModel);
@@ -109,6 +117,29 @@ public class ForwardFilter implements RelayFilter {
             CanonicalRequest decodedIr = null;
             String attemptModel = multiModel ? candidateModel : null;
             for (Channel channel : ordered) {
+                ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
+                if (ctx.isEmbedding()) {
+                    Optional<EmbeddingAdapter> embOpt = embeddings.find(upstreamAdapter.protocol());
+                    if (embOpt.isEmpty()) {
+                        anyEmbeddingUnsupported = true;
+                        ctx.attempted(new Attempt(channel.id(), 0,
+                                "protocol " + upstreamAdapter.id() + " does not support embeddings", 0, attemptModel));
+                        continue;
+                    }
+                    if (!health.tryAcquire(channel.id())) {
+                        ChannelHealthStatus status = health.status(channel.id());
+                        ctx.attempted(new Attempt(channel.id(), SKIPPED_BY_BREAKER,
+                                ChannelExecutionSupport.breakerSkipReason(status), 0, attemptModel));
+                        continue;
+                    }
+                    triedAny = true;
+                    if (tryEmbeddingChannel(ctx, channel, upstreamAdapter, embOpt.get(),
+                            candidateModel, candidatePrice, isFallback, attemptModel)) {
+                        return;
+                    }
+                    continue;
+                }
+
                 if (!health.tryAcquire(channel.id())) {
                     ChannelHealthStatus status = health.status(channel.id());
                     ctx.attempted(new Attempt(channel.id(), SKIPPED_BY_BREAKER,
@@ -116,7 +147,6 @@ public class ForwardFilter implements RelayFilter {
                     continue;
                 }
                 triedAny = true;
-                ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
                 boolean sameProtocol = ctx.protocol().id().equals(upstreamAdapter.id());
                 if (sameProtocol) {
                     if (tryPassthroughChannel(ctx, channel, upstreamAdapter, candidateModel, candidatePrice, isFallback, attemptModel)) {
@@ -136,10 +166,42 @@ public class ForwardFilter implements RelayFilter {
             throw new GatewayException(503, "model_not_available", "no channel serves model " + primaryModel);
         }
         if (!triedAny) {
+            if (anyEmbeddingUnsupported) {
+                throw new GatewayException(400, "invalid_request_error",
+                        "no configured channel for model " + primaryModel + " supports embeddings");
+            }
             throw new GatewayException(503, "upstream_unavailable",
                     "all channels serving model " + primaryModel + " are temporarily unavailable, trace " + ctx.traceId());
         }
         throw new GatewayException(502, "upstream_error", "all upstream channels failed, trace " + ctx.traceId());
+    }
+
+    /** 向量化请求上游调用（同协议直通或跨协议转换），复用熔断、软降级与故障切换语义。 */
+    private boolean tryEmbeddingChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
+                                        EmbeddingAdapter embAdapter, String candidateModel, ModelPrice candidatePrice,
+                                        boolean isFallback, String attemptModel) throws IOException {
+        long started = System.nanoTime();
+        String upstreamModel = channel.upstreamModel(candidateModel);
+        ObjectNode outgoingBody;
+        try {
+            outgoingBody = embAdapter.buildRequest(ctx.body(), upstreamModel);
+        } catch (GatewayException e) {
+            health.release(channel.id());
+            throw e;
+        }
+        ctx.prefixSnapshot(traceDiagnostics.captureEmbeddingBody(outgoingBody));
+        String relativePath = embAdapter.upstreamPath(upstreamAdapter, upstreamModel);
+        UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter, relativePath, outgoingBody, false, started, attemptModel);
+        if (res == null) return false;
+        return finishHttpChannel(ctx, channel, upstreamAdapter, res, upstreamModel, started,
+                candidateModel, candidatePrice, isFallback, attemptModel,
+                () -> streamer.writeEmbeddingResponse(ctx, embAdapter, res, candidateModel));
+    }
+
+    private static String embeddingAffinityPrefix(ObjectNode body) {
+        if (body == null) return "";
+        String raw = body.path("input").toString();
+        return raw.length() <= 256 ? raw : raw.substring(0, 256);
     }
 
     /** 同协议直通调用。每条出口都必须 record 或 release 一次，否则半开名额会被占住。 */
@@ -151,17 +213,31 @@ public class ForwardFilter implements RelayFilter {
         String upstreamModel = channel.upstreamModel(candidateModel);
         ObjectNode outgoingBody = upstreamAdapter.preparePassthroughBody(ctx.body(), upstreamModel, ctx.stream());
         ctx.prefixSnapshot(traceDiagnostics.captureBody(upstreamAdapter, outgoingBody));
+        String relativePath = upstreamAdapter.upstreamPath(upstreamModel, ctx.stream());
+        UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter, relativePath, outgoingBody, ctx.stream(), started, attemptModel);
+        if (res == null) return false;
+        return finishHttpChannel(ctx, channel, upstreamAdapter, res, upstreamModel, started,
+                candidateModel, candidatePrice, isFallback, attemptModel,
+                () -> streamer.relay(ctx, upstreamAdapter, res));
+    }
 
-        UpstreamResponse res;
+    @FunctionalInterface
+    private interface ResponseWriter {
+        void write() throws IOException;
+    }
+
+    private UpstreamResponse sendHttpChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
+                                             String relativePath, ObjectNode outgoingBody, boolean stream,
+                                             long started, String attemptModel) throws IOException {
         try {
-            res = upstream.send(channel, upstreamAdapter, upstreamModel,
-                    json.writeValueAsBytes(outgoingBody), ctx.stream(), ctx.request());
+            return upstream.sendPath(channel, upstreamAdapter, relativePath,
+                    json.writeValueAsBytes(outgoingBody), stream, ctx.request());
         } catch (IOException e) {
             Duration lat = ChannelExecutionSupport.elapsedSince(started);
             CallOutcome.Failure failure = ChannelExecutionSupport.classifyIoFailure(e);
             health.record(CallOutcome.failed(channel.id(), failure, e.toString(), lat));
             ctx.attempted(new Attempt(channel.id(), 0, e.toString(), lat.toMillis(), attemptModel));
-            return false;
+            return null;
         } catch (InterruptedException e) {
             health.release(channel.id());
             Thread.currentThread().interrupt();
@@ -170,7 +246,12 @@ public class ForwardFilter implements RelayFilter {
             health.release(channel.id());
             throw e;
         }
+    }
 
+    private boolean finishHttpChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
+                                      UpstreamResponse res, String upstreamModel, long started,
+                                      String candidateModel, ModelPrice candidatePrice, boolean isFallback,
+                                      String attemptModel, ResponseWriter writer) throws IOException {
         int status = res.status();
         if (status >= 400) {
             return handleError(ctx, channel, upstreamAdapter, res, upstreamModel, started,
@@ -183,7 +264,7 @@ public class ForwardFilter implements RelayFilter {
         ctx.attempted(new Attempt(channel.id(), status, null, lat.toMillis(), attemptModel));
         ctx.servedBy(channel.id(), upstreamModel, status);
         try {
-            streamer.relay(ctx, upstreamAdapter, res);
+            writer.write();
             Duration totalLat = ChannelExecutionSupport.elapsedSince(started);
             health.record(CallOutcome.response(channel.id(), status, null, null, totalLat));
             int ttft = ctx.ttftMs() != null ? ctx.ttftMs() : (int) Math.min(Integer.MAX_VALUE, totalLat.toMillis());
