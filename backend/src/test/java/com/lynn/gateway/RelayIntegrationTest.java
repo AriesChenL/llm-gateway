@@ -179,7 +179,7 @@ class RelayIntegrationTest {
         breakerRules.deleteAll();
         breakerSettings.deleteAll();
         breakerSource.reload();
-        userId = users.save(new UserEntity("u", BigDecimal.ONE)).getId();
+        userId = users.save(new UserEntity("u")).getId();
         users.addBalance(userId, BigDecimal.TEN);
         price("gpt-x", "2", "8", "0.5", "2.5");
         price("claude-x", "3", "15", "0.3", "3.75");
@@ -423,10 +423,7 @@ class RelayIntegrationTest {
     }
 
     @Test
-    void billing_chargesUsageWithCachePricesTimesGroupRatio() throws Exception {
-        UserEntity user = users.findById(userId).orElseThrow();
-        user.changeGroupRatio(new BigDecimal("1.5"));
-        users.save(user);
+    void billing_chargesUsageWithCachePricesTimesChannelMultiplier() throws Exception {
         Upstream u = upstream();
         u.response = """
                 data: {"type":"message_start","message":{"usage":{"input_tokens":5,"cache_creation_input_tokens":100,"cache_read_input_tokens":900,"output_tokens":1}}}
@@ -434,7 +431,10 @@ class RelayIntegrationTest {
                 data: {"type":"message_delta","delta":{},"usage":{"output_tokens":42}}
 
                 """;
-        channel("anthropic", u, "k", "claude-x", Map.of(), 0);
+        ChannelEntity ch = new ChannelEntity("k");
+        ch.configure("anthropic-1.5x", "anthropic", u.url(), null, Map.of("claude-x", "claude-x"),
+                0, 1, new BigDecimal("1.5"), true);
+        channels.save(ch);
 
         HttpResponse<String> r = post("/v1/messages",
                 "{\"model\":\"claude-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
@@ -1745,5 +1745,51 @@ class RelayIntegrationTest {
         }
         assertThat(riskByModel).containsEntry("ops-model-a", "healthy");
         assertThat(riskByModel).containsEntry("ops-model-b", "unavailable");
+    }
+
+    @Test
+    void channelPriceMultiplierAppliesPerServedChannelAndSupportsFailover() throws Exception {
+        // gpt-x 基准价：input=$2/M, output=$8/M；1M input + 0 output 基准费用 = $2.0
+        Upstream primary = jsonUpstream(200,
+                "{\"choices\":[],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":0}}");
+        Upstream backup = jsonUpstream(200,
+                "{\"choices\":[],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":0}}");
+
+        long primaryId = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"ch-premium","protocol":"openai","baseUrl":"%s","apiKey":"k1",
+                 "deployments":[{"model":"gpt-x"}],
+                 "priority":20,"weight":1,"priceMultiplier":1.5,"enabled":true}""".formatted(primary.url())).body())
+                .path("id").asLong();
+        admin("POST", "/admin/channels", """
+                {"name":"ch-discount","protocol":"openai","baseUrl":"%s","apiKey":"k2",
+                 "deployments":[{"model":"gpt-x"}],
+                 "priority":10,"weight":1,"priceMultiplier":0.5,"enabled":true}""".formatted(backup.url()));
+
+        // 1. 命中主渠道（1.5x）：$2 * 1.5 = $3.0
+        RequestLog first = log(chatWith(KEY, "gpt-x"));
+        assertThat(first.channelId()).isEqualTo(primaryId);
+        assertThat(first.cost()).isEqualByComparingTo("3.0");
+
+        // 2. 主渠道故障切换至备渠道（0.5x）：$2 * 0.5 = $1.0
+        primary.status = 503;
+        primary.response = "{\"error\":\"down\"}";
+        RequestLog second = log(chatWith(KEY, "gpt-x"));
+        assertThat(second.channelId()).isNotEqualTo(primaryId);
+        assertThat(second.cost()).isEqualByComparingTo("1.0");
+
+        // 3. 将备渠道改为 0x 免费渠道：费用为 $0
+        admin("PUT", "/admin/channels/" + second.channelId(), """
+                {"name":"ch-discount","protocol":"openai","baseUrl":"%s",
+                 "deployments":[{"model":"gpt-x"}],
+                 "priority":10,"weight":1,"priceMultiplier":0,"enabled":true}""".formatted(backup.url()));
+        RequestLog third = log(chatWith(KEY, "gpt-x"));
+        assertThat(third.cost()).isEqualByComparingTo("0");
+
+        // 4. 配置快照导出应携带渠道 priceMultiplier
+        JsonNode snap = json.readTree(admin("GET", "/admin/ops/config/export", null).body());
+        JsonNode exportedPrimary = snap.path("channels").valueStream()
+                .filter(c -> "ch-premium".equals(c.path("name").asString()))
+                .findFirst().orElseThrow();
+        assertThat(exportedPrimary.path("priceMultiplier").decimalValue()).isEqualByComparingTo("1.5");
     }
 }

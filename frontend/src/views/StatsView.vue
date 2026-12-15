@@ -304,7 +304,7 @@ function openRow(row: ChannelModelRow) {
             {{ kpi.costDelta >= 0 ? '+' : '' }}{{ (kpi.costDelta * 100).toFixed(1) }}%
           </span>
         </div>
-        <div class="kpi-foot">已乘用户倍率 · 美元计费</div>
+        <div class="kpi-foot">已乘渠道倍率 · 美元计费</div>
       </div>
     </div>
 

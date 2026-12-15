@@ -48,8 +48,13 @@ public record ConfigSnapshot(
             Map<String, String> deployments,
             int priority,
             int weight,
+            BigDecimal priceMultiplier,
             boolean enabled
-    ) {}
+    ) {
+        public ChannelEntry {
+            priceMultiplier = priceMultiplier == null ? BigDecimal.ONE : priceMultiplier;
+        }
+    }
 
     public record AlertWebhookEntry(
             String name,

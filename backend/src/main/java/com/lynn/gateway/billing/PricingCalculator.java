@@ -25,7 +25,7 @@ import org.springframework.stereotype.Component;
  *   <li>按 Prompt 上下文物理顺序（{@code cacheRead -> cacheWrite -> input}）依次落入各档位区间 {@code (prevMax, maxPromptTokens]}
  *       进行精确整数分档累进计价</li>
  *   <li>{@code outputTokens} 按 {@code totalPromptTokens} 命中的最高档单价计价</li>
- *   <li>若命中分时峰谷窗口，先对各生效档位应用该窗口（倍率缩放或非空字段覆盖），最后乘以用户倍率并保留 10 位小数（HALF_UP）</li>
+ *   <li>若命中分时峰谷窗口，先对各生效档位应用该窗口（倍率缩放或非空字段覆盖），最后乘以渠道倍率并保留 10 位小数（HALF_UP）</li>
  * </ul>
  */
 @Component
@@ -66,7 +66,7 @@ public class PricingCalculator implements PricingPolicy {
             BigDecimal cacheWriteCostUsd,
             BigDecimal outputCostUsd,
             BigDecimal subtotalUsd,
-            BigDecimal userMultiplier,
+            BigDecimal channelMultiplier,
             BigDecimal totalCostUsd) {
         static final Breakdown ZERO = new Breakdown(
                 0L, null, null, null, null, UnitPrices.ZERO, List.of(),
@@ -75,14 +75,14 @@ public class PricingCalculator implements PricingPolicy {
     }
 
     @Override
-    public BigDecimal cost(ModelPrice price, BigDecimal groupRatio, Usage usage) {
-        return cost(price, groupRatio, usage, Instant.now());
+    public BigDecimal cost(ModelPrice price, BigDecimal channelMultiplier, Usage usage) {
+        return cost(price, channelMultiplier, usage, Instant.now());
     }
 
     @Override
-    public BigDecimal cost(ModelPrice price, BigDecimal groupRatio, Usage usage, Instant timestamp) {
+    public BigDecimal cost(ModelPrice price, BigDecimal channelMultiplier, Usage usage, Instant timestamp) {
         if (price == null || usage == null) return BigDecimal.ZERO;
-        return calculate(price, usage.input, usage.cacheRead, usage.cacheWrite, usage.output, timestamp, groupRatio);
+        return calculate(price, usage.input, usage.cacheRead, usage.cacheWrite, usage.output, timestamp, channelMultiplier);
     }
 
     /**
@@ -94,9 +94,9 @@ public class PricingCalculator implements PricingPolicy {
                                 long cacheWriteTokens,
                                 long outputTokens,
                                 Instant timestamp,
-                                BigDecimal userMultiplier) {
+                                BigDecimal channelMultiplier) {
         return calculateDetailed(model, inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens,
-                timestamp, userMultiplier).totalCostUsd();
+                timestamp, channelMultiplier).totalCostUsd();
     }
 
     /**
@@ -108,7 +108,7 @@ public class PricingCalculator implements PricingPolicy {
                                        long cacheWriteTokens,
                                        long outputTokens,
                                        Instant timestamp,
-                                       BigDecimal userMultiplier) {
+                                       BigDecimal channelMultiplier) {
         if (model == null) return Breakdown.ZERO;
 
         long input = Math.max(0L, inputTokens);
@@ -117,7 +117,7 @@ public class PricingCalculator implements PricingPolicy {
         long output = Math.max(0L, outputTokens);
         long totalPrompt = input + cacheRead + cacheWrite;
         Instant ts = timestamp != null ? timestamp : Instant.now();
-        BigDecimal ratio = userMultiplier != null ? userMultiplier : BigDecimal.ONE;
+        BigDecimal ratio = channelMultiplier != null ? channelMultiplier : BigDecimal.ONE;
 
         PricingRules rules = model.pricingRules();
         MatchedWindow matchedWindow = matchTimeWindow(rules, ts);

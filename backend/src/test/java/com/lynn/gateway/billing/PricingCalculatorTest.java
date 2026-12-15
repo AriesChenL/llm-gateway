@@ -236,8 +236,8 @@ class PricingCalculatorTest {
     }
 
     @Test
-    void combinedLengthTierAndTimeWindowWithUserMultiplier() {
-        // 阶梯 + 谷时倍率叠加 + 用户倍率 1.2
+    void combinedLengthTierAndTimeWindowWithChannelMultiplier() {
+        // 阶梯 + 谷时倍率叠加 + 渠道倍率 1.2
         PricingRules combinedMult = new PricingRules(
                 "whole",
                 gemini200kRules("whole").lengthTiers(),
@@ -248,7 +248,7 @@ class PricingCalculatorTest {
         // 250K input + 10K output 在 UTC 18:00：
         // 命中第 2 档 (in=2.5, out=15) -> 谷时 0.5x (in=1.25, out=7.5)
         // subtotal = (250K*1.25 + 10K*7.5)/1M = (312.5K + 75K)/1M = 0.3875
-        // userMultiplier 1.2 -> 0.465
+        // channelMultiplier 1.2 -> 0.465
         BigDecimal costMult = calculator.calculate(
                 modelMult, 250_000, 0, 0, 10_000, Instant.parse("2026-06-01T18:00:00Z"), bd("1.2"));
         assertThat(costMult).isEqualByComparingTo("0.465");

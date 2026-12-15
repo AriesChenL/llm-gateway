@@ -80,7 +80,9 @@ public class RelayService {
         if (totalTokens > 0) {
             rateLimiter.recordTokens(ctx.apiKey(), totalTokens);
         }
-        BigDecimal cost = ctx.quote() == null ? BigDecimal.ZERO : billing.cost(ctx.quote(), ctx.usage(), ctx.startedAt());
+        BigDecimal cost = ctx.quote() == null
+                ? BigDecimal.ZERO
+                : billing.cost(ctx.quote(), ctx.usage(), ctx.channelPriceMultiplier(), ctx.startedAt());
         int finalDurationMs = ctx.elapsedMs();
         try {
             billing.submitSettlement(ctx.apiKey().userId(), cost, ctx.apiKey(), ctx.startedAt(),

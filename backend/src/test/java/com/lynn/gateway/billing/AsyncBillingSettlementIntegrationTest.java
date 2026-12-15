@@ -74,7 +74,7 @@ class AsyncBillingSettlementIntegrationTest {
 
     @Test
     void aggregatesBalanceDeductionsBatchInsertsLogsAndUpdatesLocalCacheImmediately() {
-        long userId = users.save(new UserEntity("async-u", BigDecimal.ONE)).getId();
+        long userId = users.save(new UserEntity("async-u")).getId();
         users.addBalance(userId, new BigDecimal("10.000000"));
         long keyId = apiKeys.save(new ApiKeyEntity(userId, "hash-async-1", "sk-async", "k", null)).getId();
         ApiKey key = new ApiKey(keyId, userId, null);

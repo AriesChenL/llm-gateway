@@ -21,28 +21,24 @@ public class UserEntity {
     /** 只通过 {@code UserRepository.addBalance} 这条原子 SQL 修改。 */
     @Column(insertable = false, updatable = false)
     private BigDecimal balance;
-    private BigDecimal groupRatio;
     @Column(insertable = false, updatable = false)
     private OffsetDateTime createdAt;
 
     protected UserEntity() {}
 
-    public UserEntity(String name, BigDecimal groupRatio) {
+    public UserEntity(String name) {
         this.name = name;
-        this.groupRatio = groupRatio;
     }
 
     public Long getId() { return id; }
 
     public void rename(String name) { this.name = name; }
 
-    public void changeGroupRatio(BigDecimal groupRatio) { this.groupRatio = groupRatio; }
-
     public Account toAccount() {
-        return new Account(id, balance, groupRatio);
+        return new Account(id, balance);
     }
 
     public UserSummary toSummary() {
-        return new UserSummary(id, name, balance, groupRatio, createdAt);
+        return new UserSummary(id, name, balance, createdAt);
     }
 }

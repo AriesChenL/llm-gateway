@@ -94,6 +94,7 @@ const form = ref({
   deployments: [{ model: '', upstreamModel: '' }] as DeploymentRow[],
   priority: 10,
   weight: 1,
+  priceMultiplier: 1,
   enabled: true,
 })
 
@@ -270,6 +271,7 @@ function initDialog() {
       deployments: [{ model: '', upstreamModel: '' }],
       priority: tpl.defaultPriority,
       weight: tpl.defaultWeight,
+      priceMultiplier: 1,
       enabled: tpl.defaultEnabled,
     }
   } else {
@@ -291,6 +293,7 @@ function initDialog() {
       deployments: rows.length ? rows : [{ model: '', upstreamModel: '' }],
       priority: ch.priority,
       weight: ch.weight,
+      priceMultiplier: Number(ch.priceMultiplier ?? 1),
       enabled: ch.enabled,
     }
   }
@@ -391,6 +394,7 @@ function resetToTemplateDefaults() {
   form.value.baseUrl = tpl.baseUrl
   form.value.priority = tpl.defaultPriority
   form.value.weight = tpl.defaultWeight
+  form.value.priceMultiplier = 1
   form.value.enabled = tpl.defaultEnabled
   resetDirty(false)
   clearProtectedOnSwitch()
@@ -647,6 +651,7 @@ async function save() {
       deployments: nonEmpty.map((d) => ({ model: d.model, upstreamModel: d.upstreamModel || null })),
       priority: f.priority,
       weight: f.weight,
+      priceMultiplier: f.priceMultiplier ?? 1,
       enabled: f.enabled,
     }
 
@@ -1063,9 +1068,9 @@ async function save() {
         <div class="adv-head">
           <button type="button" class="adv-toggle" :aria-expanded="showAdvanced" @click="showAdvanced = !showAdvanced">
             <PhCaretRight :size="13" class="collapse-caret" :class="{ 'is-open': showAdvanced }" />
-            <span class="adv-title">路由与启用策略</span>
+            <span class="adv-title">路由与计费策略</span>
             <span class="adv-summary num">
-              优先级 {{ form.priority }} · 权重 {{ form.weight }} · {{ form.enabled ? '已启用' : '已停用' }} · {{ proxySummaryLabel }}
+              优先级 {{ form.priority }} · 权重 {{ form.weight }} · 倍率 {{ Number((form.priceMultiplier ?? 1).toFixed(4)) }}× · {{ form.enabled ? '已启用' : '已停用' }} · {{ proxySummaryLabel }}
             </span>
           </button>
           <div v-if="!showAdvanced" class="adv-quick-switch">
@@ -1081,10 +1086,12 @@ async function save() {
               <el-input-number v-model="form.priority" size="small" @change="onRoutingChange" />
               <span class="lbl">权重</span>
               <el-input-number v-model="form.weight" :min="1" size="small" @change="onRoutingChange" />
+              <span class="lbl">计费倍率</span>
+              <el-input-number v-model="form.priceMultiplier" :min="0" :precision="2" :step="0.1" size="small" @change="onRoutingChange" />
               <span class="lbl push">启用渠道</span>
               <el-switch v-model="form.enabled" @change="onRoutingChange" />
             </div>
-            <div class="adv-tip">数值越大的优先级越先尝试；同优先级内按权重分配不同会话，同一会话保持亲和路由。</div>
+            <div class="adv-tip">数值越大的优先级越先尝试；同优先级内按权重分配不同会话；计费倍率作用于该渠道所有模型（最终费用 = 模型基准价 × 渠道倍率，填 0 表示免费渠道）。</div>
           </div>
         </SmoothCollapse>
       </div>
@@ -1634,6 +1641,7 @@ async function save() {
 }
 .strategy {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   width: 100%;

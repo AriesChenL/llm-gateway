@@ -293,7 +293,7 @@ public class PlaygroundService {
                             health.recordTtft(channel.id(), channel.name(), s.ttftMs());
                         }
                         long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
-                        UsageInfo usageInfo = buildUsageInfo(s.usage(), candidateModel, startedAt);
+                        UsageInfo usageInfo = buildUsageInfo(s.usage(), candidateModel, startedAt, channel.priceMultiplier());
                         RoutingInfo routing = new RoutingInfo(
                                 channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
                                 hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
@@ -974,7 +974,8 @@ public class PlaygroundService {
         return "playground\n" + canonicalModel + "\n" + sys + "\n" + first;
     }
 
-    private UsageInfo buildUsageInfo(CanonicalUsage cu, String canonicalModel, Instant startedAt) {
+    private UsageInfo buildUsageInfo(CanonicalUsage cu, String canonicalModel, Instant startedAt,
+                                     BigDecimal channelMultiplier) {
         CanonicalUsage u = cu == null ? CanonicalUsage.EMPTY : cu;
         long uncachedInput = Math.max(0, u.inputTokens());
         long output = Math.max(0, u.outputTokens());
@@ -992,8 +993,9 @@ public class PlaygroundService {
         domainUsage.cacheRead = cacheRead;
         domainUsage.cacheWrite = cacheCreation;
 
+        BigDecimal multiplier = channelMultiplier == null ? BigDecimal.ONE : channelMultiplier;
         BigDecimal costUsd = catalog.price(canonicalModel)
-                .map(price -> pricing.cost(price, BigDecimal.ONE, domainUsage, startedAt))
+                .map(price -> pricing.cost(price, multiplier, domainUsage, startedAt))
                 .orElse(BigDecimal.ZERO);
 
         return new UsageInfo(

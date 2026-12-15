@@ -95,7 +95,7 @@ async function resetBreaker(c: Channel) {
 async function toggle(c: Channel, enabled: boolean) {
   await api('PUT', `/channels/${c.id}`, {
     name: c.name, protocol: c.protocol, baseUrl: c.baseUrl, proxyUrl: c.proxyUrl ?? null,
-    priority: c.priority, weight: c.weight, enabled,
+    priority: c.priority, weight: c.weight, priceMultiplier: c.priceMultiplier ?? 1, enabled,
     deployments: Object.entries(c.deployments).map(([model, upstreamModel]) => ({ model, upstreamModel })),
   })
   c.enabled = enabled
@@ -171,6 +171,8 @@ async function resetAfterTest() {
 
 const isBroken = (c: Channel) => Boolean(health.value[c.id] && (health.value[c.id].state !== 'CLOSED' || health.value[c.id].degraded))
 const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
+const ratioTone = (ratio: number) => (ratio < 1 ? 'discount' : ratio > 1 ? 'markup' : 'standard')
+const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.toFixed(4)).toString() : '1')
 </script>
 
 <template>
@@ -240,6 +242,11 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
       </el-table-column>
       <el-table-column column-key="weight" prop="weight" label="权重" :width="colWidth('weight')" min-width="72" align="right" header-align="right">
         <template #default="{ row }"><span class="num">{{ row.weight }}</span></template>
+      </el-table-column>
+      <el-table-column column-key="priceMultiplier" label="计费倍率" :width="colWidth('priceMultiplier')" min-width="96" align="right" header-align="right">
+        <template #default="{ row }">
+          <span class="ratio mono" :class="ratioTone(Number(row.priceMultiplier ?? 1))">{{ formatRatio(Number(row.priceMultiplier ?? 1)) }}×</span>
+        </template>
       </el-table-column>
       <el-table-column column-key="health" label="健康状态" :width="colWidth('health')" min-width="138">
         <template #default="{ row }">
@@ -416,6 +423,17 @@ const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
 .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip-arrow { flex: none; color: var(--text-tertiary); }
 .sub { font-size: 12px; color: var(--text-tertiary); margin-top: 4px; white-space: nowrap; }
+.ratio {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-recessed);
+  color: var(--text-secondary);
+}
+.ratio.discount { color: var(--ok-text); background: var(--ok-bg); }
+.ratio.markup { color: var(--accent); background: var(--accent-soft); }
 .breaker-pop p { margin: 0 0 4px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
 .breaker-pop .t { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--err-text); margin-bottom: 6px; }
 

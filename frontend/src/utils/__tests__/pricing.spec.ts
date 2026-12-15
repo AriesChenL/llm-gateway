@@ -80,7 +80,7 @@ describe('simulateModelCost', () => {
       cacheWriteTokens: 40_000,
       outputTokens: 50_000,
       timestamp: '2026-06-01T12:00:00Z',
-      userMultiplier: 1.5,
+      channelMultiplier: 1.5,
     })
 
     // input=0.2, cacheRead=0.1, cacheWrite=0.1, output=0.4 => subtotal=0.8 => *1.5 = 1.2

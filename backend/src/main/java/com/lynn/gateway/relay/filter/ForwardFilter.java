@@ -262,7 +262,7 @@ public class ForwardFilter implements RelayFilter {
         commitFallbackIfNeeded(ctx, candidateModel, candidatePrice, isFallback);
         setFallbackHeaderIfNeeded(ctx);
         ctx.attempted(new Attempt(channel.id(), status, null, lat.toMillis(), attemptModel));
-        ctx.servedBy(channel.id(), upstreamModel, status);
+        ctx.servedBy(channel.id(), upstreamModel, status, channel.priceMultiplier());
         try {
             writer.write();
             Duration totalLat = ChannelExecutionSupport.elapsedSince(started);
@@ -293,11 +293,12 @@ public class ForwardFilter implements RelayFilter {
 
         try {
             if (ctx.stream()) {
+                ctx.channelPriceMultiplier(channel.priceMultiplier());
                 streamer.streamFromSdk(ctx, sdk, channel, upstreamRequest, candidateModel, fallbackHeader);
                 Duration lat = ChannelExecutionSupport.elapsedSince(started);
                 commitFallbackIfNeeded(ctx, candidateModel, candidatePrice, isFallback);
                 ctx.attempted(new Attempt(channel.id(), 200, null, lat.toMillis(), attemptModel));
-                ctx.servedBy(channel.id(), upstreamModel, 200);
+                ctx.servedBy(channel.id(), upstreamModel, 200, channel.priceMultiplier());
                 health.record(CallOutcome.response(channel.id(), 200, null, null, lat));
                 int ttft = ctx.ttftMs() != null ? ctx.ttftMs() : (int) Math.min(Integer.MAX_VALUE, lat.toMillis());
                 health.recordTtft(channel.id(), channel.name(), ttft);
@@ -307,7 +308,7 @@ public class ForwardFilter implements RelayFilter {
                 commitFallbackIfNeeded(ctx, candidateModel, candidatePrice, isFallback);
                 setFallbackHeaderIfNeeded(ctx);
                 ctx.attempted(new Attempt(channel.id(), 200, null, lat.toMillis(), attemptModel));
-                ctx.servedBy(channel.id(), upstreamModel, 200);
+                ctx.servedBy(channel.id(), upstreamModel, 200, channel.priceMultiplier());
                 streamer.writeCanonicalResponse(ctx, canonicalRes);
                 health.record(CallOutcome.response(channel.id(), 200, null, null, ChannelExecutionSupport.elapsedSince(started)));
                 health.recordTtft(channel.id(), channel.name(), (int) Math.min(Integer.MAX_VALUE, lat.toMillis()));
@@ -320,7 +321,7 @@ public class ForwardFilter implements RelayFilter {
             Duration lat = ChannelExecutionSupport.elapsedSince(started);
             commitFallbackIfNeeded(ctx, candidateModel, candidatePrice, isFallback);
             ctx.attempted(new Attempt(channel.id(), 200, e.getMessage(), lat.toMillis(), attemptModel));
-            ctx.servedBy(channel.id(), upstreamModel, 200);
+            ctx.servedBy(channel.id(), upstreamModel, 200, channel.priceMultiplier());
             health.record(CallOutcome.failed(channel.id(), ChannelExecutionSupport.classifyStreamFailure(e),
                     e.getMessage(), lat));
             throw e;
@@ -350,7 +351,7 @@ public class ForwardFilter implements RelayFilter {
 
         commitFallbackIfNeeded(ctx, candidateModel, candidatePrice, isFallback);
         setFallbackHeaderIfNeeded(ctx);
-        ctx.servedBy(channel.id(), upstreamModel, status);
+        ctx.servedBy(channel.id(), upstreamModel, status, channel.priceMultiplier());
         streamer.writeSdkClientError(ctx, status, snippet);
         return true;
     }
@@ -381,7 +382,7 @@ public class ForwardFilter implements RelayFilter {
 
         commitFallbackIfNeeded(ctx, candidateModel, candidatePrice, isFallback);
         setFallbackHeaderIfNeeded(ctx);
-        ctx.servedBy(channel.id(), upstreamModel, status);
+        ctx.servedBy(channel.id(), upstreamModel, status, channel.priceMultiplier());
         String contentType = res.header("content-type");
         streamer.relayError(ctx, upstreamAdapter, status, contentType != null ? contentType : "application/json", body);
         return true;

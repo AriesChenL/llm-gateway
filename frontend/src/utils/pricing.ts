@@ -20,7 +20,7 @@ export interface PricingSimulationInput extends UnitPrices {
   cacheWriteTokens: number
   outputTokens: number
   timestamp: Date | string | number
-  userMultiplier?: number
+  channelMultiplier?: number
 }
 
 export interface ProgressiveTierSlice {
@@ -55,7 +55,7 @@ export interface PricingSimulationResult {
     output: number
   }
   subtotalUsd: number
-  userMultiplier: number
+  channelMultiplier: number
   totalUsd: number
 }
 
@@ -337,8 +337,8 @@ export function simulateModelCost(req: PricingSimulationInput): PricingSimulatio
   const cacheWrite = Math.max(0, Math.floor(safeNum(req.cacheWriteTokens)))
   const output = Math.max(0, Math.floor(safeNum(req.outputTokens)))
   const totalPromptTokens = input + cacheRead + cacheWrite
-  const userMultiplier = req.userMultiplier != null && Number.isFinite(req.userMultiplier) && req.userMultiplier >= 0
-    ? req.userMultiplier
+  const channelMultiplier = req.channelMultiplier != null && Number.isFinite(req.channelMultiplier) && req.channelMultiplier >= 0
+    ? req.channelMultiplier
     : 1
 
   const date = req.timestamp instanceof Date ? req.timestamp : new Date(req.timestamp)
@@ -402,8 +402,8 @@ export function simulateModelCost(req: PricingSimulationInput): PricingSimulatio
         output: round10(outPm / MILLION),
       },
       subtotalUsd: round10(totalPm / MILLION),
-      userMultiplier,
-      totalUsd: round10((totalPm * userMultiplier) / MILLION),
+      channelMultiplier,
+      totalUsd: round10((totalPm * channelMultiplier) / MILLION),
     }
   }
 
@@ -447,8 +447,8 @@ export function simulateModelCost(req: PricingSimulationInput): PricingSimulatio
         output: round10(outPm / MILLION),
       },
       subtotalUsd: round10(totalPm / MILLION),
-      userMultiplier,
-      totalUsd: round10((totalPm * userMultiplier) / MILLION),
+      channelMultiplier,
+      totalUsd: round10((totalPm * channelMultiplier) / MILLION),
     }
   }
 
@@ -541,8 +541,8 @@ export function simulateModelCost(req: PricingSimulationInput): PricingSimulatio
       output: round10(outPm / MILLION),
     },
     subtotalUsd: round10(totalPm / MILLION),
-    userMultiplier,
-    totalUsd: round10((totalPm * userMultiplier) / MILLION),
+    channelMultiplier,
+    totalUsd: round10((totalPm * channelMultiplier) / MILLION),
   }
 }
 

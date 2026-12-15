@@ -104,12 +104,9 @@ public class BillingService {
         return new Authorization(new Quote(account, price), null);
     }
 
-    public BigDecimal cost(Quote quote, Usage usage) {
-        return cost(quote, usage, Instant.now());
-    }
-
-    public BigDecimal cost(Quote quote, Usage usage, Instant timestamp) {
-        return pricing.cost(quote.price(), quote.account().groupRatio(), usage, timestamp);
+    public BigDecimal cost(Quote quote, Usage usage, BigDecimal channelMultiplier, Instant timestamp) {
+        BigDecimal multiplier = channelMultiplier == null ? BigDecimal.ONE : channelMultiplier;
+        return pricing.cost(quote.price(), multiplier, usage, timestamp);
     }
 
     private void persistSettlement(RequestLog log) {

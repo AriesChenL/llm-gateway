@@ -19,6 +19,7 @@ export interface Channel {
   deployments: Record<string, string>
   priority: number
   weight: number
+  priceMultiplier: number
   enabled: boolean
 }
 
@@ -31,6 +32,7 @@ export interface ChannelCreate {
   deployments: ChannelDeployment[]
   priority?: number
   weight?: number
+  priceMultiplier?: number
   enabled?: boolean
 }
 
@@ -43,6 +45,7 @@ export interface ChannelUpdate {
   deployments: ChannelDeployment[]
   priority?: number
   weight?: number
+  priceMultiplier?: number
   enabled?: boolean
 }
 

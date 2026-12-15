@@ -17,7 +17,7 @@ import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 
-interface User { id: number; name: string; balance: number; groupRatio: number; createdAt: string }
+interface User { id: number; name: string; balance: number; createdAt: string }
 type BalanceFilter = 'all' | 'alert' | 'healthy'
 
 const QUICK_AMOUNTS = [10, 50, 100, 500]
@@ -119,7 +119,6 @@ const initials = (name: string) => {
   return clean ? Array.from(clean)[0].toUpperCase() : '?'
 }
 const avatarTone = (id: number) => `tone-${id % 5}`
-const ratioTone = (ratio: number) => (ratio < 1 ? 'discount' : ratio > 1 ? 'markup' : 'standard')
 const rowClass = ({ row }: { row: User }) => {
   const st = balanceState(row)
   return st === 'overdue' ? 'is-overdue' : st === 'low' ? 'is-low' : ''
@@ -131,19 +130,19 @@ const userDialog = ref(false)
 const saving = ref(false)
 const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
-const userForm = ref({ name: '', groupRatio: 1 })
+const userForm = ref({ name: '' })
 const rules: FormRules = { name: [{ required: true, message: '请填写用户名称', trigger: 'blur' }] }
 
 function openCreate() {
   editingId.value = null
-  userForm.value = { name: '', groupRatio: 1 }
+  userForm.value = { name: '' }
   userDialog.value = true
   formRef.value?.clearValidate()
 }
 
 function openEdit(u: User) {
   editingId.value = u.id
-  userForm.value = { name: u.name, groupRatio: Number(u.groupRatio) }
+  userForm.value = { name: u.name }
   userDialog.value = true
   formRef.value?.clearValidate()
 }
@@ -306,11 +305,6 @@ function onMoreCommand(u: User, cmd: string) {
             <Money :value="row.balance" :class="{ neg: balanceState(row) === 'overdue', low: balanceState(row) === 'low' }" />
           </template>
         </el-table-column>
-        <el-table-column column-key="groupRatio" label="计费倍率" :width="colWidth('groupRatio')" min-width="102" align="right" header-align="right">
-          <template #default="{ row }">
-            <span class="ratio mono" :class="ratioTone(Number(row.groupRatio))">{{ Number(row.groupRatio).toFixed(1) }}×</span>
-          </template>
-        </el-table-column>
         <el-table-column column-key="keys" label="API Key" :width="colWidth('keys')" min-width="104" align="right" header-align="right">
           <template #default="{ row }">
             <button type="button" class="key-pill" :class="{ empty: keyCount(row) === 0 }" @click="openKeys(row)">
@@ -358,10 +352,6 @@ function onMoreCommand(u: User, cmd: string) {
     <el-dialog append-to-body v-model="userDialog" :title="editingId == null ? '新增用户' : '编辑用户'" width="440px">
       <el-form ref="formRef" :model="userForm" :rules="rules" label-width="80px" @submit.prevent>
         <el-form-item label="名称" prop="name"><el-input v-model="userForm.name" /></el-form-item>
-        <el-form-item label="计费倍率">
-          <el-input-number v-model="userForm.groupRatio" :min="0" :precision="2" :step="0.1" />
-          <span class="hint">每次扣费都乘以这个倍率</span>
-        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="userDialog = false">取消</el-button>
@@ -534,18 +524,6 @@ function onMoreCommand(u: User, cmd: string) {
 .low { color: var(--warn-text); }
 :deep(.el-table__row.is-overdue > td:first-child) { box-shadow: inset 2px 0 0 var(--err-dot); }
 :deep(.el-table__row.is-low > td:first-child) { box-shadow: inset 2px 0 0 var(--warn-dot); }
-
-.ratio {
-  display: inline-block;
-  font-size: 12px;
-  font-weight: 500;
-  padding: 2px 8px;
-  border-radius: var(--r-sm);
-  background: var(--surface-recessed);
-  color: var(--text-secondary);
-}
-.ratio.discount { color: var(--ok-text); background: var(--ok-bg); }
-.ratio.markup { color: var(--accent); background: var(--accent-soft); }
 
 .key-pill {
   display: inline-flex;

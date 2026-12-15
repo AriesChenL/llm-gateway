@@ -13,6 +13,7 @@ import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.upstream.ProxyConfig;
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -118,6 +119,7 @@ public class ChannelAdminService {
                 deployments(req.deployments()),
                 req.priority() == null ? 0 : req.priority(),
                 req.weight() == null ? 1 : req.weight(),
+                req.priceMultiplier() == null ? BigDecimal.ONE : req.priceMultiplier(),
                 req.enabled() == null || req.enabled());
     }
 

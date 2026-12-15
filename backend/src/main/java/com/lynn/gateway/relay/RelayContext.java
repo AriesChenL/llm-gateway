@@ -37,6 +37,7 @@ public class RelayContext {
     private Quote quote;
     private Long channelId;
     private String upstreamModel;
+    private BigDecimal channelPriceMultiplier = BigDecimal.ONE;
     private Integer statusCode;
     private String error;
     private Integer ttftMs;
@@ -71,6 +72,7 @@ public class RelayContext {
     public String model() { return model; }
     public boolean stream() { return stream; }
     public Quote quote() { return quote; }
+    public BigDecimal channelPriceMultiplier() { return channelPriceMultiplier; }
     public Integer statusCode() { return statusCode; }
     public Integer ttftMs() { return ttftMs; }
     public String fallbackFromModel() { return fallbackFromModel; }
@@ -120,11 +122,16 @@ public class RelayContext {
 
     public void attempted(Attempt attempt) { attempts.add(attempt); }
 
-    /** 记录最终把响应返回给调用方的渠道。 */
-    public void servedBy(long channelId, String upstreamModel, int statusCode) {
+    public void channelPriceMultiplier(BigDecimal multiplier) {
+        this.channelPriceMultiplier = multiplier == null ? BigDecimal.ONE : multiplier;
+    }
+
+    /** 记录最终把响应返回给调用方的渠道及该渠道的计费倍率。 */
+    public void servedBy(long channelId, String upstreamModel, int statusCode, BigDecimal priceMultiplier) {
         this.channelId = channelId;
         this.upstreamModel = upstreamModel;
         this.statusCode = statusCode;
+        this.channelPriceMultiplier = priceMultiplier == null ? BigDecimal.ONE : priceMultiplier;
     }
 
     public void failed(Integer statusCode, String error) {

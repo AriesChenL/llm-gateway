@@ -77,7 +77,7 @@ public class UserAdminService {
 
     @Transactional
     public long create(UserRequest req) {
-        UserEntity saved = users.save(new UserEntity(req.name().trim(), req.groupRatio() == null ? BigDecimal.ONE : req.groupRatio()));
+        UserEntity saved = users.save(new UserEntity(req.name().trim()));
         audit.record("user.create", "user", Long.toString(saved.getId()),
                 "创建用户「" + saved.toSummary().name() + "」", null, saved.toSummary());
         return saved.getId();
@@ -88,7 +88,6 @@ public class UserAdminService {
         UserEntity user = find(id);
         UserSummary before = user.toSummary();
         user.rename(req.name().trim());
-        if (req.groupRatio() != null) user.changeGroupRatio(req.groupRatio());
         invalidateUserAfterCommit(id);
         audit.record("user.update", "user", Long.toString(id),
                 "更新用户「" + user.toSummary().name() + "」信息", before, user.toSummary());

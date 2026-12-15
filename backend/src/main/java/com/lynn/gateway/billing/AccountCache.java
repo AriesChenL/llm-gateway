@@ -13,11 +13,11 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.stereotype.Component;
 
 /**
- * 用户账户（余额与倍率）极短 TTL 本地缓存：
+ * 用户账户（余额）极短 TTL 本地缓存：
  * <ul>
  *   <li>避免转发热路径每次请求都同步 {@code SELECT users}；</li>
  *   <li>单次请求结算后即时在本地扣减缓存余额，保证余额耗尽时后续请求立即被 402 拦截；</li>
- *   <li>管理员充值、冲正或修改倍率后事务提交即失效，并通过 {@code ClusterEvent.USERS} 广播全集群。</li>
+ *   <li>管理员充值、冲正或更新用户信息后事务提交即失效，并通过 {@code ClusterEvent.USERS} 广播全集群。</li>
  * </ul>
  */
 @Component
@@ -52,7 +52,7 @@ public class AccountCache {
     public void deductLocal(long userId, BigDecimal cost) {
         if (cache == null || cost == null || cost.signum() <= 0) return;
         cache.asMap().computeIfPresent(userId, (_, existing) -> existing.map(
-                acc -> new Account(acc.userId(), acc.balance().subtract(cost), acc.groupRatio())));
+                acc -> new Account(acc.userId(), acc.balance().subtract(cost))));
     }
 
     public void evictLocal(long userId) {

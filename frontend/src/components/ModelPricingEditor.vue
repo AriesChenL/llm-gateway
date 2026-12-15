@@ -118,7 +118,7 @@ const simInputTokens = ref('50000')
 const simCacheReadTokens = ref('0')
 const simCacheWriteTokens = ref('0')
 const simOutputTokens = ref('2000')
-const simUserMultiplier = ref('1')
+const simChannelMultiplier = ref('1')
 const simTimestamp = ref(toDateTimeLocalValue(new Date()))
 
 const showValidation = ref(false)
@@ -398,7 +398,7 @@ function load(data: PricingEditorData) {
   simCacheReadTokens.value = '0'
   simCacheWriteTokens.value = '0'
   simOutputTokens.value = '2000'
-  simUserMultiplier.value = '1'
+  simChannelMultiplier.value = '1'
   simTimestamp.value = toDateTimeLocalValue(new Date())
 }
 
@@ -531,7 +531,7 @@ const simResult = computed(() => {
     cacheWriteTokens: parseNonNeg(simCacheWriteTokens.value) ?? 0,
     outputTokens: parseNonNeg(simOutputTokens.value) ?? 0,
     timestamp: parsedTs,
-    userMultiplier: parsePosNum(simUserMultiplier.value) ?? 1,
+    channelMultiplier: parsePosNum(simChannelMultiplier.value) ?? 1,
   })
 })
 
@@ -950,8 +950,8 @@ defineExpose({ load, validate, getPayload })
             <el-input v-model="simCacheWriteTokens" size="small" class="mono-input extra-input" inputmode="numeric" placeholder="0" />
           </div>
           <div class="extra-inline">
-            <span class="extra-lbl">用户倍率</span>
-            <el-input v-model="simUserMultiplier" size="small" class="mono-input extra-input" inputmode="decimal" placeholder="1">
+            <span class="extra-lbl">渠道倍率</span>
+            <el-input v-model="simChannelMultiplier" size="small" class="mono-input extra-input" inputmode="decimal" placeholder="1">
               <template #suffix>×</template>
             </el-input>
           </div>

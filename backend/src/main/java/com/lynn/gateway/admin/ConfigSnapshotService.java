@@ -142,6 +142,7 @@ public class ConfigSnapshotService {
                             new LinkedHashMap<>(s.deployments()),
                             s.priority(),
                             s.weight(),
+                            s.priceMultiplier(),
                             s.enabled());
                 })
                 .toList();
@@ -312,6 +313,10 @@ public class ConfigSnapshotService {
             String proto = protocols.require(entry.protocol()).id();
             String baseUrl = requireHttpUrl(entry.baseUrl(), "渠道「" + name + "」的 baseUrl");
             Map<String, String> deployments = validateDeployments(name, entry.deployments(), allKnownModelNames);
+            BigDecimal mult = entry.priceMultiplier() == null ? BigDecimal.ONE : entry.priceMultiplier();
+            if (mult.signum() < 0) {
+                throw GatewayException.badRequest("渠道「" + name + "」的计费倍率不能为负数");
+            }
             ChannelEntity existing = existingChannels.get(name);
             if (existing == null) {
                 channelsSkipped++;
@@ -320,7 +325,7 @@ public class ConfigSnapshotService {
                 channelsUpdated++;
                 if (!dryRun) {
                     existing.configure(name, proto, baseUrl.replaceAll("/+$", ""), existing.getProxyUrl(),
-                            deployments, entry.priority(), Math.max(1, entry.weight()), entry.enabled());
+                            deployments, entry.priority(), Math.max(1, entry.weight()), mult, entry.enabled());
                     channels.save(existing);
                 }
             } else {
