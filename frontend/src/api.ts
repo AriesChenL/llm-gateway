@@ -202,7 +202,7 @@ export interface OfficialModelPrice {
 }
 
 export interface OfficialPricingCatalog {
-  source: 'openrouter' | 'builtin' | string
+  source: 'openrouter' | 'unavailable' | string
   updatedAt: string
   notice?: string | null
   models: OfficialModelPrice[]

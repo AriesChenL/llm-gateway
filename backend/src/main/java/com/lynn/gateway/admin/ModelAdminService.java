@@ -31,7 +31,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.json.JsonMapper;
 
 /** 对外模型目录：统一名、价格（含进阶定价规则）、别名，以及每个模型由哪些渠道提供。 */
 @Service
@@ -43,7 +42,7 @@ public class ModelAdminService {
     private final AdminAuditService audit;
 
     public ModelAdminService(ModelRepository models, ChannelRepository channels, ApplicationEventPublisher events) {
-        this(models, channels, events, new OfficialPricingCatalog(JsonMapper.builder().build()), AdminAuditService.NOOP);
+        this(models, channels, events, new OfficialPricingCatalog(), AdminAuditService.NOOP);
     }
 
     public ModelAdminService(ModelRepository models, ChannelRepository channels, ApplicationEventPublisher events,
@@ -123,7 +122,7 @@ public class ModelAdminService {
         audit.record("model.delete", "model", name, "删除模型「" + name + "」", before, null);
     }
 
-    /** 返回统一模型标价库（优先 OpenRouter 实时标价，离线回退内置参考价）。 */
+    /** 返回统一模型标价库（实时同步 OpenRouter 标价）。 */
     public OfficialPricingCatalogView officialPricing(boolean forceRefresh) {
         return officialPricing.catalog(forceRefresh);
     }

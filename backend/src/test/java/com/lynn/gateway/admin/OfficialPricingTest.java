@@ -14,6 +14,7 @@ import com.lynn.gateway.admin.dto.OfficialModelPrice;
 import com.lynn.gateway.admin.dto.OfficialPricingCatalogView;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.domain.ModelPrice;
+import com.lynn.gateway.domain.PricingRules;
 import com.lynn.gateway.entity.ModelEntity;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
@@ -32,12 +33,35 @@ import tools.jackson.databind.json.JsonMapper;
 
 class OfficialPricingTest {
     private final JsonMapper json = JsonMapper.builder().build();
-    private final OfficialPricingCatalog catalog = new OfficialPricingCatalog(json);
+    private final OfficialPricingCatalog catalog = new OfficialPricingCatalog(OfficialPricingTest::sampleModels);
+
+    private static List<OfficialModelPrice> sampleModels() {
+        PricingRules geminiTiers = new PricingRules("whole", List.of(
+                new PricingRules.LengthTier(200_000L, new BigDecimal("1.25"), new BigDecimal("10"), new BigDecimal("0.31"), BigDecimal.ZERO),
+                new PricingRules.LengthTier(null, new BigDecimal("2.5"), new BigDecimal("15"), new BigDecimal("0.625"), BigDecimal.ZERO)),
+                null, null);
+        return List.of(
+                new OfficialModelPrice("openai", "OpenAI", "gpt-5", "openai/gpt-5", 400_000, List.of(),
+                        new BigDecimal("1.25"), new BigDecimal("10"), new BigDecimal("0.125"), BigDecimal.ZERO,
+                        null, true, "GPT-5"),
+                new OfficialModelPrice("openai", "OpenAI", "gpt-4o", "openai/gpt-4o", 128_000, List.of(),
+                        new BigDecimal("2.5"), new BigDecimal("10"), new BigDecimal("1.25"), BigDecimal.ZERO,
+                        null, true, "GPT-4o"),
+                new OfficialModelPrice("anthropic", "Anthropic", "claude-sonnet-4-5", "anthropic/claude-sonnet-4.5", 200_000,
+                        List.of("claude-sonnet-4.5"),
+                        new BigDecimal("3"), new BigDecimal("15"), new BigDecimal("0.3"), new BigDecimal("3.75"),
+                        null, true, "Claude Sonnet 4.5"),
+                new OfficialModelPrice("gemini", "Google Gemini", "gemini-2.5-pro", "google/gemini-2.5-pro", 1_000_000, List.of(),
+                        new BigDecimal("1.25"), new BigDecimal("10"), new BigDecimal("0.31"), BigDecimal.ZERO,
+                        geminiTiers, true, "Gemini 2.5 Pro")
+        );
+    }
 
     @Test
     void loadsAndValidatesOfficialCatalogAndSupportsSmartMatching() {
+        assertThat(catalog.catalog().source()).isEqualTo("openrouter");
         assertThat(catalog.catalog().updatedAt()).isNotBlank();
-        assertThat(catalog.catalog().models()).hasSizeGreaterThanOrEqualTo(20);
+        assertThat(catalog.catalog().models()).hasSize(4);
 
         // 精确、别名、厂商前缀、日期快照与点/短横线归一化均可命中
         assertThat(catalog.match("gpt-5")).get().extracting(m -> m.inputPrice().toPlainString()).isEqualTo("1.25");
@@ -216,7 +240,7 @@ class OfficialPricingTest {
                 new BigDecimal("8"), new BigDecimal("40"), new BigDecimal("0.4"), new BigDecimal("10"),
                 null, true, "OpenAI: GPT-6.3 Astra");
 
-        OfficialPricingCatalog liveCatalog = new OfficialPricingCatalog(json, () -> {
+        OfficialPricingCatalog liveCatalog = new OfficialPricingCatalog(() -> {
             calls.incrementAndGet();
             return List.of(remoteItem);
         });
@@ -233,14 +257,14 @@ class OfficialPricingTest {
         liveCatalog.catalog(true);
         assertThat(calls.get()).isEqualTo(2);
 
-        // 远程不可达时自动降级到内置参考价
-        OfficialPricingCatalog offlineCatalog = new OfficialPricingCatalog(json, () -> {
+        // 首次拉取即远程不可达时，返回 unavailable 与明确提示（不回退过时静态价）
+        OfficialPricingCatalog offlineCatalog = new OfficialPricingCatalog(() -> {
             throw new IOException("connection refused");
         });
-        OfficialPricingCatalogView fallback = offlineCatalog.catalog(false);
-        assertThat(fallback.source()).isEqualTo("builtin");
-        assertThat(fallback.notice()).contains("OpenRouter");
-        assertThat(fallback.models()).isNotEmpty();
+        OfficialPricingCatalogView failed = offlineCatalog.catalog(false);
+        assertThat(failed.source()).isEqualTo("unavailable");
+        assertThat(failed.notice()).contains("OpenRouter");
+        assertThat(failed.models()).isEmpty();
     }
 
     private ModelAdminService newService(Map<String, ModelEntity> store, ApplicationEventPublisher events) {

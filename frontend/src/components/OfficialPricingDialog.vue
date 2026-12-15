@@ -237,7 +237,7 @@ async function syncUnpricedCatalog() {
             数据源：<strong>OpenRouter 实时标价</strong>（共 {{ officialModels.length }} 个模型，同步于 {{ catalog?.updatedAt }}），单位 USD / 1M Token，自动转换长上下文阶梯与 UTC 分时规则。
           </template>
           <template v-else>
-            {{ catalog?.notice || `当前使用内置参考价（版本 ${catalog?.updatedAt ?? '-'}），单位 USD / 1M Token。` }}
+            {{ catalog?.notice || '尚未获取到 OpenRouter 实时标价，请点击右侧「重试同步」或手动填写模型价格。' }}
           </template>
         </span>
       </div>
