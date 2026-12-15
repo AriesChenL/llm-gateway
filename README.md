@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/AriesChenL/llm-gateway/actions/workflows/ci.yml"><img src="https://github.com/AriesChenL/llm-gateway/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/Java-25-ED8B00?logo=openjdk&logoColor=white" alt="Java 25" />
-  <img src="https://img.shields.io/badge/Spring_Boot-4.1-6DB33F?logo=springboot&logoColor=white" alt="Spring Boot 4.1" />
+  <img src="https://img.shields.io/badge/Spring_Boot-4.2-6DB33F?logo=springboot&logoColor=white" alt="Spring Boot 4.2" />
   <img src="https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white" alt="Vue 3" />
   <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
   <img src="https://img.shields.io/badge/Redis-7_(Optional)-DC382D?logo=redis&logoColor=white" alt="Redis 7" />
@@ -221,7 +221,7 @@ flowchart LR
 ### 仓库结构与扩展点
 
 ```text
-├── backend/            Java 25 + Spring Boot 4.1（虚拟线程）+ JPA + Flyway + Caffeine + 可选 Redis + Actuator
+├── backend/            Java 25 + Spring Boot 4.2（虚拟线程）+ JPA + Flyway + Caffeine + 可选 Redis + Actuator
 ├── frontend/           Vue 3.5 + Vite 8 + TypeScript + Element Plus + ECharts + Vitest + Nginx 镜像
 ├── compose.yaml        完整生产栈编排（PostgreSQL + Redis + Backend + Frontend）
 ├── .env.example        生产环境变量模板

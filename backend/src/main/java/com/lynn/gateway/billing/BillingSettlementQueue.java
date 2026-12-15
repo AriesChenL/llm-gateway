@@ -5,6 +5,8 @@ import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.repository.UserRepository;
 import jakarta.annotation.PreDestroy;
 import java.math.BigDecimal;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -19,6 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -191,6 +194,14 @@ public class BillingSettlementQueue {
                 }
                 flushBatchAndReleaseBarriers(batch);
             } catch (InterruptedException e) {
+                if (!batch.isEmpty()) {
+                    try {
+                        flushBatchAndReleaseBarriers(batch);
+                    } catch (RuntimeException ex) {
+                        log.error("billing settlement shutdown flush failed for {} items", batch.size(), ex);
+                        releaseBarriers(batch);
+                    }
+                }
                 if (!running.get()) break;
             } catch (RuntimeException e) {
                 log.error("billing settlement batch failed for {} items", batch.size(), e);
@@ -257,37 +268,46 @@ public class BillingSettlementQueue {
     }
 
     private void batchInsertLogs(List<RequestLog> entries) {
-        jdbc.batchUpdate(INSERT_LOG_SQL, entries, entries.size(), (ps, l) -> {
-            ps.setObject(1, l.traceId());
-            ps.setLong(2, l.userId());
-            ps.setLong(3, l.apiKeyId());
-            ps.setString(4, l.protocol());
-            ps.setString(5, l.model());
-            ps.setString(6, l.requestedModel());
-            ps.setBoolean(7, l.stream());
-            if (l.channelId() != null) ps.setLong(8, l.channelId());
-            else ps.setNull(8, Types.BIGINT);
-            ps.setString(9, l.upstreamModel());
-            if (l.statusCode() != null) ps.setInt(10, l.statusCode());
-            else ps.setNull(10, Types.INTEGER);
-            ps.setString(11, l.error());
-            ps.setString(12, json.writeValueAsString(l.attempts()));
-            if (l.ttftMs() != null) ps.setInt(13, l.ttftMs());
-            else ps.setNull(13, Types.INTEGER);
-            ps.setInt(14, l.durationMs());
-            ps.setLong(15, l.inputTokens());
-            ps.setLong(16, l.outputTokens());
-            ps.setLong(17, l.cacheReadTokens());
-            ps.setLong(18, l.cacheWriteTokens());
-            ps.setBigDecimal(19, l.cost() == null ? BigDecimal.ZERO : l.cost());
-            ps.setString(20, l.systemHash());
-            ps.setString(21, l.prefixHash());
-            if (l.messageCount() != null) ps.setInt(22, l.messageCount());
-            else ps.setNull(22, Types.INTEGER);
-            ps.setString(23, l.requestPreview());
-            ps.setString(24, l.fallbackFromModel());
-            ps.setString(25, l.fallbackReason());
-            ps.setString(26, l.clientApp());
+        jdbc.batchUpdate(INSERT_LOG_SQL, new BatchPreparedStatementSetter() {
+            @Override
+            public void setValues(PreparedStatement ps, int i) throws SQLException {
+                RequestLog l = entries.get(i);
+                ps.setObject(1, l.traceId());
+                ps.setLong(2, l.userId());
+                ps.setLong(3, l.apiKeyId());
+                ps.setString(4, l.protocol());
+                ps.setString(5, l.model());
+                ps.setString(6, l.requestedModel());
+                ps.setBoolean(7, l.stream());
+                if (l.channelId() != null) ps.setLong(8, l.channelId());
+                else ps.setNull(8, Types.BIGINT);
+                ps.setString(9, l.upstreamModel());
+                if (l.statusCode() != null) ps.setInt(10, l.statusCode());
+                else ps.setNull(10, Types.INTEGER);
+                ps.setString(11, l.error());
+                ps.setString(12, json.writeValueAsString(l.attempts()));
+                if (l.ttftMs() != null) ps.setInt(13, l.ttftMs());
+                else ps.setNull(13, Types.INTEGER);
+                ps.setInt(14, l.durationMs());
+                ps.setLong(15, l.inputTokens());
+                ps.setLong(16, l.outputTokens());
+                ps.setLong(17, l.cacheReadTokens());
+                ps.setLong(18, l.cacheWriteTokens());
+                ps.setBigDecimal(19, l.cost() == null ? BigDecimal.ZERO : l.cost());
+                ps.setString(20, l.systemHash());
+                ps.setString(21, l.prefixHash());
+                if (l.messageCount() != null) ps.setInt(22, l.messageCount());
+                else ps.setNull(22, Types.INTEGER);
+                ps.setString(23, l.requestPreview());
+                ps.setString(24, l.fallbackFromModel());
+                ps.setString(25, l.fallbackReason());
+                ps.setString(26, l.clientApp());
+            }
+
+            @Override
+            public int getBatchSize() {
+                return entries.size();
+            }
         });
     }
 }
