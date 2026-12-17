@@ -23,6 +23,7 @@
 [协议矩阵](#-协议支持矩阵) ·
 [性能基准](#-性能基准) ·
 [系统架构](#-系统架构) ·
+[Agent CLI](#-agent-cli-llmgw) ·
 [配置与接口](#-生产配置与管理接口) ·
 [路线图](#-路线图)
 
@@ -36,7 +37,9 @@
 | :--- | :--- |
 | **多协议透明转译** | 对外暴露 OpenAI Chat、OpenAI Responses、Anthropic Messages、OpenAI Embeddings 与 Models 五大入口；**同协议零损耗直通**（保留 `cache_control`、`thinking` 等最新扩展字段），**跨协议经统一 IR + 官方 SDK 双向转译**。 |
 | **Prompt Cache 优化与诊断** | 基于**加权 Rendezvous Hashing** 实现会话粘性路由，减少多渠道漂移导致的缓存击穿；每条 Trace 自动记录 `systemHash` / `prefixHash` 前缀指纹与脱敏请求快照，一键定位缓存未命中原因。 |
-| **高可用与慢渠道软降级** | 实时统计各渠道 **P90 TTFT**，响应变慢时自动降权排至健康快渠道之后；配合可热改的滑动窗口/关键词熔断规则、**跨模型降级链（`fallbackModels`）** 与 **模型 × 渠道容灾矩阵**，单点风险一目了然。 |
+| **高可用与自定义降级路径** | 实时统计各渠道 **P90 TTFT**，响应变慢时自动降权；支持热改熔断规则、**自定义降级路径**（混排指定渠道与自动路由节点，支持按错误类型 / 空响应 / 拒答触发，并在跨渠道/跨模型切换时自动清洗思考签名与专有推理参数）与 **模型 × 渠道容灾矩阵**。 |
+| **Agent 会话归类与回溯** | 面向 ReAct Agent 等多轮编排场景，支持自定义 **Session Header**、Tag 前缀与额外采集头；自动聚合同一会话的每轮调用、耗时、降级与费用，提供**时间轴正序回溯**与可选 **Session 亲和路由**。 |
+| **Agent CLI 与受控管理令牌** | 内置零运行时依赖 CLI（`llmgw`，管道/非交互终端自动输出 JSON）及 [`cli/SKILL.md`](cli/SKILL.md)；支持签发可吊销、按 **`read` / `keys` / `routing` / `admin`** 隔离的 `agw_adm_...` 管理令牌，无需暴露 `GATEWAY_ADMIN_TOKEN`，审计日志自动标记操作者（`master` / `cli:<name>`）。 |
 | **精准计费与灵活定价** | 美元/百万 Token 四维明码标价（输入 / 输出 / 缓存读 / 缓存写），支持 **OpenRouter 官方标价一键同步**、**上下文阶梯价（整段/超额累进）**、**分时峰谷折扣（支持时区与跨午夜）**、**渠道级计费倍率（支持 0 倍免费渠道）** 与实时试算器；免费模型自动豁免余额拦截。 |
 | **API Key 细粒度治理** | 支持 **RPM + TPM** 双维滑动窗口限流、日/周/月/总计周期预算、**预算用尽自动降级至低价模型**不断流、模型白名单、自动过期时间，以及客户端来源自动识别（Claude Code / Cursor / Codex CLI / Cherry Studio）。 |
 | **高性能异步热路径** | 基于 Java 25 虚拟线程 + Caffeine 本地缓存 + **异步批量聚合结算**（按用户聚合扣费 + PostgreSQL 批量写入 `request_logs`，停机自动排空零丢账），本地 Mock 实测近 **20,000 RPS**、稳态额外延迟 **1–4 ms**。 |
@@ -199,7 +202,7 @@ curl http://localhost:8080/v1/embeddings \
   -d '{"model":"text-embedding-3-small","input":"Hello vector world"}'
 ```
 
-> 每个响应自动携带 `x-trace-id` 响应头（触发跨模型降级时附加 `x-fallback-model`），可直接在后台「请求 Trace」页按 Trace ID 检索完整调用链路。
+> 每个响应自动携带 `x-trace-id` 响应头（触发跨模型降级时附加 `x-fallback-model`，命中自定义 Session Header 时附加 `x-session-id`），可直接在后台「请求 Trace」或「会话回溯」页检索完整调用链路。
 
 ---
 
@@ -223,9 +226,10 @@ flowchart LR
 ```text
 ├── backend/            Java 25 + Spring Boot 4.2（虚拟线程）+ JPA + Flyway + Caffeine + 可选 Redis + Actuator
 ├── frontend/           Vue 3.5 + Vite 8 + TypeScript + Element Plus + ECharts + Vitest + Nginx 镜像
+├── cli/                零运行时依赖 TypeScript CLI（llmgw）与外部 Agent Skill（SKILL.md）
 ├── compose.yaml        完整生产栈编排（PostgreSQL + Redis + Backend + Frontend）
 ├── .env.example        生产环境变量模板
-└── .github/workflows/  GitHub Actions CI（后端 Testcontainers 全量测试 + 前端单测与构建）
+└── .github/workflows/  GitHub Actions CI（后端 Testcontainers 全量测试 + 前端与 CLI 单测及构建）
 ```
 
 <details>
@@ -252,13 +256,35 @@ flowchart LR
 
 ## 🖥️ 管理后台一览
 
-内置 12 个功能页面，支持浅色 / 深色 / 跟随系统主题切换与 `⌘K` / `Ctrl+K` 全局命令面板：
+按 **观测 / 路由 / 访问** 三大分组组织，支持浅色 / 深色 / 跟随系统主题切换与 `⌘K` / `Ctrl+K` 全局命令面板：
 
 | 分组 | 页面 | 核心用途 |
 | :--- | :--- | :--- |
-| **观测** | **监控统计** · **请求 Trace** · **模型调试** · **告警通知** · **审计与备份** | 趋势看板与 2×2 Top 排行下钻；Trace 前缀缓存诊断、快照与两级留存清理；Playground 实时 SSE 原始帧调试；多通道 Webhook 告警配置；全量操作审计与脱敏配置 Dry-Run 导入导出 |
-| **路由** | **渠道** · **模型** · **容灾矩阵** · **熔断策略** | 渠道代理/连通性测试/拉取模型；OpenRouter 标价一键同步、阶梯/分时定价试算与跨模型降级链；模型 × 渠道容灾覆盖与单点风险矩阵；热改熔断阈值、TTFT 软降级参数与自定义规则 |
-| **访问** | **API Key** · **用户** · **接入指南** | Key 限流（RPM/TPM）、周期预算与超限降级模型、模型白名单与有效期；用户管理与余额充值；自动生成 curl / Python / Node.js / Claude Code / Codex CLI / Cursor 接入代码 |
+| **观测** | **监控统计** · **请求 Trace** · **会话回溯** · **模型调试** · **告警通知** · **审计与备份** | 趋势看板与 2×2 Top 排行下钻；Trace 前缀缓存诊断、快照与两级留存清理；ReAct Agent 会话聚合、时间轴回溯与自定义 Header 配置；Playground 实时 SSE 原始帧调试；多通道 Webhook 告警配置；全量操作审计（含 `master` / `cli:<name>` 归属）与脱敏配置 Dry-Run 导入导出 |
+| **路由** | **渠道** · **模型** · **降级路径** · **容灾矩阵** · **熔断策略** | 渠道代理/连通性测试/拉取模型；OpenRouter 标价一键同步与阶梯/分时定价试算；可视化编排跨渠道/跨模型自定义降级路径、触发条件与兼容清洗开关；模型 × 渠道容灾覆盖与单点风险矩阵；热改熔断阈值、TTFT 软降级参数与自定义规则 |
+| **访问** | **API Key** · **Agent 令牌** · **用户** · **接入指南** | Key 限流（RPM/TPM）、周期预算与超限降级模型、模型白名单与有效期；签发/吊销按 Scope 隔离的 Agent 管理令牌并一键复制 CLI 登录命令；用户管理与余额充值；自动生成 curl / Python / Node.js / Claude Code / Codex CLI / Cursor 接入代码 |
+
+---
+
+## 🤖 Agent CLI (`llmgw`)
+
+项目内置零运行时依赖 CLI（Node.js 20+ 原生 `fetch`），供运维或外部 AI Agent 在最小权限下操作网关（详见 [`cli/README.md`](cli/README.md) 与 [`cli/SKILL.md`](cli/SKILL.md)）：
+
+```bash
+# 安装
+cd cli && npm install && npm run build && npm link
+
+# 在后台「Agent 令牌」页签发 agw_adm_... 令牌后登录（或通过环境变量 LLMGW_URL / LLMGW_TOKEN 注入）
+llmgw auth login --url http://localhost:8080 --token agw_adm_xxxxxxxx
+llmgw auth whoami
+
+# 常用操作（在管道或 Agent Shell 非 TTY 环境下自动输出纯 JSON，退出码 0/1/2/3）
+llmgw keys create --user 1 --name "react-agent" --rpm 60 --budget 20 --period monthly
+llmgw sessions list --tag-key agent --tag-value researcher --size 10
+llmgw sessions replay "react-sess-001"
+llmgw models set-fallback claude-sonnet-4-6 --steps "1:claude-sonnet-4-6,gpt-5.2,3:deepseek-chat!" --on-empty --on-refusal
+llmgw matrix
+```
 
 ---
 
@@ -301,18 +327,20 @@ flowchart LR
 </details>
 
 <details>
-<summary><strong>展开查看管理接口列表（需携带 <code>Authorization: Bearer &lt;GATEWAY_ADMIN_TOKEN&gt;</code>）</strong></summary>
+<summary><strong>展开查看管理接口列表（需携带 <code>Authorization: Bearer &lt;GATEWAY_ADMIN_TOKEN 或 agw_adm_...&gt;</code>）</strong></summary>
 
 | 接口 | 说明 |
 | :--- | :--- |
+| `GET /admin/auth/whoami`，`GET/POST /admin/tokens`，`PUT/DELETE /admin/tokens/{id}` | 当前管理令牌自检与 Agent 访问令牌签发/吊销（`admin` scope） |
 | `GET/POST /admin/channels`，`PUT/DELETE /admin/channels/{id}` | 渠道 CRUD（含独立代理与模型映射） |
 | `GET /admin/channels/health`，`POST /admin/channels/{id}/reset-breaker` | 渠道熔断/软降级健康态与手动恢复 |
 | `POST /admin/channels/upstream-models`，`POST /admin/channels/{id}/test` | 拉取上游模型列表 / 最小请求测试连通性 |
 | `GET/PUT/DELETE /admin/breaker/settings`，`/admin/breaker/rules` | 全局熔断与 TTFT 软降级策略、自定义熔断规则 |
-| `GET/PUT/DELETE /admin/models`，`GET /admin/models/official-pricing` | 模型目录、别名、降级链、定价规则与 OpenRouter 官方标价同步 |
+| `GET/PUT/DELETE /admin/models`，`PUT /admin/models/fallback-policy`，`GET /admin/models/official-pricing` | 模型目录、别名、自定义降级路径、定价规则与 OpenRouter 官方标价同步 |
 | `GET/POST /admin/users`，`PUT /admin/users/{id}`，`POST /admin/users/{id}/topup` | 用户管理与余额充值/冲正 |
 | `GET /admin/keys`，`GET/POST /admin/users/{id}/keys`，`PUT/DELETE /admin/keys/{id}` | API Key 管理、RPM/TPM 限流、周期预算与白名单 |
 | `GET /admin/logs`，`GET/PUT /admin/logs/retention` | 请求 Trace 多维检索与两级自动留存清理 |
+| `GET /admin/sessions`，`GET /admin/sessions/detail`，`GET/PUT /admin/sessions/settings` | ReAct Agent 会话聚合列表、时间轴回溯与自定义 Header 配置 |
 | `GET /admin/stats`，`/admin/stats/series`，`/admin/stats/breakdown` | 监控汇总、趋势图与 2×2 Top 排行 |
 | `GET/POST /admin/alerts/channels`，`POST /admin/alerts/channels/{id}/test` | Webhook 告警通道管理与一键测试推送 |
 | `GET /admin/ops/audit-logs`，`GET /admin/ops/matrix` | 管理员操作审计日志、模型 × 渠道容灾矩阵 |
@@ -326,14 +354,17 @@ flowchart LR
 ## 🧪 开发与测试
 
 ```bash
-# 后端全量测试（185 个单测与集成测试，需 Docker 自动拉起 PostgreSQL / Redis Testcontainers）
+# 后端全量测试（需 Docker 自动拉起 PostgreSQL / Redis Testcontainers）
 cd backend && mvn test
 
-# 前端单元测试与组件测试（Vitest + Vue Test Utils，36 个用例）
+# 前端单元测试与组件测试（Vitest + Vue Test Utils）
 cd frontend && npm run test:run
 
 # 前端类型检查与生产构建
 cd frontend && npm run build
+
+# CLI 类型检查、单元测试与构建
+cd cli && npm run typecheck && npm run test:run && npm run build
 ```
 
 ---
