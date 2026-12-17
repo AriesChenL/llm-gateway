@@ -19,18 +19,23 @@ import com.lynn.gateway.domain.ChannelSummary;
 import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.domain.PricingRules;
+import com.lynn.gateway.domain.TraceHeaderSettings;
 import com.lynn.gateway.entity.AlertWebhookEntity;
 import com.lynn.gateway.entity.BreakerRuleEntity;
 import com.lynn.gateway.entity.BreakerSettingsEntity;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.entity.ModelEntity;
+import com.lynn.gateway.entity.TraceHeaderSettingsEntity;
 import com.lynn.gateway.entity.TraceRetentionEntity;
+import com.lynn.gateway.observability.SessionHeaderExtractor;
+import com.lynn.gateway.observability.StoredTraceHeaderSettings;
 import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.repository.AlertWebhookRepository;
 import com.lynn.gateway.repository.BreakerRuleRepository;
 import com.lynn.gateway.repository.BreakerSettingsRepository;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
+import com.lynn.gateway.repository.TraceHeaderSettingsRepository;
 import com.lynn.gateway.repository.TraceRetentionRepository;
 import com.lynn.gateway.routing.FallbackPolicyValidator;
 import java.math.BigDecimal;
@@ -73,6 +78,8 @@ public class ConfigSnapshotService {
     private final AlertWebhookRepository alertWebhooksRepo;
     private final AlertDispatcher alertDispatcher;
     private final TraceRetentionRepository retentionRepo;
+    private final TraceHeaderSettingsRepository traceHeaderRepo;
+    private final StoredTraceHeaderSettings storedTraceHeaders;
     private final ProtocolRegistry protocols;
     private final ApplicationEventPublisher events;
     private final ClusterBroadcaster broadcaster;
@@ -87,6 +94,8 @@ public class ConfigSnapshotService {
             AlertWebhookRepository alertWebhooksRepo,
             AlertDispatcher alertDispatcher,
             TraceRetentionRepository retentionRepo,
+            TraceHeaderSettingsRepository traceHeaderRepo,
+            StoredTraceHeaderSettings storedTraceHeaders,
             ProtocolRegistry protocols,
             ApplicationEventPublisher events,
             ClusterBroadcaster broadcaster,
@@ -99,6 +108,8 @@ public class ConfigSnapshotService {
         this.alertWebhooksRepo = alertWebhooksRepo;
         this.alertDispatcher = alertDispatcher;
         this.retentionRepo = retentionRepo;
+        this.traceHeaderRepo = traceHeaderRepo;
+        this.storedTraceHeaders = storedTraceHeaders;
         this.protocols = protocols;
         this.events = events;
         this.broadcaster = broadcaster;
@@ -182,7 +193,8 @@ public class ConfigSnapshotService {
                 ruleEntries,
                 channelEntries,
                 webhookEntries,
-                retentionEntry);
+                retentionEntry,
+                storedTraceHeaders.current());
     }
 
     @Transactional
@@ -422,6 +434,19 @@ public class ConfigSnapshotService {
             }
         }
 
+        // 6b. 自定义 Session Header 与扩展标签配置
+        boolean traceHeadersUpdated = false;
+        if (snap.traceHeaderSettings() != null) {
+            TraceHeaderSettings normalizedHeaders = SessionHeaderExtractor.validateAndNormalize(snap.traceHeaderSettings());
+            traceHeadersUpdated = true;
+            if (!dryRun) {
+                TraceHeaderSettingsEntity entity = traceHeaderRepo.findById(TraceHeaderSettingsEntity.ID)
+                        .orElseGet(TraceHeaderSettingsEntity::defaults);
+                entity.update(normalizedHeaders);
+                traceHeaderRepo.save(entity);
+            }
+        }
+
         ConfigImportResult result = new ConfigImportResult(
                 dryRun, mode,
                 modelsCreated, modelsUpdated, modelsSkipped,
@@ -446,6 +471,10 @@ public class ConfigSnapshotService {
             if (webhooksCreated > 0 || webhooksUpdated > 0) {
                 alertDispatcher.evictLocalCache();
                 broadcaster.publish(ClusterEvent.ALERT_WEBHOOKS);
+            }
+            if (traceHeadersUpdated) {
+                storedTraceHeaders.reload();
+                broadcaster.publish(ClusterEvent.TRACE_HEADERS);
             }
             String summary = String.format(
                     "导入配置快照（%s）：模型 +%d/~%d，规则 +%d/~%d，渠道 ~%d，告警 +%d/~%d",
@@ -612,7 +641,8 @@ public class ConfigSnapshotService {
             steps.add(new ConfigSnapshot.FallbackStepEntry(
                     step.model(), chName, step.ignoreBreaker(), step.triggers()));
         }
-        return new ConfigSnapshot.FallbackPolicyEntry(policy.enabled(), policy.defaultTriggers(), List.copyOf(steps));
+        return new ConfigSnapshot.FallbackPolicyEntry(
+                policy.enabled(), policy.defaultTriggers(), List.copyOf(steps), policy.shouldSanitizeOnFallback());
     }
 
     private static FallbackPolicy importFallbackPolicy(
@@ -638,7 +668,8 @@ public class ConfigSnapshotService {
             }
             resolvedSteps.add(new FallbackPolicy.Step(step.model(), channelId, step.ignoreBreaker(), step.triggers()));
         }
-        FallbackPolicy candidate = new FallbackPolicy(entry.enabled(), entry.defaultTriggers(), resolvedSteps);
+        FallbackPolicy candidate = new FallbackPolicy(
+                entry.enabled(), entry.defaultTriggers(), resolvedSteps, entry.sanitizeOnFallback());
         return FallbackPolicyValidator.validateAndNormalize(candidate, knownModels::contains, channelInfoById::get);
     }
 }

@@ -7,6 +7,7 @@ import static com.lynn.gateway.repository.RequestLogFilters.createdBefore;
 import static com.lynn.gateway.repository.RequestLogFilters.createdFrom;
 import static com.lynn.gateway.repository.RequestLogFilters.model;
 import static com.lynn.gateway.repository.RequestLogFilters.prefixHash;
+import static com.lynn.gateway.repository.RequestLogFilters.sessionId;
 import static com.lynn.gateway.repository.RequestLogFilters.status;
 import static com.lynn.gateway.repository.RequestLogFilters.traceId;
 import static com.lynn.gateway.repository.RequestLogFilters.userId;
@@ -47,7 +48,7 @@ public class TraceQueryService {
         Specification<RequestLogEntity> spec = Specification.allOf(
                 traceId(f.traceId()), userId(f.userId()), apiKeyId(f.apiKeyId()), channelId(f.channelId()),
                 model(f.model()), status(f.status()), prefixHash(f.prefixHash()), clientApp(f.clientApp()),
-                createdFrom(f.from()), createdBefore(f.to()));
+                sessionId(f.sessionId()), createdFrom(f.from()), createdBefore(f.to()));
         int pageNum = Math.max(1, page);
         int pageSize = Math.clamp(size, 1, MAX_PAGE);
         Page<RequestLogEntity> result = logs.findAll(spec, PageRequest.of(pageNum - 1, pageSize, NEWEST_FIRST));

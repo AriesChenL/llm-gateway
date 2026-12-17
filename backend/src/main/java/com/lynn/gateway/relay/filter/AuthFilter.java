@@ -5,6 +5,8 @@ import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.domain.ApiKey;
 import com.lynn.gateway.observability.ClientAppDetector;
+import com.lynn.gateway.observability.SessionHeaderExtractor;
+import com.lynn.gateway.observability.StoredTraceHeaderSettings;
 import com.lynn.gateway.relay.FilterOrder;
 import com.lynn.gateway.relay.RelayChain;
 import com.lynn.gateway.relay.RelayContext;
@@ -19,9 +21,11 @@ import org.springframework.stereotype.Component;
 @Order(FilterOrder.AUTH)
 public class AuthFilter implements RelayFilter {
     private final RelayCatalog catalog;
+    private final StoredTraceHeaderSettings headerSettings;
 
-    public AuthFilter(RelayCatalog catalog) {
+    public AuthFilter(RelayCatalog catalog, StoredTraceHeaderSettings headerSettings) {
         this.catalog = catalog;
+        this.headerSettings = headerSettings;
     }
 
     @Override
@@ -34,6 +38,12 @@ public class AuthFilter implements RelayFilter {
         }
         ctx.authenticated(apiKey);
         ctx.clientApp(ClientAppDetector.detect(ctx.request()));
+        SessionHeaderExtractor.Extracted extracted = SessionHeaderExtractor.extract(
+                ctx.request(), headerSettings != null ? headerSettings.current() : null);
+        ctx.session(extracted.sessionId(), extracted.customHeaders());
+        if (extracted.sessionId() != null && !ctx.response().isCommitted()) {
+            ctx.response().setHeader("x-session-id", extracted.sessionId());
+        }
         chain.next(ctx);
     }
 

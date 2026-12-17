@@ -11,6 +11,7 @@ import com.lynn.gateway.domain.Attempt;
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.ModelPrice;
+import com.lynn.gateway.observability.StoredTraceHeaderSettings;
 import com.lynn.gateway.observability.TraceDiagnostics;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.ProtocolRegistry;
@@ -20,6 +21,7 @@ import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.relay.ChannelExecutionSupport;
 import com.lynn.gateway.relay.ClientDisconnectedException;
+import com.lynn.gateway.relay.FallbackRequestSanitizer;
 import com.lynn.gateway.relay.FilterOrder;
 import com.lynn.gateway.relay.RelayChain;
 import com.lynn.gateway.relay.RelayContext;
@@ -35,6 +37,7 @@ import com.lynn.gateway.upstream.UpstreamResponse;
 import com.lynn.gateway.upstream.sdk.SdkInvocationException;
 import com.lynn.gateway.upstream.sdk.VendorSdkExecutor;
 import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
@@ -74,12 +77,14 @@ public class ForwardFilter implements RelayFilter {
     private final EmbeddingRegistry embeddings;
     private final VendorSdkRegistry sdkRegistry;
     private final TraceDiagnostics traceDiagnostics;
+    private final StoredTraceHeaderSettings headerSettings;
     private final JsonMapper json;
 
     public ForwardFilter(FallbackRoutePlanner planner, ChannelHealth health,
                          UpstreamClient upstream, ResponseStreamer streamer, ProtocolRegistry protocols,
                          EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry,
-                         TraceDiagnostics traceDiagnostics, JsonMapper json) {
+                         TraceDiagnostics traceDiagnostics, StoredTraceHeaderSettings headerSettings,
+                         JsonMapper json) {
         this.planner = planner;
         this.health = health;
         this.upstream = upstream;
@@ -88,15 +93,20 @@ public class ForwardFilter implements RelayFilter {
         this.embeddings = embeddings;
         this.sdkRegistry = sdkRegistry;
         this.traceDiagnostics = traceDiagnostics;
+        this.headerSettings = headerSettings;
         this.json = json;
     }
 
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
         String primaryModel = ctx.model();
-        String convPrefix = ctx.isEmbedding()
-                ? embeddingAffinityPrefix(ctx.body())
-                : ctx.protocol().conversationPrefix(ctx.body());
+        boolean useSessionAffinity = ctx.sessionId() != null
+                && (headerSettings == null || headerSettings.current().sessionAffinityEnabled());
+        String convPrefix = useSessionAffinity
+                ? "session:" + ctx.sessionId()
+                : (ctx.isEmbedding()
+                        ? embeddingAffinityPrefix(ctx.body())
+                        : ctx.protocol().conversationPrefix(ctx.body()));
 
         FallbackRoutePlanner.Plan plan = planner.plan(
                 primaryModel, String.valueOf(ctx.apiKey().id()), convPrefix, true);
@@ -148,16 +158,19 @@ public class ForwardFilter implements RelayFilter {
             triedAny = true;
 
             boolean sameProtocol = ctx.protocol().id().equals(upstreamAdapter.id());
+            boolean channelSwitched = idx > 0;
+            boolean modelSwitched = exec.isFallbackModel();
+            boolean applySanitize = plan.sanitizeOnFallback() && (channelSwitched || modelSwitched);
             if (sameProtocol) {
                 if (tryPassthroughChannel(ctx, channel, upstreamAdapter, exec, acquired,
-                        hasMoreCandidates, attemptModel, fallbackReasonRef)) {
+                        hasMoreCandidates, applySanitize, channelSwitched, modelSwitched, attemptModel, fallbackReasonRef)) {
                     return;
                 }
             } else {
                 CanonicalRequest decodedIr = decodedIrByModel.computeIfAbsent(
                         candidateModel, m -> ctx.protocol().decodeRequest(ctx.body(), m, ctx.stream()));
                 if (trySdkChannel(ctx, channel, upstreamAdapter, decodedIr, exec, acquired,
-                        hasMoreCandidates, attemptModel, fallbackReasonRef)) {
+                        hasMoreCandidates, applySanitize, channelSwitched, modelSwitched, attemptModel, fallbackReasonRef)) {
                     return;
                 }
             }
@@ -207,7 +220,7 @@ public class ForwardFilter implements RelayFilter {
         ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureEmbeddingBody(outgoingBody));
         String relativePath = embAdapter.upstreamPath(upstreamAdapter, upstreamModel);
         UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter, relativePath, outgoingBody,
-                false, started, acquired, exec.triggers(), attemptModel);
+                false, started, acquired, exec.triggers(), attemptModel, ctx.request());
         if (res == null) return false;
         return finishEmbeddingChannel(ctx, channel, upstreamAdapter, embAdapter, res, upstreamModel, started,
                 exec, acquired, attemptModel, fallbackReason);
@@ -256,16 +269,25 @@ public class ForwardFilter implements RelayFilter {
     /** 同协议直通调用。每条出口都必须按 acquired 状态 record 或 release 一次，否则半开名额会被占住。 */
     private boolean tryPassthroughChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
                                           FallbackRoutePlanner.StepExecution exec, boolean acquired,
-                                          boolean hasMoreCandidates, String attemptModel,
+                                          boolean hasMoreCandidates, boolean applySanitize,
+                                          boolean channelSwitched, boolean modelSwitched, String attemptModel,
                                           AtomicReference<String> fallbackReasonRef) throws IOException {
         long started = System.nanoTime();
         String candidateModel = exec.candidateModel();
         String upstreamModel = channel.upstreamModel(candidateModel);
         ObjectNode outgoingBody = upstreamAdapter.preparePassthroughBody(ctx.body(), upstreamModel, ctx.stream());
-        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureBody(upstreamAdapter, outgoingBody));
+        HttpServletRequest upstreamClientReq = ctx.request();
+        if (applySanitize) {
+            outgoingBody = FallbackRequestSanitizer.sanitizePassthroughBody(
+                    upstreamAdapter.protocol(), outgoingBody, channelSwitched, modelSwitched).body();
+            upstreamClientReq = FallbackRequestSanitizer.sanitizeClientRequest(
+                    upstreamAdapter.protocol(), ctx.request(), channelSwitched, modelSwitched);
+        }
+        final ObjectNode snapshotBody = outgoingBody;
+        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureBody(upstreamAdapter, snapshotBody));
         String relativePath = upstreamAdapter.upstreamPath(upstreamModel, ctx.stream());
         UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter, relativePath, outgoingBody,
-                ctx.stream(), started, acquired, exec.triggers(), attemptModel);
+                ctx.stream(), started, acquired, exec.triggers(), attemptModel, upstreamClientReq);
         if (res == null) return false;
         return finishPassthroughChannel(ctx, channel, upstreamAdapter, res, upstreamModel, started,
                 exec, acquired, hasMoreCandidates, attemptModel, fallbackReasonRef);
@@ -275,10 +297,10 @@ public class ForwardFilter implements RelayFilter {
                                              String relativePath, ObjectNode outgoingBody, boolean stream,
                                              long started, boolean acquired,
                                              FallbackPolicy.FallbackTriggers triggers,
-                                             String attemptModel) throws IOException {
+                                             String attemptModel, HttpServletRequest upstreamClientReq) throws IOException {
         try {
             return upstream.sendPath(channel, upstreamAdapter, relativePath,
-                    json.writeValueAsBytes(outgoingBody), stream, ctx.request());
+                    json.writeValueAsBytes(outgoingBody), stream, upstreamClientReq);
         } catch (IOException e) {
             Duration lat = ChannelExecutionSupport.elapsedSince(started);
             CallOutcome.Failure failure = ChannelExecutionSupport.classifyIoFailure(e);
@@ -351,21 +373,30 @@ public class ForwardFilter implements RelayFilter {
     /** 通过目标厂商官方 Java SDK 调用上游并经统一 IR 双向适配。 */
     private boolean trySdkChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
                                   CanonicalRequest canonicalRequest, FallbackRoutePlanner.StepExecution exec,
-                                  boolean acquired, boolean hasMoreCandidates, String attemptModel,
+                                  boolean acquired, boolean hasMoreCandidates, boolean applySanitize,
+                                  boolean channelSwitched, boolean modelSwitched, String attemptModel,
                                   AtomicReference<String> fallbackReasonRef) throws IOException {
         long started = System.nanoTime();
         String candidateModel = exec.candidateModel();
         String upstreamModel = channel.upstreamModel(candidateModel);
         VendorSdkExecutor sdk = sdkRegistry.require(upstreamAdapter.protocol());
         CanonicalRequest upstreamRequest = canonicalRequest.withModel(upstreamModel);
-        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureUpstream(upstreamAdapter, upstreamRequest));
+        HttpServletRequest upstreamClientReq = ctx.request();
+        if (applySanitize) {
+            upstreamRequest = FallbackRequestSanitizer.sanitizeCanonicalRequest(
+                    upstreamRequest, upstreamAdapter.protocol(), channelSwitched, modelSwitched);
+            upstreamClientReq = FallbackRequestSanitizer.sanitizeClientRequest(
+                    upstreamAdapter.protocol(), ctx.request(), channelSwitched, modelSwitched);
+        }
+        final CanonicalRequest snapshotRequest = upstreamRequest;
+        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureUpstream(upstreamAdapter, snapshotRequest));
         String fallbackHeader = exec.isFallbackModel() ? candidateModel : (ctx.fallbackFromModel() != null ? ctx.model() : null);
 
         try {
             if (ctx.stream()) {
                 ctx.channelPriceMultiplier(channel.priceMultiplier());
                 streamer.streamFromSdk(ctx, sdk, channel, upstreamRequest, candidateModel, fallbackHeader,
-                        exec.triggers(), hasMoreCandidates);
+                        exec.triggers(), hasMoreCandidates, upstreamClientReq);
                 Duration lat = ChannelExecutionSupport.elapsedSince(started);
                 commitFallbackIfNeeded(ctx, candidateModel, exec.candidatePrice(),
                         exec.isFallbackModel(), fallbackReasonRef.get());
@@ -375,7 +406,7 @@ public class ForwardFilter implements RelayFilter {
                 int ttft = ctx.ttftMs() != null ? ctx.ttftMs() : (int) Math.min(Integer.MAX_VALUE, lat.toMillis());
                 health.recordTtft(channel.id(), channel.name(), ttft);
             } else {
-                CanonicalResponse canonicalRes = sdk.complete(channel, upstreamRequest, ctx.request());
+                CanonicalResponse canonicalRes = sdk.complete(channel, upstreamRequest, upstreamClientReq);
                 Duration lat = ChannelExecutionSupport.elapsedSince(started);
                 if (hasMoreCandidates && exec.triggers() != null && exec.triggers().needsResponseInspection()) {
                     ResponseQualityInspector.InspectionResult check =

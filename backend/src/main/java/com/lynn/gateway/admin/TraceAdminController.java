@@ -42,11 +42,12 @@ public class TraceAdminController {
                         @RequestParam(required = false) String status,
                         @RequestParam(required = false) String prefixHash,
                         @RequestParam(required = false) String clientApp,
+                        @RequestParam(required = false) String sessionId,
                         @RequestParam(required = false) OffsetDateTime from,
                         @RequestParam(required = false) OffsetDateTime to,
                         @RequestParam(defaultValue = "1") int page,
                         @RequestParam(defaultValue = "50") int size) {
-        return service.find(new LogFilter(traceId, userId, apiKeyId, channelId, model, status, prefixHash, clientApp, from, to),
+        return service.find(new LogFilter(traceId, userId, apiKeyId, channelId, model, status, prefixHash, clientApp, sessionId, from, to),
                 page, size);
     }
 

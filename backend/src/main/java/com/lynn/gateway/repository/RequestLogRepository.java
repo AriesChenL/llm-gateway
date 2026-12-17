@@ -27,16 +27,20 @@ public interface RequestLogRepository extends JpaRepository<RequestLogEntity, UU
     @Query("select min(l.createdAt) from RequestLogEntity l")
     OffsetDateTime findOldestCreatedAt();
 
-    /** 一级清理：分批清空过期记录的 request_preview 大文本，保留哈希、Token 与费用统计。 */
+    /** 一级清理：分批清空过期记录的 request_preview 与 response_preview 大文本，保留哈希、Session、Token 与费用统计。 */
     @Modifying
     @Query(value = """
-            update request_logs set request_preview = null
+            update request_logs set request_preview = null, response_preview = null
             where trace_id in (
                 select trace_id from request_logs
-                where request_preview is not null and created_at < :cutoff
+                where (request_preview is not null or response_preview is not null) and created_at < :cutoff
                 limit :limit
             )""", nativeQuery = true)
     int clearExpiredPreviewsBatch(@Param("cutoff") OffsetDateTime cutoff, @Param("limit") int limit);
+
+    /** 按时间正序拉取指定 Session 内的全部请求记录（带条数上限保护），供 ReAct Agent 会话逐步回溯。 */
+    List<RequestLogEntity> findBySessionIdOrderByCreatedAtAscTraceIdAsc(String sessionId,
+                                                                       org.springframework.data.domain.Pageable pageable);
 
     /** 二级清理：分批删除超过保留期的历史 Trace 行，避免单次大事务锁表。 */
     @Modifying

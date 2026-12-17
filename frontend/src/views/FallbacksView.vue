@@ -306,6 +306,13 @@ function channelLabel(channelId: number | null): string {
             >
               {{ b.label }}
             </span>
+            <span
+              v-if="m.fallbackPolicy.sanitizeOnFallback !== false"
+              class="trig-pill"
+              title="切渠道或跨模型降级时自动清洗思考签名与不兼容专有参数"
+            >
+              自动兼容清洗
+            </span>
           </div>
         </div>
       </div>

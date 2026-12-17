@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight, PhCode } from '@phosphor-icons/vue'
+import { useRouter } from 'vue-router'
+import { PhArrowSquareOut, PhBrain, PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight, PhCode, PhWrench } from '@phosphor-icons/vue'
 import { copyText, fmtInt, fmtMs, fmtTime } from '../api'
 import { useLookups } from '../lookups'
 import { fallbackReasonLabel } from '../utils/fallback'
+import { parseResponsePreview } from '../utils/session'
 import StatusBadge from './StatusBadge.vue'
 import Money from './Money.vue'
 import CodeBlock from './CodeBlock.vue'
@@ -17,16 +19,19 @@ export interface Log {
   attempts: Attempt[]; ttftMs: number | null; durationMs: number
   inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number
   systemHash?: string | null; prefixHash?: string | null; messageCount?: number | null; requestPreview?: string | null
+  responsePreview?: string | null; sessionId?: string | null; customHeaders?: Record<string, string> | null
   fallbackFromModel?: string | null; fallbackReason?: string | null; clientApp?: string | null
 }
 
 /** 「加为筛选」能用的字段，和 Trace 页的筛选条件一一对应。 */
-export type FilterField = 'userId' | 'apiKeyId' | 'channelId' | 'model' | 'status' | 'prefixHash' | 'clientApp'
+export type FilterField = 'userId' | 'apiKeyId' | 'channelId' | 'model' | 'status' | 'prefixHash' | 'clientApp' | 'sessionId'
 
 const props = defineProps<{ log: Log | null; hasPrev: boolean; hasNext: boolean }>()
 const emit = defineEmits<{ close: []; prev: []; next: []; filter: [field: FilterField, value: string] }>()
+const router = useRouter()
 const { lookups, userName, channelName, keyLabel } = useLookups()
 const previewOpen = ref(false)
+const responseOpen = ref(true)
 
 /** 渠道尝试按顺序发生，用累计耗时排成时间轴；被熔断跳过的尝试没有耗时。 */
 const timeline = computed(() => {
@@ -83,6 +88,16 @@ const formattedPreview = computed(() => {
     return { text: raw, truncated: raw.includes('... [truncated,'), chars: raw.length }
   }
 })
+
+const parsedResponse = computed(() => parseResponsePreview(props.log?.responsePreview))
+const customHeaderEntries = computed(() => Object.entries(props.log?.customHeaders ?? {}))
+
+function openSessionReplay() {
+  const sid = props.log?.sessionId
+  if (!sid) return
+  emit('close')
+  void router.push({ path: '/sessions', query: { sessionId: sid } })
+}
 </script>
 
 <template>
@@ -143,6 +158,20 @@ const formattedPreview = computed(() => {
             <dt>客户端 / 工具</dt>
             <dd>{{ log.clientApp }}</dd>
             <button type="button" class="pin" @click="emit('filter', 'clientApp', log.clientApp)"><PhFunnel :size="12" />加为筛选</button>
+          </div>
+          <div v-if="log.sessionId">
+            <dt>Session ID</dt>
+            <dd class="mono session-val">{{ log.sessionId }}</dd>
+            <div class="pin-row">
+              <button type="button" class="pin" @click="openSessionReplay"><PhArrowSquareOut :size="12" />回溯完整会话</button>
+              <button type="button" class="pin" @click="emit('filter', 'sessionId', log.sessionId)"><PhFunnel :size="12" />加为筛选</button>
+            </div>
+          </div>
+          <div v-if="customHeaderEntries.length">
+            <dt>自定义标签</dt>
+            <dd class="header-tags">
+              <span v-for="[k, v] in customHeaderEntries" :key="k" class="header-tag mono">{{ k }}={{ v }}</span>
+            </dd>
           </div>
           <div>
             <dt>首字 / 总耗时</dt>
@@ -233,6 +262,39 @@ const formattedPreview = computed(() => {
                   copy-label="复制快照"
                   copied-toast="已复制上游请求快照"
                 />
+              </div>
+            </SmoothCollapse>
+          </div>
+        </section>
+
+        <section v-if="parsedResponse" class="drawer-sec">
+          <div class="preview-box">
+            <button type="button" class="preview-toggle" :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">
+              <PhCode :size="14" />
+              <span class="preview-label">模型响应与 Tool Call 预览</span>
+              <span v-if="parsedResponse.toolCalls.length" class="trunc-tag">{{ parsedResponse.toolCalls.length }} 个工具调用</span>
+              <span class="preview-arrow">
+                <PhCaretUp v-if="responseOpen" :size="13" />
+                <PhCaretDown v-else :size="13" />
+              </span>
+            </button>
+            <SmoothCollapse :open="responseOpen">
+              <div class="resp-preview-body">
+                <div v-if="parsedResponse.reasoning" class="resp-block">
+                  <div class="resp-block-lbl"><PhBrain :size="12" />思考过程</div>
+                  <pre class="resp-pre">{{ parsedResponse.reasoning }}</pre>
+                </div>
+                <div v-if="parsedResponse.toolCalls.length" class="resp-block">
+                  <div class="resp-block-lbl"><PhWrench :size="12" />工具调用</div>
+                  <div v-for="(tc, idx) in parsedResponse.toolCalls" :key="tc.id || idx" class="resp-tool">
+                    <span class="mono resp-tool-name">{{ tc.name }}</span>
+                    <pre v-if="tc.arguments" class="resp-pre mono">{{ tc.arguments }}</pre>
+                  </div>
+                </div>
+                <div v-if="parsedResponse.text" class="resp-block">
+                  <div class="resp-block-lbl">助手输出</div>
+                  <pre class="resp-pre">{{ parsedResponse.text }}</pre>
+                </div>
               </div>
             </SmoothCollapse>
           </div>
@@ -742,5 +804,69 @@ pre.error {
   color: var(--err-text);
   background: var(--err-bg);
   border: 1px solid var(--err-border);
+}
+
+.session-val {
+  word-break: break-all;
+}
+.pin-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.header-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.header-tag {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.resp-preview-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.resp-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.resp-block-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.resp-tool {
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  background: var(--surface-card-nested);
+  border: 1px solid var(--border-subtle);
+}
+.resp-tool-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.resp-pre {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
 }
 </style>

@@ -10,7 +10,8 @@ public enum ClusterEvent {
     CATALOG_MODELS,
     BREAKER_SETTINGS,
     ALERT_WEBHOOKS,
-    USERS;
+    USERS,
+    TRACE_HEADERS;
 
     public static ClusterEvent forCatalog(CatalogChangedEvent.Part part) {
         return switch (part) {
@@ -25,7 +26,7 @@ public enum ClusterEvent {
             case CATALOG_API_KEYS -> Optional.of(CatalogChangedEvent.Part.API_KEYS);
             case CATALOG_CHANNELS -> Optional.of(CatalogChangedEvent.Part.CHANNELS);
             case CATALOG_MODELS -> Optional.of(CatalogChangedEvent.Part.MODELS);
-            case BREAKER_SETTINGS, ALERT_WEBHOOKS, USERS -> Optional.empty();
+            case BREAKER_SETTINGS, ALERT_WEBHOOKS, USERS, TRACE_HEADERS -> Optional.empty();
         };
     }
 }

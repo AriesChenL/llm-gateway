@@ -34,7 +34,13 @@ public class FallbackRoutePlanner {
             boolean customPolicy,
             boolean multiModel,
             boolean anyChannelConfigured,
+            boolean sanitizeOnFallback,
             List<StepExecution> executions) {
+
+        public Plan(boolean customPolicy, boolean multiModel, boolean anyChannelConfigured,
+                    List<StepExecution> executions) {
+            this(customPolicy, multiModel, anyChannelConfigured, true, executions);
+        }
 
         /** 返回指定位置之后是否还有可尝试的候选渠道（用于决定是否对最后一步关闭空响应/拒答拦截）。 */
         public boolean hasMoreExecutableCandidates(int currentIndex) {
@@ -139,7 +145,7 @@ public class FallbackRoutePlanner {
 
         boolean multiModel = distinctModels.size() > 1
                 || distinctModels.stream().anyMatch(m -> !m.equals(primaryModel));
-        return new Plan(true, multiModel, anyChannelConfigured, List.copyOf(executions));
+        return new Plan(true, multiModel, anyChannelConfigured, policy.shouldSanitizeOnFallback(), List.copyOf(executions));
     }
 
     private Plan planLegacyChain(String primaryModel,

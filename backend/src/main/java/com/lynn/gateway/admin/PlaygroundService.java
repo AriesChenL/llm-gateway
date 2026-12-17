@@ -42,6 +42,7 @@ import com.lynn.gateway.protocol.ir.StreamDecoder;
 import com.lynn.gateway.protocol.ir.StreamEncoder;
 import com.lynn.gateway.relay.ChannelExecutionSupport;
 import com.lynn.gateway.relay.ClientDisconnectedException;
+import com.lynn.gateway.relay.FallbackRequestSanitizer;
 import com.lynn.gateway.relay.ResponseStreamer;
 import com.lynn.gateway.relay.UpstreamStreamException;
 import com.lynn.gateway.repository.ChannelRepository;
@@ -233,9 +234,12 @@ public class PlaygroundService {
         FailureDetail lastFailure = null;
         Map<String, CanonicalRequest> decodedIrByModel = new LinkedHashMap<>();
 
-        for (FallbackRoutePlanner.StepExecution exec : routePlan.executions()) {
+        for (int execIdx = 0; execIdx < routePlan.executions().size(); execIdx++) {
+            FallbackRoutePlanner.StepExecution exec = routePlan.executions().get(execIdx);
             String candidateModel = exec.candidateModel();
             boolean isFallback = exec.isFallbackModel();
+            boolean channelSwitched = execIdx > 0;
+            boolean applySanitize = !directChannel && routePlan.sanitizeOnFallback() && (channelSwitched || isFallback);
             String fallbackFrom = isFallback ? canonicalModel : null;
             String fallbackReason = isFallback ? (routePlan.customPolicy() ? "custom_fallback" : "model_fallback") : null;
             String attemptModel = multiModel ? candidateModel : null;
@@ -266,16 +270,24 @@ public class PlaygroundService {
             ChannelOutcome outcome;
             try {
                 if (sameProtocol) {
+                    ObjectNode effectiveBody = applySanitize
+                            ? FallbackRequestSanitizer.sanitizePassthroughBody(
+                                    upstreamAdapter.protocol(), ingressBody, channelSwitched, isFallback).body()
+                            : ingressBody;
                     outcome = executePassthrough(
                             traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                            candidateModel, upstreamModel, ingressBody, stream, skipBreaker,
+                            candidateModel, upstreamModel, effectiveBody, stream, skipBreaker,
                             attemptInfos, domainAttempts, prefixSnapshotRef, sink);
                 } else {
                     CanonicalRequest decodedIr = decodedIrByModel.computeIfAbsent(
                             candidateModel, m -> ingressAdapter.decodeRequest(ingressBody, m, stream));
+                    CanonicalRequest effectiveIr = applySanitize
+                            ? FallbackRequestSanitizer.sanitizeCanonicalRequest(
+                                    decodedIr, upstreamAdapter.protocol(), channelSwitched, isFallback)
+                            : decodedIr;
                     outcome = executeSdk(
                             traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                            candidateModel, upstreamModel, decodedIr, stream, skipBreaker,
+                            candidateModel, upstreamModel, effectiveIr, stream, skipBreaker,
                             attemptInfos, domainAttempts, prefixSnapshotRef, sink);
                 }
             } catch (ClientDisconnectedException e) {

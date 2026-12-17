@@ -1982,10 +1982,259 @@ class RelayIntegrationTest {
     }
 
     private HttpResponse<String> chatBody(String apiKey, String jsonBody) throws Exception {
-        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/chat/completions"))
-                        .header("Authorization", "Bearer " + apiKey)
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build(),
+        return chatBodyWithHeaders(apiKey, jsonBody, Map.of());
+    }
+
+    private HttpResponse<String> chatBodyWithHeaders(String apiKey, String jsonBody, Map<String, String> extraHeaders)
+            throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/chat/completions"))
+                .header("Authorization", "Bearer " + apiKey)
+                .header("Content-Type", "application/json");
+        extraHeaders.forEach(b::header);
+        return client.send(b.POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build(),
                 HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void customSessionHeadersAggregateReplayAndPinAffinityForReactAgent() throws Exception {
+        // 两个同优先级同权重渠道，验证带相同 Session ID 时即使 prompt 完全不同也稳定命中同一渠道
+        Upstream up1 = jsonUpstream(200, """
+                {"id":"c1","choices":[{"message":{"role":"assistant","content":"Step result","tool_calls":[
+                  {"id":"call_1","type":"function","function":{"name":"lookup_docs","arguments":"{\\"q\\":\\"timeout\\"}"}}
+                ]},"finish_reason":"tool_calls"}],
+                 "usage":{"prompt_tokens":200,"completion_tokens":40}}""");
+        Upstream up2 = jsonUpstream(200, """
+                {"id":"c2","choices":[{"message":{"role":"assistant","content":"Step result","tool_calls":[
+                  {"id":"call_2","type":"function","function":{"name":"lookup_docs","arguments":"{\\"q\\":\\"timeout\\"}"}}
+                ]},"finish_reason":"tool_calls"}],
+                 "usage":{"prompt_tokens":200,"completion_tokens":40}}""");
+
+        admin("POST", "/admin/channels", """
+                {"name":"agent-ch-1","protocol":"openai","baseUrl":"%s","apiKey":"k1",
+                 "deployments":[{"model":"gpt-x"}],"priority":10,"weight":1,"enabled":true}""".formatted(up1.url()));
+        admin("POST", "/admin/channels", """
+                {"name":"agent-ch-2","protocol":"openai","baseUrl":"%s","apiKey":"k2",
+                 "deployments":[{"model":"gpt-x"}],"priority":10,"weight":1,"enabled":true}""".formatted(up2.url()));
+
+        // 1. 后台配置自定义 Session Header（如 X-Agent-Session）与标签前缀 X-Tag-，开启 Session 亲和
+        HttpResponse<String> putCfg = admin("PUT", "/admin/sessions/settings", """
+                {"sessionHeaders":["X-Agent-Session","X-Session-Id"],
+                 "tagPrefix":"X-Tag-",
+                 "extraHeaders":["X-Agent-Step"],
+                 "sessionAffinityEnabled":true}""");
+        assertThat(putCfg.statusCode()).isEqualTo(200);
+
+        // 2. 模拟 ReAct Agent 同一个 Session 的 3 轮请求（prompt 完全不同）
+        String sid = "react-sess-001";
+        HttpResponse<String> r1 = chatBodyWithHeaders(KEY,
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"first turn question alpha\"}]}",
+                Map.of("X-Agent-Session", sid, "X-Tag-Agent", "planner", "X-Agent-Step", "1"));
+        assertThat(r1.statusCode()).isEqualTo(200);
+        assertThat(r1.headers().firstValue("x-session-id")).contains(sid);
+        RequestLog l1 = log(r1);
+        assertThat(l1.sessionId()).isEqualTo(sid);
+        assertThat(l1.customHeaders()).containsEntry("agent", "planner").containsEntry("x-agent-step", "1");
+        assertThat(l1.responsePreview()).contains("lookup_docs").contains("Step result");
+
+        HttpResponse<String> r2 = chatBodyWithHeaders(KEY,
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"completely different second turn beta\"}]}",
+                Map.of("X-Agent-Session", sid, "X-Tag-Agent", "executor", "X-Agent-Step", "2"));
+        assertThat(r2.statusCode()).isEqualTo(200);
+        RequestLog l2 = log(r2);
+        // Session 亲和路由：第 2 轮即使首条消息完全不同也稳定打到与第 1 轮相同的渠道
+        assertThat(l2.channelId()).isEqualTo(l1.channelId());
+
+        // 第 3 轮走流式 SSE，同样采集 responsePreview
+        up1.contentType = "text/event-stream";
+        up2.contentType = "text/event-stream";
+        String sseBody = "data: {\"id\":\"s3\",\"choices\":[{\"delta\":{\"content\":\"Final agent answer\"}}]}\n\n"
+                + "data: {\"id\":\"s3\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":300,\"completion_tokens\":20}}\n\n"
+                + "data: [DONE]\n\n";
+        up1.response = sseBody;
+        up2.response = sseBody;
+        HttpResponse<String> r3 = chatBodyWithHeaders(KEY,
+                "{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"third turn final gamma\"}]}",
+                Map.of("X-Session-Id", sid, "X-Tag-Agent", "reviewer", "X-Agent-Step", "3"));
+        assertThat(r3.statusCode()).isEqualTo(200);
+        RequestLog l3 = log(r3);
+        assertThat(l3.channelId()).isEqualTo(l1.channelId());
+        assertThat(l3.responsePreview()).contains("Final agent answer");
+
+        // 3. 查询 Session 聚合列表（支持按 tagKey=agent&tagValue=planner 筛选）
+        JsonNode listRes = json.readTree(admin("GET", "/admin/sessions?search=react-sess&tagKey=agent&tagValue=planner", null).body());
+        assertThat(listRes.path("total").asLong()).isEqualTo(1);
+        JsonNode item = listRes.at("/items/0");
+        assertThat(item.path("sessionId").asString()).isEqualTo(sid);
+        assertThat(item.path("turns").asLong()).isEqualTo(1); // 仅命中 planner 那一轮的过滤
+
+        JsonNode fullList = json.readTree(admin("GET", "/admin/sessions?search=react-sess", null).body());
+        assertThat(fullList.at("/items/0/turns").asLong()).isEqualTo(3);
+
+        // 4. 拉取单个 Session 正序回溯详情（Step 1 -> Step 2 -> Step 3）
+        JsonNode detailRes = json.readTree(admin("GET", "/admin/sessions/detail?sessionId=" + sid, null).body());
+        assertThat(detailRes.at("/summary/turns").asLong()).isEqualTo(3);
+        assertThat(detailRes.path("turns")).hasSize(3);
+        assertThat(detailRes.at("/turns/0/traceId").asString()).isEqualTo(l1.traceId().toString());
+        assertThat(detailRes.at("/turns/1/traceId").asString()).isEqualTo(l2.traceId().toString());
+        assertThat(detailRes.at("/turns/2/traceId").asString()).isEqualTo(l3.traceId().toString());
+        assertThat(detailRes.at("/turns/2/responsePreview").asString()).contains("Final agent answer");
+
+        // 5. Trace 列表按 sessionId 筛选
+        JsonNode logsRes = json.readTree(admin("GET", "/admin/logs?sessionId=" + sid, null).body());
+        assertThat(logsRes.path("total").asLong()).isEqualTo(3);
+
+        // 6. 配置快照导出包含 traceHeaderSettings
+        JsonNode snap = json.readTree(admin("GET", "/admin/ops/config/export", null).body());
+        assertThat(snap.at("/traceHeaderSettings/sessionHeaders/0").asString()).isEqualTo("X-Agent-Session");
+        assertThat(snap.at("/traceHeaderSettings/tagPrefix").asString()).isEqualTo("X-Tag-");
+    }
+
+    @Test
+    void fallbackSanitizesAnthropicThinkingSignaturesAndOpenAiModelSpecificParams() throws Exception {
+        // 1. Anthropic 同协议跨模型降级：主渠道原样收到 thinking+signature+beta，备用模型自动剥离签名与不兼容 thinking/beta
+        admin("PUT", "/admin/models", """
+                {"name":"claude-opus-fb","inputPrice":15,"outputPrice":75,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""");
+        admin("PUT", "/admin/models", """
+                {"name":"claude-sonnet-fb","inputPrice":3,"outputPrice":15,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""");
+
+        Upstream antPrimary = new Upstream();
+        antPrimary.status = 500;
+        antPrimary.contentType = "application/json";
+        antPrimary.response = "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"overloaded\"}}";
+        upstreams.add(antPrimary);
+
+        Upstream antBackup = new Upstream();
+        antBackup.status = 200;
+        antBackup.contentType = "application/json";
+        antBackup.response = """
+                {"id":"msg_ok","type":"message","role":"assistant","model":"claude-sonnet-fb",
+                 "content":[{"type":"text","text":"sanitized-ok"}],
+                 "stop_reason":"end_turn","usage":{"input_tokens":50,"output_tokens":10}}""";
+        // 记录收到的 anthropic-beta 头以便断言
+        List<String> backupBetas = new CopyOnWriteArrayList<>();
+        antBackup.server.removeContext("/");
+        antBackup.server.createContext("/", ex -> {
+            antBackup.bodies.add(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            backupBetas.add(String.valueOf(ex.getRequestHeaders().getFirst("anthropic-beta")));
+            byte[] out = antBackup.response.getBytes(StandardCharsets.UTF_8);
+            ex.getResponseHeaders().set("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, out.length);
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(out);
+            }
+        });
+        upstreams.add(antBackup);
+
+        long antCh1 = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"ant-pri","protocol":"anthropic","baseUrl":"%s","apiKey":"k1",
+                 "deployments":[{"model":"claude-opus-fb"}],"priority":20,"weight":1,"enabled":true}""".formatted(antPrimary.url())).body())
+                .path("id").asLong();
+        long antCh2 = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"ant-bak","protocol":"anthropic","baseUrl":"%s","apiKey":"k2",
+                 "deployments":[{"model":"claude-sonnet-fb"}],"priority":10,"weight":1,"enabled":true}""".formatted(antBackup.url())).body())
+                .path("id").asLong();
+
+        assertThat(admin("PUT", "/admin/models/fallback-policy", """
+                {
+                  "model": "claude-opus-fb",
+                  "fallbackPolicy": {
+                    "enabled": true,
+                    "sanitizeOnFallback": true,
+                    "steps": [
+                      {"model": "claude-opus-fb", "channelId": %d, "ignoreBreaker": false},
+                      {"model": "claude-sonnet-fb", "channelId": %d, "ignoreBreaker": false}
+                    ]
+                  }
+                }""".formatted(antCh1, antCh2)).statusCode()).isEqualTo(200);
+
+        String antReqBody = """
+                {
+                  "model": "claude-opus-fb",
+                  "max_tokens": 512,
+                  "thinking": {"type": "enabled", "budget_tokens": 1024},
+                  "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": [
+                      {"type": "thinking", "thinking": "deep thought", "signature": "sig-xyz"},
+                      {"type": "redacted_thinking", "data": "opaque"},
+                      {"type": "text", "text": "hello"}
+                    ]},
+                    {"role": "user", "content": "continue"}
+                  ]
+                }""";
+        HttpResponse<String> antRes = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/messages"))
+                        .header("x-api-key", KEY)
+                        .header("anthropic-version", "2023-06-01")
+                        .header("anthropic-beta", "interleaved-thinking-2025-05-14, prompt-caching-2024-07-31")
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(antReqBody)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(antRes.statusCode()).isEqualTo(200);
+        assertThat(antRes.body()).contains("sanitized-ok");
+
+        // 主渠道首次请求完整保留原签名与 thinking
+        JsonNode priSent = json.readTree(antPrimary.bodies.getFirst());
+        assertThat(priSent.has("thinking")).isTrue();
+        assertThat(priSent.at("/messages/1/content")).hasSize(3);
+        assertThat(priSent.at("/messages/1/content/0/signature").asString()).isEqualTo("sig-xyz");
+
+        // 降级目标渠道已剥离 thinking/redacted_thinking/顶层 thinking 与不兼容 beta
+        JsonNode bakSent = json.readTree(antBackup.bodies.getFirst());
+        assertThat(bakSent.has("thinking")).isFalse();
+        assertThat(bakSent.at("/messages/1/content")).hasSize(1);
+        assertThat(bakSent.at("/messages/1/content/0/type").asString()).isEqualTo("text");
+        assertThat(backupBetas.getFirst()).isEqualTo("prompt-caching-2024-07-31");
+
+        // 2. OpenAI Chat 跨模型降级：清洗 thought_signature / reasoning_content / reasoning_effort 并转换 max_completion_tokens
+        admin("PUT", "/admin/models", """
+                {"name":"oai-bak-model","inputPrice":1,"outputPrice":2,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""");
+        Upstream oaiPri = jsonUpstream(503, "{\"error\":\"down\"}");
+        Upstream oaiBak = jsonUpstream(200, """
+                {"id":"ok","choices":[{"message":{"role":"assistant","content":"oai-clean-ok"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":20,"completion_tokens":5}}""");
+        long oaiCh1 = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"oai-pri","protocol":"openai","baseUrl":"%s","apiKey":"k1",
+                 "deployments":[{"model":"gpt-x"}],"priority":20,"weight":1,"enabled":true}""".formatted(oaiPri.url())).body())
+                .path("id").asLong();
+        long oaiCh2 = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"oai-bak","protocol":"openai","baseUrl":"%s","apiKey":"k2",
+                 "deployments":[{"model":"oai-bak-model"}],"priority":10,"weight":1,"enabled":true}""".formatted(oaiBak.url())).body())
+                .path("id").asLong();
+        assertThat(admin("PUT", "/admin/models/fallback-policy", """
+                {
+                  "model": "gpt-x",
+                  "fallbackPolicy": {
+                    "enabled": true,
+                    "sanitizeOnFallback": true,
+                    "steps": [
+                      {"model": "gpt-x", "channelId": %d, "ignoreBreaker": false},
+                      {"model": "oai-bak-model", "channelId": %d, "ignoreBreaker": false}
+                    ]
+                  }
+                }""".formatted(oaiCh1, oaiCh2)).statusCode()).isEqualTo(200);
+
+        HttpResponse<String> oaiRes = chatBody(KEY, """
+                {
+                  "model": "gpt-x",
+                  "reasoning_effort": "high",
+                  "max_completion_tokens": 256,
+                  "messages": [
+                    {"role": "assistant", "reasoning_content": "thought", "thought_signature": "sig-9", "content": "prev"},
+                    {"role": "user", "content": "next"}
+                  ]
+                }""");
+        assertThat(oaiRes.statusCode()).isEqualTo(200);
+        assertThat(oaiRes.body()).contains("oai-clean-ok");
+        JsonNode oaiPriSent = json.readTree(oaiPri.bodies.getFirst());
+        assertThat(oaiPriSent.has("reasoning_effort")).isTrue();
+        assertThat(oaiPriSent.at("/messages/0/thought_signature").asString()).isEqualTo("sig-9");
+
+        JsonNode oaiBakSent = json.readTree(oaiBak.bodies.getFirst());
+        assertThat(oaiBakSent.has("reasoning_effort")).isFalse();
+        assertThat(oaiBakSent.has("max_completion_tokens")).isFalse();
+        assertThat(oaiBakSent.path("max_tokens").asInt()).isEqualTo(256);
+        assertThat(oaiBakSent.at("/messages/0").has("thought_signature")).isFalse();
+        assertThat(oaiBakSent.at("/messages/0").has("reasoning_content")).isFalse();
     }
 }

@@ -58,6 +58,7 @@ const visible = computed({
 const lockedModel = computed(() => Boolean(props.modelName))
 const selectedModelName = ref('')
 const enabled = ref(true)
+const sanitizeOnFallback = ref(true)
 const defaultTriggers = ref<FallbackTriggers>(defaultFallbackTriggers())
 const steps = ref<EditableStep[]>([])
 const saving = ref(false)
@@ -83,6 +84,7 @@ function loadForModel(name: string) {
   const existing = target?.fallbackPolicy
   if (existing) {
     enabled.value = existing.enabled
+    sanitizeOnFallback.value = existing.sanitizeOnFallback ?? true
     defaultTriggers.value = cloneTriggers(existing.defaultTriggers)
     steps.value = (existing.steps ?? []).map((s) => ({
       uid: nextUid++,
@@ -95,6 +97,7 @@ function loadForModel(name: string) {
     }))
   } else {
     enabled.value = true
+    sanitizeOnFallback.value = true
     defaultTriggers.value = defaultFallbackTriggers()
     const initialSteps: EditableStep[] = []
     if (name) {
@@ -226,6 +229,7 @@ function buildPayload(): FallbackPolicy {
     enabled: enabled.value,
     defaultTriggers: normalizeTriggersPayload(defaultTriggers.value),
     steps: mappedSteps,
+    sanitizeOnFallback: sanitizeOnFallback.value,
   }
 }
 
@@ -605,6 +609,18 @@ async function clearPolicy() {
               <span>
                 流式（SSE）模式下，仅在非最后一步开启极短的首段内容门控缓冲：未配置关键词时收到首个正文即刻实时输出；配置关键词时最多校验前 256 字符后立刻放行。最后一步直接透传不拦截。
               </span>
+            </div>
+
+            <div class="divider-line" />
+
+            <div class="switch-card">
+              <div class="switch-card-head">
+                <span class="switch-card-title">降级时自动清洗不兼容思考签名与专有参数（推荐）</span>
+                <el-switch v-model="sanitizeOnFallback" />
+              </div>
+              <p class="switch-card-desc">
+                主路首次请求仍 100% 原样透传；仅在切渠道或跨模型降级时自动剥离 Anthropic 思考签名/<span class="mono">redacted_thinking</span>、Responses <span class="mono">previous_response_id</span>/<span class="mono">encrypted_content</span>、Gemini <span class="mono">thought_signature</span>、跨模型不兼容推理参数及超长 <span class="mono">tool_call_id</span>，防止降级触发 400。
+              </p>
             </div>
           </div>
         </div>

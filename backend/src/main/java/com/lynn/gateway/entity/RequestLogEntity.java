@@ -12,6 +12,7 @@ import jakarta.persistence.Transient;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -54,6 +55,10 @@ public class RequestLogEntity implements Persistable<UUID> {
     private String fallbackFromModel;
     private String fallbackReason;
     private String clientApp;
+    private String sessionId;
+    @JdbcTypeCode(SqlTypes.JSON)
+    private Map<String, String> customHeaders;
+    private String responsePreview;
     @Transient
     private boolean isNew = true;
 
@@ -87,6 +92,9 @@ public class RequestLogEntity implements Persistable<UUID> {
         e.fallbackFromModel = l.fallbackFromModel();
         e.fallbackReason = l.fallbackReason();
         e.clientApp = l.clientApp();
+        e.sessionId = l.sessionId();
+        e.customHeaders = l.customHeaders() == null || l.customHeaders().isEmpty() ? null : Map.copyOf(l.customHeaders());
+        e.responsePreview = l.responsePreview();
         return e;
     }
 
@@ -94,7 +102,7 @@ public class RequestLogEntity implements Persistable<UUID> {
         return new RequestLog(traceId, createdAt, userId, apiKeyId, protocol, model, requestedModel, stream, channelId, upstreamModel,
                 statusCode, error, attempts, ttftMs, durationMs, inputTokens, outputTokens, cacheReadTokens,
                 cacheWriteTokens, cost, systemHash, prefixHash, messageCount, requestPreview,
-                fallbackFromModel, fallbackReason, clientApp);
+                fallbackFromModel, fallbackReason, clientApp, sessionId, customHeaders, responsePreview);
     }
 
     @Override

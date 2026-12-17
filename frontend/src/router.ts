@@ -3,6 +3,7 @@ import { adminToken, setUnauthorizedHandler } from './api'
 import { formatPageTitle } from './constants/brand'
 import LoginView from './views/LoginView.vue'
 import LogsView from './views/LogsView.vue'
+import SessionsView from './views/SessionsView.vue'
 import PlaygroundView from './views/PlaygroundView.vue'
 import ChannelsView from './views/ChannelsView.vue'
 import ModelsView from './views/ModelsView.vue'
@@ -31,6 +32,7 @@ const router = createRouter({
     { path: '/', redirect: '/stats' },
     { path: '/stats', component: loadStats, meta: { title: '监控统计', subtitle: '按渠道和模型看请求量、错误、耗时和缓存命中' } },
     { path: '/logs', component: LogsView, meta: { title: '请求 Trace', subtitle: '每个请求的渠道尝试、耗时、用量和费用' } },
+    { path: '/sessions', component: SessionsView, meta: { title: '会话回溯', subtitle: '按自定义 Header 归类 ReAct Agent 会话，逐步回溯每轮对话、Tool Call 与费用' } },
     { path: '/playground', component: PlaygroundView, meta: { title: '模型调试', subtitle: '多轮对话调试模型 · 实时观测请求响应、路由渠道与 Prompt Caching 命中' } },
     { path: '/alerts', component: AlertsView, meta: { title: '告警通知', subtitle: '配置飞书、企业微信、Slack、Discord 或自定义 Webhook，及时推送熔断、慢渠道与预算告警' } },
     { path: '/ops', component: OpsView, meta: { title: '审计与备份', subtitle: '追溯后台全部变更记录，支持脱敏配置快照导出、预检与安全导入' } },

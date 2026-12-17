@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 import tools.jackson.databind.node.ObjectNode;
@@ -45,6 +46,9 @@ public class RelayContext {
     private String fallbackFromModel;
     private String fallbackReason;
     private String clientApp;
+    private String sessionId;
+    private Map<String, String> customHeaders;
+    private String responsePreview;
 
     public RelayContext(ProtocolAdapter protocol, HttpServletRequest request, HttpServletResponse response) {
         this(protocol, RelayOperation.CHAT, request, response);
@@ -77,6 +81,9 @@ public class RelayContext {
     public Integer ttftMs() { return ttftMs; }
     public String fallbackFromModel() { return fallbackFromModel; }
     public String clientApp() { return clientApp; }
+    public String sessionId() { return sessionId; }
+    public Map<String, String> customHeaders() { return customHeaders; }
+    public String responsePreview() { return responsePreview; }
 
     /** 延迟采集 Trace 前缀指纹与脱敏快照，把哈希与 JSON 脱敏移出转发关键路径。 */
     public void deferPrefixSnapshot(Supplier<TracePrefixSnapshot> supplier) {
@@ -89,6 +96,15 @@ public class RelayContext {
 
     public void clientApp(String clientApp) {
         this.clientApp = clientApp;
+    }
+
+    public void session(String sessionId, Map<String, String> customHeaders) {
+        this.sessionId = sessionId;
+        this.customHeaders = customHeaders == null || customHeaders.isEmpty() ? null : Map.copyOf(customHeaders);
+    }
+
+    public void responsePreview(String responsePreview) {
+        this.responsePreview = responsePreview;
     }
 
     /** 跨模型降级或预算超限降级时切换实际执行模型，保留首次切换前的原始主模型名。 */
@@ -154,6 +170,6 @@ public class RelayContext {
                 upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, finalDurationMs,
                 usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost,
                 snap.systemHash(), snap.prefixHash(), snap.messageCount(), snap.requestPreview(),
-                fallbackFromModel, fallbackReason, clientApp);
+                fallbackFromModel, fallbackReason, clientApp, sessionId, customHeaders, responsePreview);
     }
 }

@@ -52,7 +52,7 @@ const { lookups, ensure, userName, channelName, keyLabel } = useLookups()
 /** 筛选条件；和地址栏的 query 一一对应，链接可以直接分享。 */
 const filter = reactive({
   traceId: '', range: '24h', custom: null as [Date, Date] | null,
-  model: '', userId: '', apiKeyId: '', channelId: '', status: '', prefixHash: '', clientApp: '',
+  model: '', userId: '', apiKeyId: '', channelId: '', status: '', prefixHash: '', clientApp: '', sessionId: '',
 })
 const retentionDialog = ref(false)
 const rows = ref<Log[]>([])
@@ -75,6 +75,7 @@ function fromQuery(q: LocationQuery) {
   filter.status = s('status')
   filter.prefixHash = s('prefixHash')
   filter.clientApp = s('clientApp')
+  filter.sessionId = s('sessionId')
   const parsedPage = Number.parseInt(s('page'), 10)
   page.value = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1
   const parsedSize = Number.parseInt(s('size'), 10)
@@ -83,14 +84,14 @@ function fromQuery(q: LocationQuery) {
     filter.range = 'custom'
     filter.custom = [s('from') ? new Date(s('from')) : new Date(0), s('to') ? new Date(s('to')) : new Date()]
   } else {
-    filter.range = s('range') || (filter.traceId ? 'all' : '24h')
+    filter.range = s('range') || (filter.traceId || filter.sessionId ? 'all' : '24h')
     filter.custom = null
   }
 }
 
 function toQuery() {
   const q: Record<string, string> = {}
-  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp'] as const) {
+  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp', 'sessionId'] as const) {
     const v = filter[k].trim()
     if (v) q[k] = v
   }
@@ -108,7 +109,7 @@ function toQuery() {
 function apiParams() {
   const q = new URLSearchParams({ page: String(page.value), size: String(pageSize.value) })
   const query = toQuery()
-  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp']) if (query[k]) q.set(k, query[k])
+  for (const k of ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp', 'sessionId']) if (query[k]) q.set(k, query[k])
   if (query.from) q.set('from', query.from)
   if (query.to) q.set('to', query.to)
   const preset = RANGES.find((r) => r.key === filter.range)
@@ -168,12 +169,12 @@ function onSizeChange(next: number) {
 }
 
 function clearFilters() {
-  Object.assign(filter, { traceId: '', range: '24h', custom: null, model: '', userId: '', apiKeyId: '', channelId: '', status: '', prefixHash: '', clientApp: '' })
+  Object.assign(filter, { traceId: '', range: '24h', custom: null, model: '', userId: '', apiKeyId: '', channelId: '', status: '', prefixHash: '', clientApp: '', sessionId: '' })
   apply()
 }
 
 const activeCount = computed(() =>
-  ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp'].filter((k) => filter[k as FilterField | 'traceId'])
+  ['traceId', 'model', 'userId', 'apiKeyId', 'channelId', 'status', 'prefixHash', 'clientApp', 'sessionId'].filter((k) => filter[k as FilterField | 'traceId'])
     .length + (filter.range !== '24h' ? 1 : 0))
 
 function addFilter(field: FilterField, value: string) {
@@ -222,6 +223,7 @@ const filterSummary = computed(() => {
   if (filter.status) parts.push(`状态 = ${STATUSES.find((x) => x.value === filter.status)?.label ?? filter.status}`)
   if (filter.prefixHash.trim()) parts.push(`前缀 = ${filter.prefixHash.trim()}`)
   if (filter.clientApp.trim()) parts.push(`客户端 = ${filter.clientApp.trim()}`)
+  if (filter.sessionId.trim()) parts.push(`Session = ${filter.sessionId.trim()}`)
   const range = RANGES.find((r) => r.key === filter.range)?.label
   return `${range}${parts.length ? '，' + parts.join('，') : ''}`
 })
@@ -252,6 +254,8 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
           :class="{ 'filter-active': filter.traceId }" @keyup.enter="apply" @clear="apply">
           <template #prefix><PhMagnifyingGlass :size="14" /></template>
         </el-input>
+        <el-input v-model="filter.sessionId" placeholder="Session ID" clearable class="w-md mono-input"
+          :class="{ 'filter-active': filter.sessionId }" @keyup.enter="apply" @clear="apply" />
         <el-select v-model="filter.range" class="w-range" :class="{ 'filter-active': filter.range !== '24h' }"
           @change="filter.range !== 'custom' && apply()">
           <el-option v-for="r in RANGES" :key="r.key" :value="r.key" :label="r.label" />

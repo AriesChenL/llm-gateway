@@ -127,6 +127,7 @@ export interface FallbackPolicy {
   enabled: boolean
   defaultTriggers: FallbackTriggers
   steps: FallbackStep[]
+  sanitizeOnFallback?: boolean | null
 }
 
 export interface ModelFallbackPolicyUpsert {
@@ -754,5 +755,42 @@ export interface ResilienceMatrixView {
   summary: MatrixSummary
   channels: MatrixChannelColumn[]
   rows: MatrixModelRow[]
+}
+
+/* ---------- 自定义 Header 与 ReAct Agent 会话回溯 ---------- */
+
+export interface TraceHeaderSettings {
+  sessionHeaders: string[]
+  tagPrefix: string
+  extraHeaders: string[]
+  sessionAffinityEnabled: boolean
+}
+
+export interface SessionSummary {
+  sessionId: string
+  turns: number
+  errors: number
+  fallbackCount: number
+  userId: number
+  apiKeyId: number
+  clientApp: string | null
+  models: string[]
+  customHeaders: Record<string, string>
+  firstAt: string
+  lastAt: string
+  totalDurationMs: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  cacheHitRate: number | null
+  totalCost: number
+}
+
+export interface SessionPage {
+  items: SessionSummary[]
+  total: number
+  page: number
+  size: number
 }
 

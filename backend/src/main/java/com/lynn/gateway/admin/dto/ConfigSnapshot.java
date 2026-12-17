@@ -3,6 +3,7 @@ package com.lynn.gateway.admin.dto;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.PricingRules;
+import com.lynn.gateway.domain.TraceHeaderSettings;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -12,6 +13,7 @@ import java.util.Set;
 /**
  * 网关脱敏配置快照（供备份、审计与跨环境迁移使用；绝不包含上游明文 apiKey、代理密码或 Webhook 签名密钥）。
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public record ConfigSnapshot(
         int schemaVersion,
         OffsetDateTime exportedAt,
@@ -20,8 +22,17 @@ public record ConfigSnapshot(
         List<BreakerRuleEntry> breakerRules,
         List<ChannelEntry> channels,
         List<AlertWebhookEntry> alertWebhooks,
-        TraceRetentionEntry traceRetention
+        TraceRetentionEntry traceRetention,
+        TraceHeaderSettings traceHeaderSettings
 ) {
+    public ConfigSnapshot(int schemaVersion, OffsetDateTime exportedAt, List<ModelEntry> models,
+                          BreakerSettingsBody breakerSettings, List<BreakerRuleEntry> breakerRules,
+                          List<ChannelEntry> channels, List<AlertWebhookEntry> alertWebhooks,
+                          TraceRetentionEntry traceRetention) {
+        this(schemaVersion, exportedAt, models, breakerSettings, breakerRules,
+                channels, alertWebhooks, traceRetention, null);
+    }
+
     public static final int CURRENT_VERSION = 1;
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -49,8 +60,14 @@ public record ConfigSnapshot(
     public record FallbackPolicyEntry(
             boolean enabled,
             FallbackPolicy.FallbackTriggers defaultTriggers,
-            List<FallbackStepEntry> steps
-    ) {}
+            List<FallbackStepEntry> steps,
+            Boolean sanitizeOnFallback
+    ) {
+        public FallbackPolicyEntry(boolean enabled, FallbackPolicy.FallbackTriggers defaultTriggers,
+                                   List<FallbackStepEntry> steps) {
+            this(enabled, defaultTriggers, steps, Boolean.TRUE);
+        }
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record FallbackStepEntry(

@@ -47,13 +47,15 @@ public class BillingSettlementQueue {
                 channel_id, upstream_model, status_code, error, attempts, ttft_ms, duration_ms,
                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost,
                 system_hash, prefix_hash, message_count, request_preview,
-                fallback_from_model, fallback_reason, client_app
+                fallback_from_model, fallback_reason, client_app,
+                session_id, custom_headers, response_preview
             ) values (
                 ?, ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, cast(? as jsonb), ?, ?,
                 ?, ?, ?, ?, ?,
                 ?, ?, ?, ?,
-                ?, ?, ?
+                ?, ?, ?,
+                ?, cast(? as jsonb), ?
             )""";
 
     public record SettlementTask(
@@ -302,6 +304,13 @@ public class BillingSettlementQueue {
                 ps.setString(24, l.fallbackFromModel());
                 ps.setString(25, l.fallbackReason());
                 ps.setString(26, l.clientApp());
+                ps.setString(27, l.sessionId());
+                if (l.customHeaders() != null && !l.customHeaders().isEmpty()) {
+                    ps.setString(28, json.writeValueAsString(l.customHeaders()));
+                } else {
+                    ps.setNull(28, Types.VARCHAR);
+                }
+                ps.setString(29, l.responsePreview());
             }
 
             @Override

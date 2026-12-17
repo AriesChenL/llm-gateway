@@ -3,6 +3,7 @@ import {
   PhBell,
   PhBookOpenText,
   PhChartLineUp,
+  PhChatsCircle,
   PhClipboardText,
   PhFlask,
   PhGitBranch,
@@ -39,6 +40,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { id: 'stats', path: '/stats', label: '监控统计', icon: PhChartLineUp, keywords: 'stats dashboard 看板 监控' },
       { id: 'logs', path: '/logs', label: '请求 Trace', icon: PhListMagnifyingGlass, keywords: 'logs trace 日志 请求' },
+      { id: 'sessions', path: '/sessions', label: '会话回溯', icon: PhChatsCircle, keywords: 'sessions react agent replay header 会话 回溯 对话 归类' },
       { id: 'playground', path: '/playground', label: '模型调试', icon: PhFlask, keywords: 'playground debug chat test cache 模型 调试 对话 缓存' },
       { id: 'alerts', path: '/alerts', label: '告警通知', icon: PhBell, keywords: 'alerts webhook feishu slack discord 告警 通知 飞书' },
       { id: 'ops', path: '/ops', label: '审计与备份', icon: PhClipboardText, keywords: 'audit ops backup export import 审计 日志 备份 导出 导入' },

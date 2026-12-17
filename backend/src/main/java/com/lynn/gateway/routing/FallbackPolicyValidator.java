@@ -87,11 +87,16 @@ public final class FallbackPolicyValidator {
         // 未启用且无步骤、无自定义触发条件时直接存 null，保持数据库干净
         if (!policy.enabled()
                 && normalizedSteps.isEmpty()
-                && isAllDefault(defaultTriggers)) {
+                && isAllDefault(defaultTriggers)
+                && policy.shouldSanitizeOnFallback()) {
             return null;
         }
 
-        return new FallbackPolicy(policy.enabled(), defaultTriggers, List.copyOf(normalizedSteps));
+        return new FallbackPolicy(
+                policy.enabled(),
+                defaultTriggers,
+                List.copyOf(normalizedSteps),
+                policy.shouldSanitizeOnFallback());
     }
 
     private static FallbackPolicy.FallbackTriggers normalizeTriggers(

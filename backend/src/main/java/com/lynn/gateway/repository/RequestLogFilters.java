@@ -39,6 +39,11 @@ public final class RequestLogFilters {
         };
     }
 
+    public static Specification<RequestLogEntity> sessionId(String sessionId) {
+        return (root, _, cb) -> sessionId == null || sessionId.isBlank()
+                ? null : cb.equal(root.get("sessionId"), sessionId.trim());
+    }
+
     public static Specification<RequestLogEntity> apiKeyId(Long apiKeyId) {
         return (root, _, cb) -> apiKeyId == null ? null : cb.equal(root.get("apiKeyId"), apiKeyId);
     }

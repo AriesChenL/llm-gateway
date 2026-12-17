@@ -18,7 +18,12 @@ import java.util.Set;
 public record FallbackPolicy(
         boolean enabled,
         FallbackTriggers defaultTriggers,
-        List<Step> steps) {
+        List<Step> steps,
+        Boolean sanitizeOnFallback) {
+
+    public FallbackPolicy(boolean enabled, FallbackTriggers defaultTriggers, List<Step> steps) {
+        this(enabled, defaultTriggers, steps, Boolean.TRUE);
+    }
 
     public static final int MAX_STEPS = 16;
     public static final int MAX_REFUSAL_KEYWORDS = 32;
@@ -110,6 +115,11 @@ public record FallbackPolicy(
 
     public FallbackTriggers resolvedDefaultTriggers() {
         return defaultTriggers == null ? FallbackTriggers.defaults() : defaultTriggers;
+    }
+
+    /** 是否在切渠道或跨模型降级时自动清洗不兼容思考签名与模型专有参数（未显式关闭时默认开启）。 */
+    public boolean shouldSanitizeOnFallback() {
+        return sanitizeOnFallback == null || sanitizeOnFallback;
     }
 
     /** 计算指定步骤生效的触发条件（单步覆写优先，否则沿用路径级默认配置）。 */

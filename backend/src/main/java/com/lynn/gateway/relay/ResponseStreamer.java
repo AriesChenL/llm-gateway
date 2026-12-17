@@ -2,6 +2,8 @@ package com.lynn.gateway.relay;
 
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.FallbackPolicy;
+import com.lynn.gateway.observability.ResponsePreviewCapture;
+import com.lynn.gateway.observability.TraceProperties;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
@@ -12,6 +14,7 @@ import com.lynn.gateway.protocol.ir.StreamEncoder;
 import com.lynn.gateway.upstream.UpstreamResponse;
 import com.lynn.gateway.upstream.sdk.SdkInvocationException;
 import com.lynn.gateway.upstream.sdk.VendorSdkExecutor;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -43,9 +46,16 @@ public class ResponseStreamer {
     private static final int ERROR_SNIPPET = 2048;
 
     private final JsonMapper json;
+    private final TraceProperties traceProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ResponseStreamer(JsonMapper json, TraceProperties traceProperties) {
+        this.json = json;
+        this.traceProperties = traceProperties == null ? TraceProperties.defaults() : traceProperties;
+    }
 
     public ResponseStreamer(JsonMapper json) {
-        this.json = json;
+        this(json, TraceProperties.defaults());
     }
 
     /** 同协议直通转发成功的响应（流式或非流式）。 */
@@ -73,6 +83,8 @@ public class ResponseStreamer {
                 }
                 if (onBeforeCommit != null) onBeforeCommit.run();
                 commitPassthroughHeaders(ctx.response(), upstream);
+                ctx.responsePreview(ResponsePreviewCapture.fromRawJson(
+                        body, upstreamProtocol, candidateModel, traceProperties, json));
                 writeBody(ctx.response().getOutputStream(), readUsage(ctx, upstreamProtocol, body));
                 return;
             }
@@ -100,6 +112,8 @@ public class ResponseStreamer {
                                            FallbackPolicy.FallbackTriggers triggers,
                                            Runnable onBeforeCommit) throws IOException {
         ResponseQualityInspector.StreamQualityGate gate = new ResponseQualityInspector.StreamQualityGate(triggers);
+        ResponsePreviewCapture.StreamCollector previewCollector =
+                ResponsePreviewCapture.newStreamCollector(traceProperties, json);
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         List<String> bufferedLines = new ArrayList<>();
         List<String> bufferedUsageJson = new ArrayList<>();
@@ -112,6 +126,7 @@ public class ResponseStreamer {
                 if (line.startsWith("data:")) {
                     String data = line.substring(5).trim();
                     if (!data.isEmpty() && !"[DONE]".equals(data)) {
+                        previewCollector.onRawSseData(data);
                         if (data.contains("\"usage")) {
                             bufferedUsageJson.add(data);
                         }
@@ -138,8 +153,14 @@ public class ResponseStreamer {
             }
 
             if (!line.isEmpty()) ctx.firstByte();
-            if (line.startsWith("data:") && line.contains("\"usage")) {
-                readUsage(ctx, upstreamProtocol, line.substring(5));
+            if (line.startsWith("data:")) {
+                String data = line.substring(5).trim();
+                if (!data.isEmpty() && !"[DONE]".equals(data)) {
+                    previewCollector.onRawSseData(data);
+                    if (data.contains("\"usage")) {
+                        readUsage(ctx, upstreamProtocol, data);
+                    }
+                }
             }
             write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
         }
@@ -154,6 +175,7 @@ public class ResponseStreamer {
             out = ctx.response().getOutputStream();
             flushBufferedPassthroughLines(ctx, out, bufferedLines);
         }
+        ctx.responsePreview(previewCollector.finish());
         if (out != null) {
             write(out, new byte[0], true);
         }
@@ -170,6 +192,7 @@ public class ResponseStreamer {
     /** 将官方 SDK 返回的统一非流式响应编码为入口协议 JSON 并返回。 */
     public void writeCanonicalResponse(RelayContext ctx, CanonicalResponse canonical) throws IOException {
         canonical.usage().applyTo(ctx.usage());
+        ctx.responsePreview(ResponsePreviewCapture.fromCanonical(canonical, traceProperties, json));
         ObjectNode encoded = ctx.protocol().encodeResponse(canonical);
         HttpServletResponse res = ctx.response();
         res.setStatus(200);
@@ -198,14 +221,27 @@ public class ResponseStreamer {
                               String externalModel, String fallbackHeaderModel,
                               FallbackPolicy.FallbackTriggers triggers, boolean allowContentFallback)
             throws SdkInvocationException, IOException {
+        streamFromSdk(ctx, sdk, channel, request, externalModel, fallbackHeaderModel, triggers, allowContentFallback,
+                ctx.request());
+    }
+
+    public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
+                              String externalModel, String fallbackHeaderModel,
+                              FallbackPolicy.FallbackTriggers triggers, boolean allowContentFallback,
+                              HttpServletRequest upstreamClientRequest)
+            throws SdkInvocationException, IOException {
         HttpServletResponse res = ctx.response();
+        HttpServletRequest clientReq = upstreamClientRequest != null ? upstreamClientRequest : ctx.request();
         StreamEncoder encoder = ctx.protocol().newStreamEncoder(externalModel);
         AtomicBoolean headersCommitted = new AtomicBoolean(false);
         boolean inspect = allowContentFallback && triggers != null && triggers.needsResponseInspection();
+        ResponsePreviewCapture.StreamCollector previewCollector =
+                ResponsePreviewCapture.newStreamCollector(traceProperties, json);
 
         if (!inspect) {
             try {
-                sdk.stream(channel, request, ctx.request(), event -> {
+                sdk.stream(channel, request, clientReq, event -> {
+                    previewCollector.onCanonicalEvent(event);
                     if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
                         usage.applyTo(ctx.usage());
                     }
@@ -213,8 +249,10 @@ public class ResponseStreamer {
                     writeSseFrames(ctx, res, headersCommitted, frames, fallbackHeaderModel);
                 });
                 writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
+                ctx.responsePreview(previewCollector.finish());
             } catch (SdkInvocationException e) {
                 if (headersCommitted.get()) {
+                    ctx.responsePreview(previewCollector.finish());
                     throw new UpstreamStreamException(new IOException(e));
                 }
                 throw e;
@@ -228,7 +266,8 @@ public class ResponseStreamer {
         AtomicReference<ResponseFallbackTriggeredException> triggeredRef = new AtomicReference<>();
 
         try {
-            sdk.stream(channel, request, ctx.request(), event -> {
+            sdk.stream(channel, request, clientReq, event -> {
+                previewCollector.onCanonicalEvent(event);
                 if (!gate.released()) {
                     if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
                         bufferedUsages.add(usage);
@@ -268,6 +307,7 @@ public class ResponseStreamer {
             } else {
                 writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
             }
+            ctx.responsePreview(previewCollector.finish());
         } catch (ResponseFallbackTriggeredException e) {
             throw e;
         } catch (SdkInvocationException e) {
@@ -275,6 +315,7 @@ public class ResponseStreamer {
                 throw triggeredRef.get();
             }
             if (headersCommitted.get()) {
+                ctx.responsePreview(previewCollector.finish());
                 throw new UpstreamStreamException(new IOException(e));
             }
             throw e;
@@ -342,19 +383,31 @@ public class ResponseStreamer {
         return new String(body, 0, Math.min(body.length, ERROR_SNIPPET), StandardCharsets.UTF_8);
     }
 
-    /** 同协议 SSE：逐行转发，每个事件结束时 flush，调用方能实时看到输出。 */
+    /** 同协议 SSE：逐行转发，每个事件结束时 flush，同时低开销增量采集响应预览。 */
     private void streamPassthroughEvents(RelayContext ctx, ProtocolAdapter upstreamProtocol,
                                          InputStream in, OutputStream out) throws IOException {
+        ResponsePreviewCapture.StreamCollector previewCollector =
+                ResponsePreviewCapture.newStreamCollector(traceProperties, json);
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
         String line;
-        while ((line = readLine(reader)) != null) {
-            if (!line.isEmpty()) ctx.firstByte();
-            if (line.startsWith("data:") && line.contains("\"usage")) {
-                readUsage(ctx, upstreamProtocol, line.substring(5));
+        try {
+            while ((line = readLine(reader)) != null) {
+                if (!line.isEmpty()) ctx.firstByte();
+                if (line.startsWith("data:")) {
+                    String data = line.substring(5).trim();
+                    if (!data.isEmpty() && !"[DONE]".equals(data)) {
+                        previewCollector.onRawSseData(data);
+                        if (data.contains("\"usage")) {
+                            readUsage(ctx, upstreamProtocol, data);
+                        }
+                    }
+                }
+                write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
             }
-            write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
+            write(out, new byte[0], true);
+        } finally {
+            ctx.responsePreview(previewCollector.finish());
         }
-        write(out, new byte[0], true);
     }
 
     private static void writeSseFrames(RelayContext ctx, HttpServletResponse res,
