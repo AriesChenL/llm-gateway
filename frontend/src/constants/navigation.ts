@@ -5,6 +5,7 @@ import {
   PhChartLineUp,
   PhClipboardText,
   PhFlask,
+  PhGitBranch,
   PhGridFour,
   PhKey,
   PhListMagnifyingGlass,
@@ -48,6 +49,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { id: 'channels', path: '/channels', label: '渠道', icon: PhTreeStructure, badge: true, keywords: 'channels 渠道 上游' },
       { id: 'models', path: '/models', label: '模型', icon: PhStack, keywords: 'models price alias 价格 模型 别名 目录' },
+      { id: 'fallbacks', path: '/fallbacks', label: '降级路径', icon: PhGitBranch, keywords: 'fallback route chain custom refusal empty 降级 路径 容灾 拒答 空响应' },
       { id: 'matrix', path: '/matrix', label: '容灾矩阵', icon: PhGridFour, keywords: 'matrix resilience single point 容灾 矩阵 单点 覆盖' },
       { id: 'breaker', path: '/breaker', label: '熔断策略', icon: PhShieldWarning, keywords: 'breaker circuit 熔断 降级 规则' },
     ],

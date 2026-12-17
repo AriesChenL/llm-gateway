@@ -1,5 +1,6 @@
 package com.lynn.gateway.entity;
 
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.domain.PricingRules;
 import jakarta.persistence.CollectionTable;
@@ -35,6 +36,9 @@ public class ModelEntity {
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "fallback_models")
     private List<String> fallbackModels = new ArrayList<>();
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "fallback_policy")
+    private FallbackPolicy fallbackPolicy;
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "model_aliases", joinColumns = @JoinColumn(name = "model"))
     @Column(name = "alias")
@@ -52,6 +56,10 @@ public class ModelEntity {
 
     public List<String> getFallbackModels() {
         return fallbackModels == null ? List.of() : List.copyOf(fallbackModels);
+    }
+
+    public FallbackPolicy getFallbackPolicy() {
+        return fallbackPolicy;
     }
 
     public Set<String> getAliases() { return Set.copyOf(aliases); }
@@ -95,6 +103,10 @@ public class ModelEntity {
 
     public void replaceFallbackModels(Collection<String> newFallbacks) {
         this.fallbackModels = newFallbacks == null ? new ArrayList<>() : new ArrayList<>(newFallbacks);
+    }
+
+    public void replaceFallbackPolicy(FallbackPolicy newPolicy) {
+        this.fallbackPolicy = newPolicy;
     }
 
     /** 基础 4 价或进阶 pricingRules 任意存在即视为已定价。 */

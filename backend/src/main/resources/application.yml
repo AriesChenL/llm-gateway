@@ -23,7 +23,7 @@ spring:
       ddl-auto: none
     open-in-view: false
   cache:
-    cache-names: apiKeys,channels,prices,modelNames,modelResolution,modelFallbacks
+    cache-names: apiKeys,channels,prices,modelNames,modelResolution,modelFallbacks,modelFallbackPolicies
     # 后台修改会立即清缓存；30 秒过期只是多实例部署时的兜底
     caffeine:
       spec: maximumSize=10000,expireAfterWrite=30s

@@ -47,6 +47,7 @@ import com.lynn.gateway.relay.UpstreamStreamException;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.RequestLogRepository;
 import com.lynn.gateway.routing.ChannelSelector;
+import com.lynn.gateway.routing.FallbackRoutePlanner;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamResponse;
 import com.lynn.gateway.upstream.sdk.SdkInvocationException;
@@ -218,113 +219,119 @@ public class PlaygroundService {
         String aliasRequested = canonicalModel.equals(requestedModel) ? null : requestedModel;
 
         boolean directChannel = req.channelId() != null;
-        List<CandidatePlan> plans = resolveCandidatePlans(
+        FallbackRoutePlanner.Plan routePlan = resolveCandidatePlans(
                 req, directChannel, canonicalModel, aliasRequested, traceId, traceIdStr,
                 ingressAdapter, requestInfo, prefixSnapshotRef.get(), stream, startNanos, sink);
-        if (plans == null) {
+        if (routePlan == null) {
             return;
         }
 
-        boolean multiModel = plans.size() > 1;
+        boolean multiModel = routePlan.multiModel();
         List<AttemptInfo> attemptInfos = new ArrayList<>();
         List<Attempt> domainAttempts = new ArrayList<>();
         boolean triedAny = false;
         FailureDetail lastFailure = null;
+        Map<String, CanonicalRequest> decodedIrByModel = new LinkedHashMap<>();
 
-        for (CandidatePlan plan : plans) {
-            String candidateModel = plan.model();
-            boolean isFallback = !candidateModel.equals(canonicalModel);
+        for (FallbackRoutePlanner.StepExecution exec : routePlan.executions()) {
+            String candidateModel = exec.candidateModel();
+            boolean isFallback = exec.isFallbackModel();
             String fallbackFrom = isFallback ? canonicalModel : null;
-            String fallbackReason = isFallback ? "model_fallback" : null;
+            String fallbackReason = isFallback ? (routePlan.customPolicy() ? "custom_fallback" : "model_fallback") : null;
             String attemptModel = multiModel ? candidateModel : null;
-            CanonicalRequest decodedIr = null;
 
-            for (Channel channel : plan.channels()) {
-                String upstreamModel = channel.upstreamModel(candidateModel);
-                if (!directChannel && !health.tryAcquire(channel.id())) {
-                    ChannelHealthStatus status = health.status(channel.id());
-                    String reason = ChannelExecutionSupport.breakerSkipReason(status);
-                    attemptInfos.add(new AttemptInfo(channel.id(), channel.name(), channel.protocol(),
-                            upstreamModel, ChannelExecutionSupport.SKIPPED_BY_BREAKER, 0, reason));
-                    domainAttempts.add(new Attempt(channel.id(), ChannelExecutionSupport.SKIPPED_BY_BREAKER, reason, 0, attemptModel));
-                    continue;
+            if (exec.channel() == null) {
+                attemptInfos.add(new AttemptInfo(exec.unavailableChannelId(), "#" + exec.unavailableChannelId(), "",
+                        candidateModel, 0, 0, exec.unavailableReason()));
+                domainAttempts.add(new Attempt(exec.unavailableChannelId(), 0, exec.unavailableReason(), 0, attemptModel));
+                continue;
+            }
+
+            Channel channel = exec.channel();
+            String upstreamModel = channel.upstreamModel(candidateModel);
+            boolean skipBreaker = directChannel || exec.ignoreBreaker();
+            if (!skipBreaker && !health.tryAcquire(channel.id())) {
+                ChannelHealthStatus status = health.status(channel.id());
+                String reason = ChannelExecutionSupport.breakerSkipReason(status);
+                attemptInfos.add(new AttemptInfo(channel.id(), channel.name(), channel.protocol(),
+                        upstreamModel, ChannelExecutionSupport.SKIPPED_BY_BREAKER, 0, reason));
+                domainAttempts.add(new Attempt(channel.id(), ChannelExecutionSupport.SKIPPED_BY_BREAKER, reason, 0, attemptModel));
+                continue;
+            }
+
+            triedAny = true;
+            ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
+            boolean sameProtocol = ingressAdapter.id().equals(upstreamAdapter.id());
+
+            ChannelOutcome outcome;
+            try {
+                if (sameProtocol) {
+                    outcome = executePassthrough(
+                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
+                            candidateModel, upstreamModel, ingressBody, stream, skipBreaker,
+                            attemptInfos, domainAttempts, prefixSnapshotRef, sink);
+                } else {
+                    CanonicalRequest decodedIr = decodedIrByModel.computeIfAbsent(
+                            candidateModel, m -> ingressAdapter.decodeRequest(ingressBody, m, stream));
+                    outcome = executeSdk(
+                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
+                            candidateModel, upstreamModel, decodedIr, stream, skipBreaker,
+                            attemptInfos, domainAttempts, prefixSnapshotRef, sink);
                 }
+            } catch (ClientDisconnectedException e) {
+                long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
+                saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
+                        channel.id(), upstreamModel, 499, "client disconnected",
+                        domainAttempts, null, totalMs, CanonicalUsage.EMPTY, BigDecimal.ZERO,
+                        prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
+                return;
+            }
 
-                triedAny = true;
-                ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
-                boolean sameProtocol = ingressAdapter.id().equals(upstreamAdapter.id());
+            if (attemptModel != null && !domainAttempts.isEmpty()) {
+                Attempt last = domainAttempts.getLast();
+                if (last.model() == null) {
+                    domainAttempts.set(domainAttempts.size() - 1,
+                            new Attempt(last.channelId(), last.status(), last.error(), last.ms(), attemptModel));
+                }
+            }
 
-                ChannelOutcome outcome;
-                try {
-                    if (sameProtocol) {
-                        outcome = executePassthrough(
-                                traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                                candidateModel, upstreamModel, ingressBody, stream, directChannel,
-                                attemptInfos, domainAttempts, prefixSnapshotRef, sink);
-                    } else {
-                        if (decodedIr == null) {
-                            decodedIr = ingressAdapter.decodeRequest(ingressBody, candidateModel, stream);
-                        }
-                        outcome = executeSdk(
-                                traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                                candidateModel, upstreamModel, decodedIr, stream, directChannel,
-                                attemptInfos, domainAttempts, prefixSnapshotRef, sink);
+            switch (outcome) {
+                case ChannelOutcome.Succeeded s -> {
+                    if (!directChannel && s.ttftMs() != null) {
+                        health.recordTtft(channel.id(), channel.name(), s.ttftMs());
                     }
-                } catch (ClientDisconnectedException e) {
                     long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
-                    saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
-                            channel.id(), upstreamModel, 499, "client disconnected",
-                            domainAttempts, null, totalMs, CanonicalUsage.EMPTY, BigDecimal.ZERO,
+                    UsageInfo usageInfo = buildUsageInfo(s.usage(), candidateModel, startedAt, channel.priceMultiplier());
+                    RoutingInfo routing = new RoutingInfo(
+                            channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
+                            hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
+                    boolean stored = saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
+                            channel.id(), upstreamModel, s.response().status(), null,
+                            domainAttempts, s.ttftMs(), totalMs, s.usage(), usageInfo.costUsd(),
                             prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
+                    DoneResult done = new DoneResult(
+                            traceIdStr, stored, requestInfo, s.response(), routing,
+                            new TimingInfo(s.ttftMs(), totalMs), usageInfo, s.assistant());
+                    emitDoneQuietly(sink, done);
                     return;
                 }
-
-                if (attemptModel != null && !domainAttempts.isEmpty()) {
-                    Attempt last = domainAttempts.getLast();
-                    if (last.model() == null) {
-                        domainAttempts.set(domainAttempts.size() - 1,
-                                new Attempt(last.channelId(), last.status(), last.error(), last.ms(), attemptModel));
-                    }
+                case ChannelOutcome.TerminalFailure f -> {
+                    long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
+                    RoutingInfo routing = new RoutingInfo(
+                            channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
+                            hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
+                    boolean stored = saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
+                            channel.id(), upstreamModel, f.detail().status(), truncate(f.detail().rawError()),
+                            domainAttempts, f.detail().ttftMs(), totalMs, f.detail().partialUsage(), BigDecimal.ZERO,
+                            prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
+                    ErrorResult err = new ErrorResult(
+                            true, f.detail().status(), f.detail().errorType(), f.detail().message(),
+                            f.detail().rawError(), traceIdStr, stored, requestInfo,
+                            f.detail().response(), routing, new TimingInfo(f.detail().ttftMs(), totalMs));
+                    emitErrorQuietly(sink, err);
+                    return;
                 }
-
-                switch (outcome) {
-                    case ChannelOutcome.Succeeded s -> {
-                        if (!directChannel && s.ttftMs() != null) {
-                            health.recordTtft(channel.id(), channel.name(), s.ttftMs());
-                        }
-                        long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
-                        UsageInfo usageInfo = buildUsageInfo(s.usage(), candidateModel, startedAt, channel.priceMultiplier());
-                        RoutingInfo routing = new RoutingInfo(
-                                channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
-                                hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
-                        boolean stored = saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
-                                channel.id(), upstreamModel, s.response().status(), null,
-                                domainAttempts, s.ttftMs(), totalMs, s.usage(), usageInfo.costUsd(),
-                                prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
-                        DoneResult done = new DoneResult(
-                                traceIdStr, stored, requestInfo, s.response(), routing,
-                                new TimingInfo(s.ttftMs(), totalMs), usageInfo, s.assistant());
-                        emitDoneQuietly(sink, done);
-                        return;
-                    }
-                    case ChannelOutcome.TerminalFailure f -> {
-                        long totalMs = ChannelExecutionSupport.elapsedMs(startNanos);
-                        RoutingInfo routing = new RoutingInfo(
-                                channel.id(), channel.name(), upstreamAdapter.id(), upstreamModel,
-                                hasProxy(channel), Math.max(0, attemptInfos.size() - 1), List.copyOf(attemptInfos));
-                        boolean stored = saveTrace(traceId, ingressId, candidateModel, aliasRequested, stream,
-                                channel.id(), upstreamModel, f.detail().status(), truncate(f.detail().rawError()),
-                                domainAttempts, f.detail().ttftMs(), totalMs, f.detail().partialUsage(), BigDecimal.ZERO,
-                                prefixSnapshotRef.get(), fallbackFrom, fallbackReason);
-                        ErrorResult err = new ErrorResult(
-                                true, f.detail().status(), f.detail().errorType(), f.detail().message(),
-                                f.detail().rawError(), traceIdStr, stored, requestInfo,
-                                f.detail().response(), routing, new TimingInfo(f.detail().ttftMs(), totalMs));
-                        emitErrorQuietly(sink, err);
-                        return;
-                    }
-                    case ChannelOutcome.FailoverFailure f -> lastFailure = f.detail();
-                }
+                case ChannelOutcome.FailoverFailure f -> lastFailure = f.detail();
             }
         }
 
@@ -358,20 +365,18 @@ public class PlaygroundService {
         return null;
     }
 
-    private record CandidatePlan(String model, List<Channel> channels) {}
-
-    private List<CandidatePlan> resolveCandidatePlans(PlaygroundChatRequest req,
-                                                      boolean directChannel,
-                                                      String canonicalModel,
-                                                      String aliasRequested,
-                                                      UUID traceId,
-                                                      String traceIdStr,
-                                                      ProtocolAdapter ingressAdapter,
-                                                      RequestInfo requestInfo,
-                                                      TracePrefixSnapshot prefixSnapshot,
-                                                      boolean stream,
-                                                      long startNanos,
-                                                      EventSink sink) throws IOException {
+    private FallbackRoutePlanner.Plan resolveCandidatePlans(PlaygroundChatRequest req,
+                                                            boolean directChannel,
+                                                            String canonicalModel,
+                                                            String aliasRequested,
+                                                            UUID traceId,
+                                                            String traceIdStr,
+                                                            ProtocolAdapter ingressAdapter,
+                                                            RequestInfo requestInfo,
+                                                            TracePrefixSnapshot prefixSnapshot,
+                                                            boolean stream,
+                                                            long startNanos,
+                                                            EventSink sink) throws IOException {
         String ingressId = ingressAdapter.id();
         if (directChannel) {
             Optional<ChannelEntity> entityOpt = channelRepo.findById(req.channelId());
@@ -397,20 +402,14 @@ public class PlaygroundService {
                         new TimingInfo(null, ChannelExecutionSupport.elapsedMs(startNanos))));
                 return null;
             }
-            return List.of(new CandidatePlan(canonicalModel, List.of(target)));
+            return new FallbackRoutePlanner.Plan(false, false, true, List.of(
+                    new FallbackRoutePlanner.StepExecution(canonicalModel, null, false, target,
+                            true, com.lynn.gateway.domain.FallbackPolicy.FallbackTriggers.defaults(), null, null)));
         }
 
-        List<String> modelChain = catalog.resolveFallbackChain(canonicalModel);
-        if (modelChain.isEmpty()) modelChain = List.of(canonicalModel);
-        List<CandidatePlan> plans = new ArrayList<>();
-        for (String candidate : modelChain) {
-            String affinityKey = buildAffinityKey(candidate, req);
-            List<Channel> ordered = selector.order(catalog.servingChannels(candidate), affinityKey);
-            if (!ordered.isEmpty()) {
-                plans.add(new CandidatePlan(candidate, ordered));
-            }
-        }
-        if (plans.isEmpty()) {
+        FallbackRoutePlanner planner = new FallbackRoutePlanner(catalog, selector);
+        FallbackRoutePlanner.Plan plan = planner.plan(canonicalModel, "playground", buildConvPrefix(req), false);
+        if (!plan.anyChannelConfigured()) {
             String msg = "没有已启用渠道提供模型 " + canonicalModel + "，请前往渠道页检查配置";
             boolean stored = saveTrace(traceId, ingressId, canonicalModel, aliasRequested, stream,
                     null, null, 503, msg, List.of(), null, ChannelExecutionSupport.elapsedMs(startNanos),
@@ -420,7 +419,7 @@ public class PlaygroundService {
                     emptyRouting(List.of()), new TimingInfo(null, ChannelExecutionSupport.elapsedMs(startNanos))));
             return null;
         }
-        return plans;
+        return plan;
     }
 
     private void emitAllChannelsFailed(UUID traceId,
@@ -966,12 +965,12 @@ public class PlaygroundService {
                 req.temperature(), null, req.maxTokens(), List.of(), Map.of());
     }
 
-    /** 构造跨轮次稳定的会话亲和键（不受 Anthropic cache_control 断点移动影响，保证多轮命中同一渠道以最大化缓存命中）。 */
-    private static String buildAffinityKey(String canonicalModel, PlaygroundChatRequest req) {
+    /** 构造跨轮次稳定的会话前缀（不受 Anthropic cache_control 断点移动影响，保证多轮命中同一渠道以最大化缓存命中）。 */
+    private static String buildConvPrefix(PlaygroundChatRequest req) {
         String sys = req.systemPrompt() == null ? "" : req.systemPrompt();
         String first = req.messages().isEmpty() ? ""
                 : req.messages().getFirst().role().trim().toLowerCase(Locale.ROOT) + ":" + req.messages().getFirst().content();
-        return "playground\n" + canonicalModel + "\n" + sys + "\n" + first;
+        return sys + "\n" + first;
     }
 
     private UsageInfo buildUsageInfo(CanonicalUsage cu, String canonicalModel, Instant startedAt,

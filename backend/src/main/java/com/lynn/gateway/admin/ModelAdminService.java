@@ -2,6 +2,7 @@ package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.ApplyOfficialPricingRequest;
 import com.lynn.gateway.admin.dto.ApplyOfficialPricingResult;
+import com.lynn.gateway.admin.dto.ModelFallbackPolicyRequest;
 import com.lynn.gateway.admin.dto.ModelRequest;
 import com.lynn.gateway.admin.dto.OfficialModelPrice;
 import com.lynn.gateway.admin.dto.OfficialPricingCatalogView;
@@ -10,12 +11,14 @@ import com.lynn.gateway.billing.PricingRulesValidator;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.CatalogModel;
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.domain.PricingRules;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.entity.ModelEntity;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
+import com.lynn.gateway.routing.FallbackPolicyValidator;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -78,6 +81,7 @@ public class ModelAdminService {
                     p == null ? null : p.pricingRules(),
                     m.getAliases().stream().sorted().toList(),
                     m.getFallbackModels(),
+                    m.getFallbackPolicy(),
                     byModel.getOrDefault(m.getName(), List.of()));
         }).toList();
     }
@@ -94,11 +98,34 @@ public class ModelAdminService {
         if (req.fallbackModels() != null) {
             model.replaceFallbackModels(validateFallbacks(name, req.fallbackModels()));
         }
+        if (req.fallbackPolicy() != null) {
+            model.replaceFallbackPolicy(validateFallbackPolicy(name, req.fallbackPolicy()));
+        }
         models.save(model);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
         audit.record("model.put", "model", name,
                 (before == null ? "新增模型「" : "更新模型「") + name + "」",
                 before, modelSnapshot(model));
+    }
+
+    /** 单独更新或清空指定模型的自定义降级路径策略（传入 {@code fallbackPolicy = null} 表示清空回退默认路由）。 */
+    @Transactional
+    public void putFallbackPolicy(ModelFallbackPolicyRequest req) {
+        String name = req.model().trim();
+        ModelEntity model = models.findById(name)
+                .orElseThrow(() -> GatewayException.notFound("model " + name + " not found"));
+        Map<String, Object> before = modelSnapshot(model);
+        FallbackPolicy validated = req.fallbackPolicy() == null
+                ? null
+                : validateFallbackPolicy(name, req.fallbackPolicy());
+        model.replaceFallbackPolicy(validated);
+        models.save(model);
+        events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.MODELS));
+        String summary = validated == null
+                ? "清空模型「" + name + "」自定义降级路径"
+                : String.format("更新模型「%s」自定义降级路径（%s，共 %d 步）",
+                        name, validated.enabled() ? "已启用" : "已停用", validated.resolvedSteps().size());
+        audit.record("model.fallback_policy", "model", name, summary, before, modelSnapshot(model));
     }
 
     /** 还有渠道在提供这个模型、或被其他模型的降级链引用时不能删。 */
@@ -110,7 +137,7 @@ public class ModelAdminService {
             throw new GatewayException(409, "conflict", "model " + name + " is still served by channels " + users);
         }
         List<String> referrers = models.findAllByOrderByNameAsc().stream()
-                .filter(m -> !m.getName().equals(name) && m.getFallbackModels().contains(name))
+                .filter(m -> !m.getName().equals(name) && referencesModel(m, name))
                 .map(ModelEntity::getName).toList();
         if (!referrers.isEmpty()) {
             throw new GatewayException(409, "conflict",
@@ -211,6 +238,9 @@ public class ModelAdminService {
         }
         snap.put("aliases", m.getAliases().stream().sorted().toList());
         snap.put("fallbackModels", m.getFallbackModels());
+        if (m.getFallbackPolicy() != null) {
+            snap.put("fallbackPolicy", m.getFallbackPolicy());
+        }
         return snap;
     }
 
@@ -324,5 +354,24 @@ public class ModelAdminService {
             }
         }
         return false;
+    }
+
+    private FallbackPolicy validateFallbackPolicy(String currentModelName, FallbackPolicy policy) {
+        Map<Long, FallbackPolicyValidator.ChannelInfo> channelMap = new HashMap<>();
+        for (ChannelEntity c : channels.findAllByOrderByPriorityDescIdAsc()) {
+            channelMap.put(c.getId(), new FallbackPolicyValidator.ChannelInfo(
+                    c.getId(), c.getName(), c.getDeployments()));
+        }
+        return FallbackPolicyValidator.validateAndNormalize(
+                policy,
+                m -> m.equals(currentModelName) || models.existsById(m),
+                channelMap::get);
+    }
+
+    private static boolean referencesModel(ModelEntity entity, String targetModel) {
+        if (entity.getFallbackModels().contains(targetModel)) return true;
+        FallbackPolicy policy = entity.getFallbackPolicy();
+        if (policy == null) return false;
+        return policy.resolvedSteps().stream().anyMatch(s -> targetModel.equals(s.model()));
     }
 }

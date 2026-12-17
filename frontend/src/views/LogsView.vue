@@ -5,6 +5,7 @@ import { PhX, PhMagnifyingGlass, PhArrowsLeftRight, PhArrowClockwise, PhBroom } 
 import { api, fmtInt, fmtShortTime, fmtTime } from '../api'
 import { toast } from '../notify'
 import { useLookups } from '../lookups'
+import { fallbackReasonLabel } from '../utils/fallback'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import TraceDrawer, { type FilterField, type Log } from '../components/TraceDrawer.vue'
 import TraceRetentionDialog from '../components/TraceRetentionDialog.vue'
@@ -329,7 +330,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
           <div class="badges">
             <StatusBadge :kind="row.statusCode == null ? 'err' : statusKind(row.statusCode)" :label="row.statusCode ?? (row.error ? '中断' : '-')" />
             <StatusBadge v-if="row.fallbackFromModel" kind="warn" :icon="PhArrowsLeftRight"
-              :label="row.fallbackReason === 'budget_fallback' ? '预算降级' : '模型降级'" />
+              :label="fallbackReasonLabel(row.fallbackReason)" />
             <StatusBadge v-else-if="row.attempts.length > 1" kind="warn" :icon="PhArrowsLeftRight" label="换渠道" />
           </div>
         </template>

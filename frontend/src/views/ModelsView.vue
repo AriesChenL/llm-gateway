@@ -18,12 +18,14 @@ import {
   isCrossMidnight,
 } from '../utils/pricing'
 import { matchOfficialModel } from '../utils/officialPricing'
+import { hasActiveFallbackPolicy } from '../utils/fallback'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
 import ModelPricingEditor, { type PricingEditorData } from '../components/ModelPricingEditor.vue'
 import OfficialPricingDialog from '../components/OfficialPricingDialog.vue'
+import FallbackPolicyDialog from '../components/FallbackPolicyDialog.vue'
 
 type CatalogModel = Model
 
@@ -51,6 +53,8 @@ watch(search, resetPage)
 const dialog = ref(false)
 const saving = ref(false)
 const editing = ref(false)
+const fallbackDialog = ref(false)
+const fallbackDialogModel = ref<string | null>(null)
 const officialDialog = ref(false)
 const officialCatalog = ref<OfficialPricingCatalog | null>(null)
 const loadingOfficial = ref(false)
@@ -141,6 +145,15 @@ async function openOfficialDialog() {
 }
 
 async function onOfficialApplied() {
+  await Promise.all([load(), refreshLookups()])
+}
+
+function openFallbackEditor(modelName: string) {
+  fallbackDialogModel.value = modelName
+  fallbackDialog.value = true
+}
+
+async function onFallbackSaved() {
   await Promise.all([load(), refreshLookups()])
 }
 
@@ -313,7 +326,13 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
           <div v-if="row.aliases.length" class="aliases">
             <span class="lbl">别名</span><span v-for="a in row.aliases" :key="a" class="alias mono">{{ a }}</span>
           </div>
-          <div v-if="row.fallbackModels?.length" class="aliases fallbacks">
+          <div v-if="hasActiveFallbackPolicy(row.fallbackPolicy)" class="aliases fallbacks">
+            <span class="lbl">路径</span>
+            <button type="button" class="fb-item fb-btn mono" @click="openFallbackEditor(row.name)">
+              自定义路径 · {{ row.fallbackPolicy!.steps.length }} 步
+            </button>
+          </div>
+          <div v-else-if="row.fallbackModels?.length" class="aliases fallbacks">
             <span class="lbl">降级</span>
             <span v-for="(fb, idx) in row.fallbackModels" :key="fb" class="fb-item mono">
               <span v-if="idx > 0" class="fb-arrow">→</span>{{ fb }}
@@ -429,9 +448,10 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="actions" label="操作" width="148" align="right" header-align="right" fixed="right" :resizable="false">
+      <el-table-column column-key="actions" label="操作" width="204" align="right" header-align="right" fixed="right" :resizable="false">
         <template #default="{ row }">
           <div class="table-ops">
+            <button type="button" class="op-btn" @click="openFallbackEditor(row.name)">降级路径</button>
             <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
             <button type="button" class="op-btn danger" @click="remove(row)">删除</button>
           </div>
@@ -530,6 +550,13 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
       @applied="onOfficialApplied"
       @refresh="loadOfficialCatalog(true)"
     />
+
+    <FallbackPolicyDialog
+      v-model="fallbackDialog"
+      :model-name="fallbackDialogModel"
+      :models="rows"
+      @saved="onFallbackSaved"
+    />
   </section>
 </template>
 
@@ -593,6 +620,12 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   color: var(--accent);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
+}
+.fb-btn {
+  cursor: pointer;
+}
+.fb-btn:hover {
+  filter: brightness(0.96);
 }
 .fb-arrow {
   color: var(--text-tertiary);

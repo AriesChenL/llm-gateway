@@ -97,6 +97,43 @@ export interface ModelDeployment {
   enabled: boolean
 }
 
+export type FallbackErrorMode = 'default' | 'custom'
+
+export type FallbackErrorType =
+  | 'timeout'
+  | 'network'
+  | 'rate_limit'
+  | 'server_error'
+  | 'auth_error'
+  | 'client_error'
+  | 'breaker_rule'
+
+export interface FallbackTriggers {
+  errorMode: FallbackErrorMode
+  errorTypes: FallbackErrorType[]
+  onEmptyResponse: boolean
+  onRefusal: boolean
+  refusalKeywords: string[]
+}
+
+export interface FallbackStep {
+  model: string
+  channelId: number | null
+  ignoreBreaker: boolean
+  triggers: FallbackTriggers | null
+}
+
+export interface FallbackPolicy {
+  enabled: boolean
+  defaultTriggers: FallbackTriggers
+  steps: FallbackStep[]
+}
+
+export interface ModelFallbackPolicyUpsert {
+  model: string
+  fallbackPolicy: FallbackPolicy | null
+}
+
 export interface Model {
   name: string
   inputPrice: number | null
@@ -106,6 +143,7 @@ export interface Model {
   pricingRules?: PricingRules | null
   aliases: string[]
   fallbackModels?: string[]
+  fallbackPolicy?: FallbackPolicy | null
   deployments: ModelDeployment[]
 }
 
@@ -118,6 +156,7 @@ export interface ModelUpsert {
   pricingRules?: PricingRules | null
   aliases: string[]
   fallbackModels?: string[]
+  fallbackPolicy?: FallbackPolicy | null
 }
 
 export type BudgetPeriod = 'daily' | 'weekly' | 'monthly' | 'total'
@@ -702,6 +741,7 @@ export interface MatrixModelRow {
   model: string
   aliases: string[]
   fallbackModels: string[]
+  fallbackPolicy?: FallbackPolicy | null
   priced: boolean
   riskLevel: 'healthy' | 'single_point' | 'degraded' | 'unavailable'
   healthyChannelCount: number

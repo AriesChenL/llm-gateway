@@ -1,5 +1,6 @@
 package com.lynn.gateway.admin.dto;
 
+import com.lynn.gateway.domain.FallbackPolicy;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,7 @@ public record ResilienceMatrixView(
             String model,
             List<String> aliases,
             List<String> fallbackModels,
+            FallbackPolicy fallbackPolicy,
             boolean priced,
             String riskLevel,
             int healthyChannelCount,

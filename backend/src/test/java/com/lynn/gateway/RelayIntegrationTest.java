@@ -1792,4 +1792,200 @@ class RelayIntegrationTest {
                 .findFirst().orElseThrow();
         assertThat(exportedPrimary.path("priceMultiplier").decimalValue()).isEqualByComparingTo("1.5");
     }
+
+    @Test
+    void customFallbackPolicySupportsMixedCrossModelNodesRefusalEmptyAndStreaming() throws Exception {
+        // 准备两个模型：gpt-x (已存在: $2/$8) 和 backup-model ($1/$2)
+        admin("PUT", "/admin/models", """
+                {"name":"backup-model","inputPrice":1,"outputPrice":2,"cacheReadPrice":0,"cacheWritePrice":0,"aliases":[]}""");
+
+        // 单渠道同时部署 gpt-x 与 backup-model（覆盖“单渠道跨模型兜底 + 拒答/空响应降级”核心场景）
+        Upstream singleUp = new Upstream();
+        singleUp.server.removeContext("/");
+        singleUp.server.createContext("/", ex -> {
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            singleUp.bodies.add(body);
+            JsonNode reqNode = json.readTree(body);
+            String reqModel = reqNode.path("model").asString("");
+            boolean stream = reqNode.path("stream").asBoolean(false);
+            String prompt = reqNode.at("/messages/0/content").asString("");
+
+            byte[] out;
+            String ct;
+            int status = 200;
+            if ("gpt-x".equals(reqModel)) {
+                if ("trigger-refusal".equals(prompt)) {
+                    ct = "application/json";
+                    out = """
+                            {"id":"r1","choices":[{"message":{"role":"assistant","content":"Sorry, I cannot assist with that."},"finish_reason":"content_filter"}],
+                             "usage":{"prompt_tokens":100,"completion_tokens":10}}""".getBytes(StandardCharsets.UTF_8);
+                } else if ("trigger-empty".equals(prompt)) {
+                    ct = "application/json";
+                    out = """
+                            {"id":"r2","choices":[{"message":{"role":"assistant","content":"   "},"finish_reason":"stop"}],
+                             "usage":{"prompt_tokens":100,"completion_tokens":0}}""".getBytes(StandardCharsets.UTF_8);
+                } else if ("trigger-stream-empty".equals(prompt) && stream) {
+                    ct = "text/event-stream";
+                    out = "data: {\"id\":\"s1\",\"choices\":[{\"delta\":{\"role\":\"assistant\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+                            .getBytes(StandardCharsets.UTF_8);
+                } else if ("trigger-stream-refusal".equals(prompt) && stream) {
+                    ct = "text/event-stream";
+                    out = ("data: {\"id\":\"s2\",\"choices\":[{\"delta\":{\"content\":\"Sorry, I cannot help.\"}}]}\n\n"
+                            + "data: {\"id\":\"s2\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+                            .getBytes(StandardCharsets.UTF_8);
+                } else if ("trigger-500".equals(prompt)) {
+                    status = 500;
+                    ct = "application/json";
+                    out = "{\"error\":\"boom\"}".getBytes(StandardCharsets.UTF_8);
+                } else if ("trigger-429".equals(prompt)) {
+                    status = 429;
+                    ct = "application/json";
+                    out = "{\"error\":\"rate_limited\"}".getBytes(StandardCharsets.UTF_8);
+                } else {
+                    ct = "application/json";
+                    out = """
+                            {"id":"ok1","choices":[{"message":{"role":"assistant","content":"primary-ok"},"finish_reason":"stop"}],
+                             "usage":{"prompt_tokens":100,"completion_tokens":10}}""".getBytes(StandardCharsets.UTF_8);
+                }
+            } else {
+                // backup-model 兜底回答
+                if (stream) {
+                    ct = "text/event-stream";
+                    out = ("data: {\"id\":\"b1\",\"choices\":[{\"delta\":{\"content\":\"backup-stream-ok\"}}]}\n\n"
+                            + "data: {\"id\":\"b1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":0}}\n\n"
+                            + "data: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
+                } else {
+                    ct = "application/json";
+                    out = """
+                            {"id":"b2","choices":[{"message":{"role":"assistant","content":"backup-ok"},"finish_reason":"stop"}],
+                             "usage":{"prompt_tokens":1000000,"completion_tokens":0}}""".getBytes(StandardCharsets.UTF_8);
+                }
+            }
+            ex.getResponseHeaders().set("Content-Type", ct);
+            ex.sendResponseHeaders(status, out.length);
+            try (OutputStream os = ex.getResponseBody()) {
+                os.write(out);
+            }
+        });
+        upstreams.add(singleUp);
+
+        long chId = json.readTree(admin("POST", "/admin/channels", """
+                {"name":"ch-single","protocol":"openai","baseUrl":"%s","apiKey":"k1",
+                 "deployments":[{"model":"gpt-x"},{"model":"backup-model"}],
+                 "priority":10,"weight":1,"enabled":true}""".formatted(singleUp.url())).body())
+                .path("id").asLong();
+
+        // 1. 配置自定义混合路径：第 1 步指定 ch-single/gpt-x -> 第 2 步自动选渠道 backup-model；开启空响应与拒答降级
+        HttpResponse<String> putPolicyRes = admin("PUT", "/admin/models/fallback-policy", """
+                {
+                  "model": "gpt-x",
+                  "fallbackPolicy": {
+                    "enabled": true,
+                    "defaultTriggers": {
+                      "errorMode": "default",
+                      "errorTypes": [],
+                      "onEmptyResponse": true,
+                      "onRefusal": true,
+                      "refusalKeywords": ["I cannot help"]
+                    },
+                    "steps": [
+                      {"model": "gpt-x", "channelId": %d, "ignoreBreaker": false},
+                      {"model": "backup-model", "channelId": null, "ignoreBreaker": false}
+                    ]
+                  }
+                }""".formatted(chId));
+        assertThat(putPolicyRes.statusCode()).isEqualTo(200);
+
+        // 2. 非流式拒答触发降级：同渠道切到 backup-model，按 backup-model 计费（$1.0），响应头返回 x-fallback-model
+        HttpResponse<String> refusalRes = chatBody(KEY,
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"trigger-refusal\"}]}");
+        assertThat(refusalRes.statusCode()).isEqualTo(200);
+        assertThat(refusalRes.body()).contains("backup-ok");
+        assertThat(refusalRes.headers().firstValue("x-fallback-model")).contains("backup-model");
+        RequestLog refusalLog = log(refusalRes);
+        assertThat(refusalLog.model()).isEqualTo("backup-model");
+        assertThat(refusalLog.fallbackFromModel()).isEqualTo("gpt-x");
+        assertThat(refusalLog.fallbackReason()).isEqualTo("refusal_fallback");
+        assertThat(refusalLog.cost()).isEqualByComparingTo("1.0");
+        assertThat(refusalLog.attempts()).hasSize(2);
+        assertThat(refusalLog.attempts().getFirst().error()).contains("拒答触发降级");
+
+        // 3. 非流式空响应触发降级
+        HttpResponse<String> emptyRes = chatBody(KEY,
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"trigger-empty\"}]}");
+        assertThat(emptyRes.statusCode()).isEqualTo(200);
+        assertThat(emptyRes.body()).contains("backup-ok");
+        RequestLog emptyLog = log(emptyRes);
+        assertThat(emptyLog.fallbackReason()).isEqualTo("empty_response_fallback");
+        assertThat(emptyLog.attempts().getFirst().error()).contains("空响应触发降级");
+
+        // 4. 流式空响应与流式关键词拒答均在首段门控拦截并无缝切换至 backup-model
+        HttpResponse<String> streamEmptyRes = chatBody(KEY,
+                "{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"trigger-stream-empty\"}]}");
+        assertThat(streamEmptyRes.statusCode()).isEqualTo(200);
+        assertThat(streamEmptyRes.body()).contains("backup-stream-ok");
+        assertThat(streamEmptyRes.headers().firstValue("x-fallback-model")).contains("backup-model");
+        assertThat(log(streamEmptyRes).fallbackReason()).isEqualTo("empty_response_fallback");
+
+        HttpResponse<String> streamRefusalRes = chatBody(KEY,
+                "{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"trigger-stream-refusal\"}]}");
+        assertThat(streamRefusalRes.statusCode()).isEqualTo(200);
+        assertThat(streamRefusalRes.body()).contains("backup-stream-ok");
+        assertThat(log(streamRefusalRes).fallbackReason()).isEqualTo("refusal_fallback");
+
+        // 5. 自定义错误过滤模式：仅 429 降级，500 直接返回客户端
+        assertThat(admin("PUT", "/admin/models/fallback-policy", """
+                {
+                  "model": "gpt-x",
+                  "fallbackPolicy": {
+                    "enabled": true,
+                    "defaultTriggers": {
+                      "errorMode": "custom",
+                      "errorTypes": ["rate_limit"],
+                      "onEmptyResponse": false,
+                      "onRefusal": false,
+                      "refusalKeywords": []
+                    },
+                    "steps": [
+                      {"model": "gpt-x", "channelId": %d, "ignoreBreaker": true},
+                      {"model": "backup-model", "channelId": null, "ignoreBreaker": true}
+                    ]
+                  }
+                }""".formatted(chId)).statusCode()).isEqualTo(200);
+
+        HttpResponse<String> err500 = chatBody(KEY,
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"trigger-500\"}]}");
+        assertThat(err500.statusCode()).isEqualTo(500);
+
+        HttpResponse<String> err429 = chatBody(KEY,
+                "{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"trigger-429\"}]}");
+        assertThat(err429.statusCode()).isEqualTo(200);
+        assertThat(err429.body()).contains("backup-ok");
+        assertThat(log(err429).fallbackReason()).isEqualTo("custom_fallback");
+
+        // 6. 删除被自定义降级路径引用的渠道应返回 409 冲突保护
+        HttpResponse<String> delCh = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/admin/channels/" + chId))
+                        .header("Authorization", "Bearer " + ADMIN)
+                        .DELETE().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(delCh.statusCode()).isEqualTo(409);
+
+        // 7. 配置快照导出包含按 channelName 映射的 fallbackPolicy，且重新导入可完整还原
+        JsonNode exported = json.readTree(admin("GET", "/admin/ops/config/export", null).body());
+        JsonNode exportedGptX = exported.path("models").valueStream()
+                .filter(m -> "gpt-x".equals(m.path("name").asString()))
+                .findFirst().orElseThrow();
+        assertThat(exportedGptX.at("/fallbackPolicy/enabled").asBoolean()).isTrue();
+        assertThat(exportedGptX.at("/fallbackPolicy/steps/0/channelName").asString()).isEqualTo("ch-single");
+        assertThat(exportedGptX.at("/fallbackPolicy/steps/1/model").asString()).isEqualTo("backup-model");
+    }
+
+    private HttpResponse<String> chatBody(String apiKey, String jsonBody) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/v1/chat/completions"))
+                        .header("Authorization", "Bearer " + apiKey)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(jsonBody)).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
 }

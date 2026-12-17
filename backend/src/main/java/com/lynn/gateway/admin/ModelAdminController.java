@@ -2,6 +2,7 @@ package com.lynn.gateway.admin;
 
 import com.lynn.gateway.admin.dto.ApplyOfficialPricingRequest;
 import com.lynn.gateway.admin.dto.ApplyOfficialPricingResult;
+import com.lynn.gateway.admin.dto.ModelFallbackPolicyRequest;
 import com.lynn.gateway.admin.dto.ModelRequest;
 import com.lynn.gateway.admin.dto.OfficialPricingCatalogView;
 import com.lynn.gateway.domain.CatalogModel;
@@ -34,6 +35,11 @@ public class ModelAdminController {
     @PutMapping
     public void put(@Valid @RequestBody ModelRequest req) {
         service.put(req);
+    }
+
+    @PutMapping("/fallback-policy")
+    public void putFallbackPolicy(@Valid @RequestBody ModelFallbackPolicyRequest req) {
+        service.putFallbackPolicy(req);
     }
 
     @DeleteMapping

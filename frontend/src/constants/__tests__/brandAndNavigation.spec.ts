@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   PhBell,
   PhClipboardText,
+  PhGitBranch,
   PhGridFour,
   PhStack,
   PhTreeStructure,
@@ -29,11 +30,11 @@ describe('brand constants & page title formatting', () => {
 })
 
 describe('navigation single source of truth', () => {
-  it('defines 3 groups and 12 unique routes with consistent icons', () => {
+  it('defines 3 groups and 13 unique routes with consistent icons', () => {
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(['观测', '路由', '访问'])
-    expect(NAV_ITEMS).toHaveLength(12)
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(12)
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(12)
+    expect(NAV_ITEMS).toHaveLength(13)
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(13)
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(13)
 
     const byPath = Object.fromEntries(NAV_ITEMS.map((item) => [item.path, item]))
     expect(byPath['/alerts']?.icon).toBe(PhBell)
@@ -41,6 +42,7 @@ describe('navigation single source of truth', () => {
     expect(byPath['/channels']?.icon).toBe(PhTreeStructure)
     expect(byPath['/channels']?.badge).toBe(true)
     expect(byPath['/models']?.icon).toBe(PhStack)
+    expect(byPath['/fallbacks']?.icon).toBe(PhGitBranch)
     expect(byPath['/matrix']?.icon).toBe(PhGridFour)
   })
 })

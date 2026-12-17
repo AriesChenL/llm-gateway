@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight, PhCode } from '@phosphor-icons/vue'
 import { copyText, fmtInt, fmtMs, fmtTime } from '../api'
 import { useLookups } from '../lookups'
+import { fallbackReasonLabel } from '../utils/fallback'
 import StatusBadge from './StatusBadge.vue'
 import Money from './Money.vue'
 import CodeBlock from './CodeBlock.vue'
@@ -55,7 +56,7 @@ const link = computed(() => (props.log ? `${location.origin}/logs?traceId=${prop
 const failover = computed(() => (props.log?.attempts.length ?? 0) > 1)
 const fallbackLabel = computed(() => {
   if (!props.log?.fallbackFromModel) return null
-  return props.log.fallbackReason === 'budget_fallback' ? '预算降级' : '模型降级'
+  return fallbackReasonLabel(props.log.fallbackReason)
 })
 
 const hasPrefixDiagnostics = computed(() => {

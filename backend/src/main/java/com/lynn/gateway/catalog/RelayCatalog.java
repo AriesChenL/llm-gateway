@@ -4,6 +4,7 @@ import com.lynn.gateway.cluster.ClusterBroadcaster;
 import com.lynn.gateway.cluster.ClusterEvent;
 import com.lynn.gateway.domain.ApiKey;
 import com.lynn.gateway.domain.Channel;
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.entity.ApiKeyEntity;
 import com.lynn.gateway.entity.ChannelEntity;
@@ -40,6 +41,7 @@ public class RelayCatalog {
     static final String MODEL_RESOLUTION = "modelResolution";
     static final String MODEL_NAMES = "modelNames";
     static final String MODEL_FALLBACKS = "modelFallbacks";
+    static final String MODEL_FALLBACK_POLICIES = "modelFallbackPolicies";
     private static final int MAX_FALLBACK_CHAIN = 8;
 
     private final ApiKeyRepository keys;
@@ -111,6 +113,13 @@ public class RelayCatalog {
         return List.copyOf(chain);
     }
 
+    /** 查询模型已配置的自定义降级路径策略（未配置时为 empty）。 */
+    @Cacheable(MODEL_FALLBACK_POLICIES)
+    public Optional<FallbackPolicy> fallbackPolicy(String model) {
+        if (model == null || model.isBlank()) return Optional.empty();
+        return models.findById(model).map(ModelEntity::getFallbackPolicy);
+    }
+
     /** 没有事务时（fallbackExecution）也照样清，保证修改一定生效，并向集群其他副本广播失效。 */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     void onChanged(CatalogChangedEvent event) {
@@ -131,6 +140,7 @@ public class RelayCatalog {
                 clear(MODEL_RESOLUTION);
                 clear(MODEL_NAMES);
                 clear(MODEL_FALLBACKS);
+                clear(MODEL_FALLBACK_POLICIES);
             }
         }
     }

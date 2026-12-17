@@ -16,6 +16,7 @@ import com.lynn.gateway.cluster.ClusterBroadcaster;
 import com.lynn.gateway.cluster.ClusterEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.ChannelSummary;
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.ModelPrice;
 import com.lynn.gateway.domain.PricingRules;
 import com.lynn.gateway.entity.AlertWebhookEntity;
@@ -31,6 +32,7 @@ import com.lynn.gateway.repository.BreakerSettingsRepository;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.repository.TraceRetentionRepository;
+import com.lynn.gateway.routing.FallbackPolicyValidator;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
@@ -105,6 +107,12 @@ public class ConfigSnapshotService {
 
     @Transactional(readOnly = true)
     public ConfigSnapshot exportSnapshot() {
+        List<ChannelEntity> allChannels = channels.findAllByOrderByPriorityDescIdAsc();
+        Map<Long, String> channelNameById = new HashMap<>();
+        for (ChannelEntity c : allChannels) {
+            channelNameById.put(c.getId(), c.getName());
+        }
+
         List<ConfigSnapshot.ModelEntry> modelEntries = models.findAllByOrderByNameAsc().stream().map(m -> {
             ModelPrice p = m.toPrice();
             return new ConfigSnapshot.ModelEntry(
@@ -115,7 +123,8 @@ public class ConfigSnapshotService {
                     p == null ? null : p.cacheWritePrice(),
                     p == null ? null : p.pricingRules(),
                     m.getAliases().stream().sorted().toList(),
-                    m.getFallbackModels());
+                    m.getFallbackModels(),
+                    exportFallbackPolicy(m.getFallbackPolicy(), channelNameById));
         }).toList();
 
         BreakerSettingsBody settingsBody = BreakerSettingsBody.of(breakerSource.current());
@@ -132,7 +141,7 @@ public class ConfigSnapshotService {
                 })
                 .toList();
 
-        List<ConfigSnapshot.ChannelEntry> channelEntries = channels.findAllByOrderByPriorityDescIdAsc().stream()
+        List<ConfigSnapshot.ChannelEntry> channelEntries = allChannels.stream()
                 .map(c -> {
                     ChannelSummary s = c.toSummary();
                     return new ConfigSnapshot.ChannelEntry(
@@ -304,8 +313,10 @@ public class ConfigSnapshotService {
         int channelsUpdated = 0;
         int channelsSkipped = 0;
         Map<String, ChannelEntity> existingChannels = new HashMap<>();
+        Map<String, Map<String, String>> plannedDeploymentsByName = new HashMap<>();
         for (ChannelEntity c : channels.findAllByOrderByPriorityDescIdAsc()) {
             existingChannels.put(c.getName(), c);
+            plannedDeploymentsByName.put(c.getName(), c.getDeployments());
         }
         List<ConfigSnapshot.ChannelEntry> channelEntries = snap.channels() == null ? List.of() : snap.channels();
         for (ConfigSnapshot.ChannelEntry entry : channelEntries) {
@@ -323,6 +334,7 @@ public class ConfigSnapshotService {
                 warnings.add("渠道「" + name + "」在当前环境不存在，且快照不含明文上游 Key，已跳过（请到渠道页手动补充 Key 创建）");
             } else if (merge) {
                 channelsUpdated++;
+                plannedDeploymentsByName.put(name, deployments);
                 if (!dryRun) {
                     existing.configure(name, proto, baseUrl.replaceAll("/+$", ""), existing.getProxyUrl(),
                             deployments, entry.priority(), Math.max(1, entry.weight()), mult, entry.enabled());
@@ -330,6 +342,30 @@ public class ConfigSnapshotService {
                 }
             } else {
                 channelsSkipped++;
+            }
+        }
+
+        // 4b. 在渠道部署同步完成后，解析并写入模型的自定义降级路径（按渠道名反查目标环境 channelId）
+        Map<String, FallbackPolicyValidator.ChannelInfo> channelInfoByName = new HashMap<>();
+        Map<Long, FallbackPolicyValidator.ChannelInfo> channelInfoById = new HashMap<>();
+        for (ChannelEntity c : existingChannels.values()) {
+            Map<String, String> deps = plannedDeploymentsByName.getOrDefault(c.getName(), c.getDeployments());
+            FallbackPolicyValidator.ChannelInfo info = new FallbackPolicyValidator.ChannelInfo(c.getId(), c.getName(), deps);
+            channelInfoByName.put(c.getName(), info);
+            channelInfoById.put(c.getId(), info);
+        }
+        for (ConfigSnapshot.ModelEntry entry : modelEntries) {
+            String name = entry.name().trim();
+            if (!merge && existingModels.containsKey(name)) continue;
+            if (entry.fallbackPolicy() == null) continue;
+            FallbackPolicy resolved = importFallbackPolicy(
+                    name, entry.fallbackPolicy(), allKnownModelNames, channelInfoByName, channelInfoById, warnings);
+            if (!dryRun && resolved != null) {
+                ModelEntity target = savedModels.get(name);
+                if (target != null) {
+                    target.replaceFallbackPolicy(resolved);
+                    models.save(target);
+                }
             }
         }
 
@@ -565,5 +601,44 @@ public class ConfigSnapshotService {
             valid.add(AlertEventType.fromCode(ev).code());
         }
         return List.copyOf(valid);
+    }
+
+    private static ConfigSnapshot.FallbackPolicyEntry exportFallbackPolicy(
+            FallbackPolicy policy, Map<Long, String> channelNameById) {
+        if (policy == null) return null;
+        List<ConfigSnapshot.FallbackStepEntry> steps = new ArrayList<>();
+        for (FallbackPolicy.Step step : policy.resolvedSteps()) {
+            String chName = step.channelId() == null ? null : channelNameById.get(step.channelId());
+            steps.add(new ConfigSnapshot.FallbackStepEntry(
+                    step.model(), chName, step.ignoreBreaker(), step.triggers()));
+        }
+        return new ConfigSnapshot.FallbackPolicyEntry(policy.enabled(), policy.defaultTriggers(), List.copyOf(steps));
+    }
+
+    private static FallbackPolicy importFallbackPolicy(
+            String modelName,
+            ConfigSnapshot.FallbackPolicyEntry entry,
+            Set<String> knownModels,
+            Map<String, FallbackPolicyValidator.ChannelInfo> channelInfoByName,
+            Map<Long, FallbackPolicyValidator.ChannelInfo> channelInfoById,
+            List<String> warnings) {
+        List<ConfigSnapshot.FallbackStepEntry> rawSteps = entry.steps() == null ? List.of() : entry.steps();
+        List<FallbackPolicy.Step> resolvedSteps = new ArrayList<>(rawSteps.size());
+        for (ConfigSnapshot.FallbackStepEntry step : rawSteps) {
+            if (step == null) continue;
+            Long channelId = null;
+            if (step.channelName() != null && !step.channelName().isBlank()) {
+                FallbackPolicyValidator.ChannelInfo info = channelInfoByName.get(step.channelName().trim());
+                if (info == null) {
+                    warnings.add("模型「" + modelName + "」的自定义降级路径引用了当前环境不存在的渠道「"
+                            + step.channelName() + "」，已跳过导入该模型的自定义降级路径");
+                    return null;
+                }
+                channelId = info.id();
+            }
+            resolvedSteps.add(new FallbackPolicy.Step(step.model(), channelId, step.ignoreBreaker(), step.triggers()));
+        }
+        FallbackPolicy candidate = new FallbackPolicy(entry.enabled(), entry.defaultTriggers(), resolvedSteps);
+        return FallbackPolicyValidator.validateAndNormalize(candidate, knownModels::contains, channelInfoById::get);
     }
 }

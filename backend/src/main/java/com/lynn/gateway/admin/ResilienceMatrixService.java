@@ -4,6 +4,7 @@ import com.lynn.gateway.admin.dto.ResilienceMatrixView;
 import com.lynn.gateway.breaker.ChannelHealth;
 import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.domain.ChannelSummary;
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.entity.ModelEntity;
 import com.lynn.gateway.repository.ChannelRepository;
@@ -95,6 +96,8 @@ public class ResilienceMatrixService {
             }
 
             List<String> fallbacks = m.getFallbackModels();
+            FallbackPolicy policy = m.getFallbackPolicy();
+            boolean hasFallbackRedundancy = !fallbacks.isEmpty() || hasCustomFallbackRedundancy(policy, modelName);
             String riskLevel;
             if (healthyCount == 0 && degradedCount == 0) {
                 riskLevel = "unavailable";
@@ -102,7 +105,7 @@ public class ResilienceMatrixService {
             } else if (healthyCount == 0) {
                 riskLevel = "degraded";
                 degradedModels++;
-            } else if (healthyCount == 1 && fallbacks.isEmpty()) {
+            } else if (healthyCount == 1 && !hasFallbackRedundancy) {
                 riskLevel = "single_point";
                 singlePointModels++;
             } else {
@@ -114,6 +117,7 @@ public class ResilienceMatrixService {
                     modelName,
                     m.getAliases().stream().sorted().toList(),
                     fallbacks,
+                    policy,
                     m.isPriced(),
                     riskLevel,
                     healthyCount,
@@ -155,5 +159,11 @@ public class ResilienceMatrixService {
             case "single_point" -> 2;
             default -> 3;
         };
+    }
+
+    private static boolean hasCustomFallbackRedundancy(FallbackPolicy policy, String primaryModel) {
+        if (policy == null || !policy.active()) return false;
+        return policy.resolvedSteps().size() > 1
+                || policy.resolvedSteps().stream().anyMatch(s -> !primaryModel.equals(s.model()));
     }
 }

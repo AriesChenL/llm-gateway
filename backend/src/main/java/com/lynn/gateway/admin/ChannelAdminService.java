@@ -7,7 +7,9 @@ import com.lynn.gateway.breaker.ChannelHealthStatus;
 import com.lynn.gateway.catalog.CatalogChangedEvent;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.ChannelSummary;
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.entity.ChannelEntity;
+import com.lynn.gateway.entity.ModelEntity;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.repository.ChannelRepository;
@@ -75,7 +77,9 @@ public class ChannelAdminService {
                 .orElseThrow(() -> GatewayException.notFound("channel " + id + " not found"));
         ChannelSummary before = channel.toSummary();
         String proxyUrl = ProxyConfig.resolveForUpdate(req.proxyUrl(), channel.getProxyUrl());
-        configure(channel, req, proxyUrl);
+        Map<String, String> nextDeployments = deployments(req.deployments());
+        checkPinnedChannelDeployments(id, channel.getName(), nextDeployments);
+        configureWithDeployments(channel, req, proxyUrl, nextDeployments);
         if (!isBlank(req.apiKey())) channel.replaceKey(req.apiKey());
         health.reset(id);
         events.publishEvent(new CatalogChangedEvent(CatalogChangedEvent.Part.CHANNELS));
@@ -86,6 +90,16 @@ public class ChannelAdminService {
 
     @Transactional
     public void delete(long id) {
+        List<String> referrers = models.findAllByOrderByNameAsc().stream()
+                .filter(m -> m.getFallbackPolicy() != null
+                        && m.getFallbackPolicy().resolvedSteps().stream()
+                                .anyMatch(s -> Long.valueOf(id).equals(s.channelId())))
+                .map(ModelEntity::getName)
+                .toList();
+        if (!referrers.isEmpty()) {
+            throw new GatewayException(409, "conflict",
+                    "channel #" + id + " is still referenced in custom fallback policies of " + referrers);
+        }
         ChannelSummary before = channels.findById(id).map(ChannelEntity::toSummary).orElse(null);
         channels.deleteById(id);
         health.forget(id);
@@ -113,14 +127,35 @@ public class ChannelAdminService {
     }
 
     private void configure(ChannelEntity channel, ChannelRequest req, String proxyUrl) {
+        configureWithDeployments(channel, req, proxyUrl, deployments(req.deployments()));
+    }
+
+    private void configureWithDeployments(ChannelEntity channel, ChannelRequest req, String proxyUrl,
+                                          Map<String, String> deployments) {
         ProtocolAdapter adapter = protocols.require(req.protocol());
         channel.configure(req.name().trim(), adapter.id(), req.baseUrl().trim().replaceAll("/+$", ""),
                 proxyUrl,
-                deployments(req.deployments()),
+                deployments,
                 req.priority() == null ? 0 : req.priority(),
                 req.weight() == null ? 1 : req.weight(),
                 req.priceMultiplier() == null ? BigDecimal.ONE : req.priceMultiplier(),
                 req.enabled() == null || req.enabled());
+    }
+
+    /** 更新渠道部署时，若移除了仍被某模型自定义降级路径精确绑定的模型部署，拒绝保存避免静默失效。 */
+    private void checkPinnedChannelDeployments(long channelId, String channelName, Map<String, String> nextDeployments) {
+        for (ModelEntity m : models.findAllByOrderByNameAsc()) {
+            FallbackPolicy policy = m.getFallbackPolicy();
+            if (policy == null) continue;
+            for (FallbackPolicy.Step step : policy.resolvedSteps()) {
+                if (Long.valueOf(channelId).equals(step.channelId())
+                        && !nextDeployments.containsKey(step.model())) {
+                    throw new GatewayException(409, "conflict",
+                            "渠道「" + channelName + "」上的模型 " + step.model()
+                                    + " 仍被模型「" + m.getName() + "」的自定义降级路径引用，请先调整降级路径");
+                }
+            }
+        }
     }
 
     /** 渠道只能提供目录里有的对外模型，同一个模型只能出现一次；上游名留空就用对外名。 */

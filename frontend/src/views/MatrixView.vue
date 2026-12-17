@@ -11,6 +11,7 @@ import { api, type MatrixChannelColumn, type MatrixModelRow, type ResilienceMatr
 import { getProtocolBadgeLabel, protocolBadgeStyle } from '../constants/protocols'
 import { refreshHealth } from '../health'
 import { toast } from '../notify'
+import { hasActiveFallbackPolicy } from '../utils/fallback'
 import EmptyState from '../components/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
@@ -182,7 +183,14 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
                   <div class="model-sub">
                     <span class="num">健康 {{ row.healthyChannelCount }} / {{ row.totalChannelCount }}</span>
                     <span v-if="!row.priced" class="unpriced-tag">未定价</span>
-                    <span v-if="row.fallbackModels.length" class="fb-tag mono" :title="`降级链：${row.fallbackModels.join(' → ')}`">
+                    <span
+                      v-if="hasActiveFallbackPolicy(row.fallbackPolicy)"
+                      class="fb-tag mono"
+                      :title="`自定义降级路径：${row.fallbackPolicy!.steps.map((s) => s.model).join(' → ')}`"
+                    >
+                      自定义 {{ row.fallbackPolicy!.steps.length }} 步
+                    </span>
+                    <span v-else-if="row.fallbackModels.length" class="fb-tag mono" :title="`降级链：${row.fallbackModels.join(' → ')}`">
                       → {{ row.fallbackModels.join(' → ') }}
                     </span>
                   </div>

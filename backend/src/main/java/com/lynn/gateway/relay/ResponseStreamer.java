@@ -1,11 +1,13 @@
 package com.lynn.gateway.relay;
 
 import com.lynn.gateway.domain.Channel;
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.protocol.ir.CanonicalStreamEvent;
+import com.lynn.gateway.protocol.ir.CanonicalUsage;
 import com.lynn.gateway.protocol.ir.StreamEncoder;
 import com.lynn.gateway.upstream.UpstreamResponse;
 import com.lynn.gateway.upstream.sdk.SdkInvocationException;
@@ -17,10 +19,13 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -45,13 +50,120 @@ public class ResponseStreamer {
 
     /** 同协议直通转发成功的响应（流式或非流式）。 */
     public void relay(RelayContext ctx, ProtocolAdapter upstreamProtocol, UpstreamResponse upstream) throws IOException {
-        HttpServletResponse res = ctx.response();
+        relay(ctx, upstreamProtocol, upstream, ctx.model(), null, false, null);
+    }
+
+    /**
+     * 同协议直通转发成功的响应（流式或非流式）；当开启内容质量检测且后续仍有降级候选时，
+     * 在响应头与上下文提交前检测空响应与模型拒答，命中则抛出 {@link ResponseFallbackTriggeredException}。
+     */
+    public void relay(RelayContext ctx, ProtocolAdapter upstreamProtocol, UpstreamResponse upstream,
+                      String candidateModel, FallbackPolicy.FallbackTriggers triggers,
+                      boolean allowContentFallback, Runnable onBeforeCommit) throws IOException {
+        boolean inspect = allowContentFallback && triggers != null && triggers.needsResponseInspection();
+        try (InputStream in = upstream.body()) {
+            if (!ctx.stream()) {
+                byte[] body = readAll(in);
+                if (inspect) {
+                    ResponseQualityInspector.InspectionResult result = ResponseQualityInspector.inspectRawJson(
+                            body, upstreamProtocol, candidateModel, triggers, json);
+                    if (result.rejected()) {
+                        throw new ResponseFallbackTriggeredException(result.fallbackReasonCode(), result.detail());
+                    }
+                }
+                if (onBeforeCommit != null) onBeforeCommit.run();
+                commitPassthroughHeaders(ctx.response(), upstream);
+                writeBody(ctx.response().getOutputStream(), readUsage(ctx, upstreamProtocol, body));
+                return;
+            }
+
+            if (!inspect) {
+                if (onBeforeCommit != null) onBeforeCommit.run();
+                commitPassthroughHeaders(ctx.response(), upstream);
+                streamPassthroughEvents(ctx, upstreamProtocol, in, ctx.response().getOutputStream());
+                return;
+            }
+
+            streamPassthroughWithGate(ctx, upstreamProtocol, upstream, in, triggers, onBeforeCommit);
+        }
+    }
+
+    private static void commitPassthroughHeaders(HttpServletResponse res, UpstreamResponse upstream) {
         res.setStatus(upstream.status());
         String contentType = upstream.header("content-type");
         res.setContentType(contentType != null ? contentType : "application/json");
-        try (InputStream in = upstream.body()) {
-            if (ctx.stream()) streamPassthroughEvents(ctx, upstreamProtocol, in, res.getOutputStream());
-            else writeBody(res.getOutputStream(), readUsage(ctx, upstreamProtocol, readAll(in)));
+    }
+
+    /** 同协议 SSE 门控转发：在确认非空且未命中拒答前先缓冲帧，一旦通过门控立刻切换为实时逐行透传。 */
+    private void streamPassthroughWithGate(RelayContext ctx, ProtocolAdapter upstreamProtocol,
+                                           UpstreamResponse upstream, InputStream in,
+                                           FallbackPolicy.FallbackTriggers triggers,
+                                           Runnable onBeforeCommit) throws IOException {
+        ResponseQualityInspector.StreamQualityGate gate = new ResponseQualityInspector.StreamQualityGate(triggers);
+        BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        List<String> bufferedLines = new ArrayList<>();
+        List<String> bufferedUsageJson = new ArrayList<>();
+        OutputStream out = null;
+
+        String line;
+        while ((line = readLine(reader)) != null) {
+            if (!gate.released()) {
+                bufferedLines.add(line);
+                if (line.startsWith("data:")) {
+                    String data = line.substring(5).trim();
+                    if (!data.isEmpty() && !"[DONE]".equals(data)) {
+                        if (data.contains("\"usage")) {
+                            bufferedUsageJson.add(data);
+                        }
+                        try {
+                            JsonNode node = json.readTree(data);
+                            gate.onSignal(ResponseQualityInspector.inspectRawStreamEvent(node));
+                        } catch (JacksonException ignored) {
+                            // 非 JSON 注释或心跳帧忽略
+                        }
+                    }
+                }
+                if (gate.released()) {
+                    if (onBeforeCommit != null) onBeforeCommit.run();
+                    commitPassthroughHeaders(ctx.response(), upstream);
+                    for (String usageJson : bufferedUsageJson) {
+                        readUsage(ctx, upstreamProtocol, usageJson);
+                    }
+                    bufferedUsageJson.clear();
+                    out = ctx.response().getOutputStream();
+                    flushBufferedPassthroughLines(ctx, out, bufferedLines);
+                    bufferedLines.clear();
+                }
+                continue;
+            }
+
+            if (!line.isEmpty()) ctx.firstByte();
+            if (line.startsWith("data:") && line.contains("\"usage")) {
+                readUsage(ctx, upstreamProtocol, line.substring(5));
+            }
+            write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
+        }
+
+        if (!gate.released()) {
+            gate.onStreamEnd();
+            if (onBeforeCommit != null) onBeforeCommit.run();
+            commitPassthroughHeaders(ctx.response(), upstream);
+            for (String usageJson : bufferedUsageJson) {
+                readUsage(ctx, upstreamProtocol, usageJson);
+            }
+            out = ctx.response().getOutputStream();
+            flushBufferedPassthroughLines(ctx, out, bufferedLines);
+        }
+        if (out != null) {
+            write(out, new byte[0], true);
+        }
+    }
+
+    private static void flushBufferedPassthroughLines(RelayContext ctx, OutputStream out, List<String> lines)
+            throws ClientDisconnectedException {
+        for (String buffered : lines) {
+            if (!buffered.isEmpty()) ctx.firstByte();
+            write(out, (buffered + "\n").getBytes(StandardCharsets.UTF_8), buffered.isEmpty());
         }
     }
 
@@ -75,20 +187,93 @@ public class ResponseStreamer {
     public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
                               String externalModel, String fallbackHeaderModel)
             throws SdkInvocationException, IOException {
+        streamFromSdk(ctx, sdk, channel, request, externalModel, fallbackHeaderModel, null, false);
+    }
+
+    /**
+     * 通过厂商官方 SDK 发起流式调用并支持可选的首段内容质量门控（空响应/拒答降级）。
+     * 当门控拒绝时，响应头尚未提交且不会污染 {@code ctx.usage()}。
+     */
+    public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
+                              String externalModel, String fallbackHeaderModel,
+                              FallbackPolicy.FallbackTriggers triggers, boolean allowContentFallback)
+            throws SdkInvocationException, IOException {
         HttpServletResponse res = ctx.response();
         StreamEncoder encoder = ctx.protocol().newStreamEncoder(externalModel);
         AtomicBoolean headersCommitted = new AtomicBoolean(false);
+        boolean inspect = allowContentFallback && triggers != null && triggers.needsResponseInspection();
+
+        if (!inspect) {
+            try {
+                sdk.stream(channel, request, ctx.request(), event -> {
+                    if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
+                        usage.applyTo(ctx.usage());
+                    }
+                    List<String> frames = encoder.encode(event);
+                    writeSseFrames(ctx, res, headersCommitted, frames, fallbackHeaderModel);
+                });
+                writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
+            } catch (SdkInvocationException e) {
+                if (headersCommitted.get()) {
+                    throw new UpstreamStreamException(new IOException(e));
+                }
+                throw e;
+            }
+            return;
+        }
+
+        ResponseQualityInspector.StreamQualityGate gate = new ResponseQualityInspector.StreamQualityGate(triggers);
+        List<String> bufferedFrames = new ArrayList<>();
+        List<CanonicalUsage> bufferedUsages = new ArrayList<>();
+        AtomicReference<ResponseFallbackTriggeredException> triggeredRef = new AtomicReference<>();
 
         try {
             sdk.stream(channel, request, ctx.request(), event -> {
+                if (!gate.released()) {
+                    if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
+                        bufferedUsages.add(usage);
+                    }
+                    try {
+                        gate.onCanonicalEvent(event);
+                    } catch (ResponseFallbackTriggeredException ex) {
+                        triggeredRef.set(ex);
+                        throw ex;
+                    }
+                    List<String> frames = encoder.encode(event);
+                    if (frames != null) bufferedFrames.addAll(frames);
+                    if (gate.released()) {
+                        for (CanonicalUsage u : bufferedUsages) u.applyTo(ctx.usage());
+                        bufferedUsages.clear();
+                        writeSseFrames(ctx, res, headersCommitted, bufferedFrames, fallbackHeaderModel);
+                        bufferedFrames.clear();
+                    }
+                    return;
+                }
+
                 if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
                     usage.applyTo(ctx.usage());
                 }
                 List<String> frames = encoder.encode(event);
                 writeSseFrames(ctx, res, headersCommitted, frames, fallbackHeaderModel);
             });
-            writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
+
+            if (!gate.released()) {
+                gate.onStreamEnd();
+                for (CanonicalUsage u : bufferedUsages) u.applyTo(ctx.usage());
+                bufferedUsages.clear();
+                List<String> finishFrames = encoder.finish();
+                if (finishFrames != null) bufferedFrames.addAll(finishFrames);
+                writeSseFrames(ctx, res, headersCommitted, bufferedFrames, fallbackHeaderModel);
+                bufferedFrames.clear();
+            } else {
+                writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
+            }
+        } catch (ResponseFallbackTriggeredException e) {
+            throw e;
         } catch (SdkInvocationException e) {
+            if (triggeredRef.get() != null) {
+                throw triggeredRef.get();
+            }
             if (headersCommitted.get()) {
                 throw new UpstreamStreamException(new IOException(e));
             }

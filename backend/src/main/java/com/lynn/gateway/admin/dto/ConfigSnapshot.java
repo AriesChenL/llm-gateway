@@ -1,5 +1,7 @@
 package com.lynn.gateway.admin.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.PricingRules;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -22,6 +24,7 @@ public record ConfigSnapshot(
 ) {
     public static final int CURRENT_VERSION = 1;
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record ModelEntry(
             String name,
             BigDecimal inputPrice,
@@ -30,7 +33,31 @@ public record ConfigSnapshot(
             BigDecimal cacheWritePrice,
             PricingRules pricingRules,
             List<String> aliases,
-            List<String> fallbackModels
+            List<String> fallbackModels,
+            FallbackPolicyEntry fallbackPolicy
+    ) {
+        public ModelEntry(String name, BigDecimal inputPrice, BigDecimal outputPrice,
+                          BigDecimal cacheReadPrice, BigDecimal cacheWritePrice,
+                          PricingRules pricingRules, List<String> aliases, List<String> fallbackModels) {
+            this(name, inputPrice, outputPrice, cacheReadPrice, cacheWritePrice,
+                    pricingRules, aliases, fallbackModels, null);
+        }
+    }
+
+    /** 跨环境可移植的自定义降级路径快照（用 channelName 代替环境相关的数字 channelId）。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record FallbackPolicyEntry(
+            boolean enabled,
+            FallbackPolicy.FallbackTriggers defaultTriggers,
+            List<FallbackStepEntry> steps
+    ) {}
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record FallbackStepEntry(
+            String model,
+            String channelName,
+            boolean ignoreBreaker,
+            FallbackPolicy.FallbackTriggers triggers
     ) {}
 
     public record BreakerRuleEntry(

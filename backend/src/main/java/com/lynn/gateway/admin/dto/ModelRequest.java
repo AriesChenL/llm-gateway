@@ -1,5 +1,6 @@
 package com.lynn.gateway.admin.dto;
 
+import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.domain.PricingRules;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -14,7 +15,8 @@ import java.util.List;
  *
  * @param pricingRules   可选进阶定价规则（上下文长度阶梯、分时峰谷）
  * @param aliases        客户端别名，调用方用别名请求时按这个模型处理
- * @param fallbackModels 可选跨模型降级链（按顺序尝试的对外模型名，当前模型所有渠道不可用或失败时依次降级）
+ * @param fallbackModels 可选跨模型降级链（按顺序尝试的对外模型名，未启用自定义降级路径时生效）
+ * @param fallbackPolicy 可选自定义降级路径策略（支持混合节点与空响应/拒答/错误过滤条件）
  */
 public record ModelRequest(
         @NotBlank String name,
@@ -24,11 +26,18 @@ public record ModelRequest(
         @PositiveOrZero BigDecimal cacheWritePrice,
         PricingRules pricingRules,
         List<String> aliases,
-        List<String> fallbackModels) {
+        List<String> fallbackModels,
+        FallbackPolicy fallbackPolicy) {
 
     public ModelRequest(String name, BigDecimal inputPrice, BigDecimal outputPrice,
                         BigDecimal cacheReadPrice, BigDecimal cacheWritePrice,
                         PricingRules pricingRules, List<String> aliases) {
-        this(name, inputPrice, outputPrice, cacheReadPrice, cacheWritePrice, pricingRules, aliases, null);
+        this(name, inputPrice, outputPrice, cacheReadPrice, cacheWritePrice, pricingRules, aliases, null, null);
+    }
+
+    public ModelRequest(String name, BigDecimal inputPrice, BigDecimal outputPrice,
+                        BigDecimal cacheReadPrice, BigDecimal cacheWritePrice,
+                        PricingRules pricingRules, List<String> aliases, List<String> fallbackModels) {
+        this(name, inputPrice, outputPrice, cacheReadPrice, cacheWritePrice, pricingRules, aliases, fallbackModels, null);
     }
 }

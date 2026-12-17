@@ -6,6 +6,7 @@ import LogsView from './views/LogsView.vue'
 import PlaygroundView from './views/PlaygroundView.vue'
 import ChannelsView from './views/ChannelsView.vue'
 import ModelsView from './views/ModelsView.vue'
+import FallbacksView from './views/FallbacksView.vue'
 import BreakerView from './views/BreakerView.vue'
 import KeysView from './views/KeysView.vue'
 import UsersView from './views/UsersView.vue'
@@ -35,6 +36,7 @@ const router = createRouter({
     { path: '/ops', component: OpsView, meta: { title: '审计与备份', subtitle: '追溯后台全部变更记录，支持脱敏配置快照导出、预检与安全导入' } },
     { path: '/channels', component: ChannelsView, meta: { title: '渠道', subtitle: '上游账号、模型映射、路由优先级和熔断状态' } },
     { path: '/models', component: ModelsView, meta: { title: '模型', subtitle: '对外统一的模型名、别名、价格，以及各渠道上游的叫法' } },
+    { path: '/fallbacks', component: FallbacksView, meta: { title: '降级路径', subtitle: '为模型编排跨模型、跨渠道自定义降级路径，支持空响应与拒答兜底' } },
     { path: '/matrix', component: MatrixView, meta: { title: '容灾矩阵', subtitle: '一览所有模型 × 渠道的实时覆盖度、P90 延迟、熔断状态与单点风险' } },
     { path: '/breaker', component: BreakerView, meta: { title: '熔断策略', subtitle: '渠道出错时什么情况下暂停使用、暂停多久，保存后立即生效' } },
     { path: '/keys', component: KeysView, meta: { title: 'API Key', subtitle: '所有密钥的用户、上限、最近使用和近 24 小时用量' } },
