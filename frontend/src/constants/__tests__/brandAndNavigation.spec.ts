@@ -6,6 +6,7 @@ import {
   PhGitBranch,
   PhGridFour,
   PhStack,
+  PhTerminalWindow,
   PhTreeStructure,
 } from '@phosphor-icons/vue'
 import { APP_FULL_TITLE, APP_NAME, APP_SUBTITLE, formatPageTitle } from '../brand'
@@ -31,11 +32,11 @@ describe('brand constants & page title formatting', () => {
 })
 
 describe('navigation single source of truth', () => {
-  it('defines 3 groups and 14 unique routes with consistent icons', () => {
+  it('defines 3 groups and 15 unique routes with consistent icons', () => {
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(['观测', '路由', '访问'])
-    expect(NAV_ITEMS).toHaveLength(14)
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(14)
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(14)
+    expect(NAV_ITEMS).toHaveLength(15)
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(15)
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(15)
 
     const byPath = Object.fromEntries(NAV_ITEMS.map((item) => [item.path, item]))
     expect(byPath['/sessions']?.icon).toBe(PhChatsCircle)
@@ -46,5 +47,6 @@ describe('navigation single source of truth', () => {
     expect(byPath['/models']?.icon).toBe(PhStack)
     expect(byPath['/fallbacks']?.icon).toBe(PhGitBranch)
     expect(byPath['/matrix']?.icon).toBe(PhGridFour)
+    expect(byPath['/tokens']?.icon).toBe(PhTerminalWindow)
   })
 })

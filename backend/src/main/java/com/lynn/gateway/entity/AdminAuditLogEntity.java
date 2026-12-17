@@ -45,10 +45,19 @@ public class AdminAuditLogEntity {
     @Column(name = "actor_ip")
     private String actorIp;
 
+    @Column(name = "actor_name")
+    private String actorName;
+
     protected AdminAuditLogEntity() {}
 
     public AdminAuditLogEntity(String action, String resourceType, String resourceId,
                                String summary, String beforeState, String afterState, String actorIp) {
+        this(action, resourceType, resourceId, summary, beforeState, afterState, actorIp, null);
+    }
+
+    public AdminAuditLogEntity(String action, String resourceType, String resourceId,
+                               String summary, String beforeState, String afterState,
+                               String actorIp, String actorName) {
         this.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
         this.action = action;
         this.resourceType = resourceType;
@@ -57,6 +66,7 @@ public class AdminAuditLogEntity {
         this.beforeState = beforeState;
         this.afterState = afterState;
         this.actorIp = actorIp;
+        this.actorName = actorName;
     }
 
     public Long getId() { return id; }
@@ -68,4 +78,5 @@ public class AdminAuditLogEntity {
     public String getBeforeState() { return beforeState; }
     public String getAfterState() { return afterState; }
     public String getActorIp() { return actorIp; }
+    public String getActorName() { return actorName; }
 }

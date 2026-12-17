@@ -1,0 +1,28 @@
+{
+  "name": "llm-gateway-cli",
+  "version": "0.1.0",
+  "description": "Agent-friendly CLI (llmgw) for managing LLM Gateway keys, routing, fallback paths, channels, traces, and ReAct sessions.",
+  "type": "module",
+  "bin": {
+    "llmgw": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "SKILL.md",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && chmod +x dist/index.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest",
+    "test:run": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}

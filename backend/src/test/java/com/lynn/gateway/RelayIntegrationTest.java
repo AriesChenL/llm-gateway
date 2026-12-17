@@ -2237,4 +2237,76 @@ class RelayIntegrationTest {
         assertThat(oaiBakSent.at("/messages/0").has("thought_signature")).isFalse();
         assertThat(oaiBakSent.at("/messages/0").has("reasoning_content")).isFalse();
     }
+
+    @Test
+    void scopedAdminAccessTokensEnforceScopesRecordAuditActorAndSupportRevocation() throws Exception {
+        // 1. 主令牌签发只读令牌（read）和发 Key 令牌（keys）
+        HttpResponse<String> createReadRes = admin("POST", "/admin/tokens", """
+                {"name":"observer-agent","scopes":["read"]}""");
+        assertThat(createReadRes.statusCode()).isEqualTo(201);
+        JsonNode readNode = json.readTree(createReadRes.body());
+        String readToken = readNode.path("token").asString();
+        long readTokenId = readNode.path("id").asLong();
+        assertThat(readToken).startsWith("agw_adm_");
+
+        HttpResponse<String> createKeysRes = admin("POST", "/admin/tokens", """
+                {"name":"provision-agent","scopes":["keys"]}""");
+        assertThat(createKeysRes.statusCode()).isEqualTo(201);
+        JsonNode keysNode = json.readTree(createKeysRes.body());
+        String keysToken = keysNode.path("token").asString();
+        long keysTokenId = keysNode.path("id").asLong();
+
+        // 2. whoami 返回令牌主体与权限
+        HttpResponse<String> whoamiRes = adminWithToken(keysToken, "GET", "/admin/auth/whoami", null);
+        assertThat(whoamiRes.statusCode()).isEqualTo(200);
+        JsonNode who = json.readTree(whoamiRes.body());
+        assertThat(who.path("master").asBoolean()).isFalse();
+        assertThat(who.path("name").asString()).isEqualTo("provision-agent");
+        assertThat(who.path("scopes").toString()).contains("keys");
+
+        // 3. 只读令牌可读日志与模型，但不能创建用户或查看令牌列表（403 insufficient_scope）
+        assertThat(adminWithToken(readToken, "GET", "/admin/models", null).statusCode()).isEqualTo(200);
+        HttpResponse<String> readBlocked = adminWithToken(readToken, "POST", "/admin/users", "{\"name\":\"blocked\"}");
+        assertThat(readBlocked.statusCode()).isEqualTo(403);
+        assertThat(json.readTree(readBlocked.body()).path("error").asString()).isEqualTo("insufficient_scope");
+        assertThat(adminWithToken(readToken, "GET", "/admin/tokens", null).statusCode()).isEqualTo(403);
+
+        // 4. keys 令牌可以替用户签发业务 API Key，但不能改模型路由，也不能管理令牌
+        HttpResponse<String> issuedKeyRes = adminWithToken(keysToken, "POST", "/admin/users/" + userId + "/keys",
+                "{\"name\":\"cli-provisioned\"}");
+        assertThat(issuedKeyRes.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(issuedKeyRes.body()).path("key").asString()).startsWith("sk-");
+        assertThat(adminWithToken(keysToken, "PUT", "/admin/models/fallback-policy",
+                "{\"model\":\"gpt-x\",\"fallbackPolicy\":null}").statusCode()).isEqualTo(403);
+        assertThat(adminWithToken(keysToken, "GET", "/admin/tokens", null).statusCode()).isEqualTo(403);
+
+        // 5. 审计日志记录真实操作主体 cli:provision-agent（且不包含明文管理令牌）
+        HttpResponse<String> auditRes = admin("GET", "/admin/ops/audit-logs?resourceType=api_key&size=10", null);
+        assertThat(auditRes.statusCode()).isEqualTo(200);
+        assertThat(auditRes.body()).doesNotContain(keysToken).doesNotContain(readToken);
+        JsonNode firstKeyAudit = json.readTree(auditRes.body()).at("/items/0");
+        assertThat(firstKeyAudit.path("actorName").asString()).isEqualTo("cli:provision-agent");
+
+        // 6. 停用与吊销后立即失效（401）
+        HttpResponse<String> disableRes = admin("PUT", "/admin/tokens/" + readTokenId, """
+                {"name":"observer-agent","scopes":["read"],"enabled":false}""");
+        assertThat(disableRes.statusCode()).isEqualTo(200);
+        assertThat(adminWithToken(readToken, "GET", "/admin/models", null).statusCode()).isEqualTo(401);
+
+        assertThat(admin("DELETE", "/admin/tokens/" + keysTokenId, null).statusCode()).isEqualTo(200);
+        assertThat(adminWithToken(keysToken, "GET", "/admin/auth/whoami", null).statusCode()).isEqualTo(401);
+    }
+
+    private HttpResponse<String> adminWithToken(String bearerToken, String method, String path, String body)
+            throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .header("Authorization", "Bearer " + bearerToken);
+        if (body != null) {
+            b.header("Content-Type", "application/json")
+                    .method(method, HttpRequest.BodyPublishers.ofString(body));
+        } else {
+            b.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
 }

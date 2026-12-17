@@ -4,6 +4,8 @@ import com.lynn.gateway.admin.dto.AuditLogPage;
 import com.lynn.gateway.admin.dto.AuditLogView;
 import com.lynn.gateway.entity.AdminAuditLogEntity;
 import com.lynn.gateway.repository.AdminAuditLogRepository;
+import com.lynn.gateway.security.AdminAuthInterceptor;
+import com.lynn.gateway.security.AdminPrincipal;
 import com.lynn.gateway.upstream.ProxyConfig;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,7 +45,7 @@ public class AdminAuditService {
 
     private static final Set<String> SECRET_KEYS = Set.of(
             "apikey", "api_key", "secret", "key", "keyhash", "key_hash",
-            "token", "password", "passwd", "authorization", "signingsecret");
+            "token", "tokenhash", "token_hash", "password", "passwd", "authorization", "signingsecret");
     private static final int MAX_PAGE_SIZE = 100;
 
     private final AdminAuditLogRepository repo;
@@ -73,7 +75,8 @@ public class AdminAuditService {
                 summary,
                 beforeJson,
                 afterJson,
-                resolveClientIp()));
+                resolveClientIp(),
+                resolveActorName()));
     }
 
     @Transactional(readOnly = true)
@@ -101,6 +104,7 @@ public class AdminAuditService {
                 ps.add(cb.or(
                         cb.like(cb.lower(root.get("summary")), like),
                         cb.like(cb.lower(cb.coalesce(root.get("resourceId"), "")), like),
+                        cb.like(cb.lower(cb.coalesce(root.get("actorName"), "")), like),
                         cb.like(cb.lower(root.get("action")), like)));
             }
             return cb.and(ps.toArray(Predicate[]::new));
@@ -121,7 +125,8 @@ public class AdminAuditService {
                 e.getSummary(),
                 parseJson(e.getBeforeState(), json),
                 parseJson(e.getAfterState(), json),
-                e.getActorIp());
+                e.getActorIp(),
+                e.getActorName());
     }
 
     private static JsonNode parseJson(String raw, JsonMapper json) {
@@ -177,5 +182,12 @@ public class AdminAuditService {
             return (comma > 0 ? xff.substring(0, comma) : xff).trim();
         }
         return req.getRemoteAddr();
+    }
+
+    private static String resolveActorName() {
+        var attrs = RequestContextHolder.getRequestAttributes();
+        if (!(attrs instanceof ServletRequestAttributes sra)) return null;
+        Object attr = sra.getRequest().getAttribute(AdminAuthInterceptor.PRINCIPAL_ATTR);
+        return attr instanceof AdminPrincipal p ? p.actorLabel() : null;
     }
 }

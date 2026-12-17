@@ -41,3 +41,21 @@ jobs:
         run: npm run test:run
       - name: Type-check and build
         run: npm run build
+
+  cli:
+    name: CLI Test & Build (Node 24)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: cli/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Type-check, test, and build
+        run: npm run typecheck && npm run test:run && npm run build

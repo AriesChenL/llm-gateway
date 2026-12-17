@@ -10,6 +10,7 @@ import ModelsView from './views/ModelsView.vue'
 import FallbacksView from './views/FallbacksView.vue'
 import BreakerView from './views/BreakerView.vue'
 import KeysView from './views/KeysView.vue'
+import AdminTokensView from './views/AdminTokensView.vue'
 import UsersView from './views/UsersView.vue'
 import AlertsView from './views/AlertsView.vue'
 import MatrixView from './views/MatrixView.vue'
@@ -42,6 +43,7 @@ const router = createRouter({
     { path: '/matrix', component: MatrixView, meta: { title: '容灾矩阵', subtitle: '一览所有模型 × 渠道的实时覆盖度、P90 延迟、熔断状态与单点风险' } },
     { path: '/breaker', component: BreakerView, meta: { title: '熔断策略', subtitle: '渠道出错时什么情况下暂停使用、暂停多久，保存后立即生效' } },
     { path: '/keys', component: KeysView, meta: { title: 'API Key', subtitle: '所有密钥的用户、上限、最近使用和近 24 小时用量' } },
+    { path: '/tokens', component: AdminTokensView, meta: { title: 'Agent 令牌', subtitle: '给外部 Agent 与 llmgw CLI 签发按权限隔离、可随时吊销的管理访问令牌' } },
     { path: '/users', component: UsersView, meta: { title: '用户', subtitle: '余额、倍率和充值' } },
     { path: '/guide', component: GuideView, meta: { title: '接入指南', subtitle: '使用任意标准协议接入网关，一份 Key 透明调用全部上游模型' } },
   ],

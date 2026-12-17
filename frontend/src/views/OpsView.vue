@@ -35,6 +35,7 @@ const RESOURCE_OPTIONS = [
   { value: 'model', label: '模型' },
   { value: 'user', label: '用户与余额' },
   { value: 'api_key', label: 'API Key' },
+  { value: 'admin_token', label: 'Agent 令牌' },
   { value: 'breaker', label: '熔断策略' },
   { value: 'alert_webhook', label: '告警通道' },
   { value: 'trace_retention', label: 'Trace 留存' },
@@ -270,9 +271,13 @@ async function applyImport() {
               <span class="summary-text">{{ row.summary }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="来源 IP" width="136">
+          <el-table-column label="操作者 / IP" width="168">
             <template #default="{ row }: { row: AuditLogView }">
-              <span class="mono muted-sm">{{ row.actorIp || '-' }}</span>
+              <div class="actor-cell">
+                <span v-if="row.actorName && row.actorName !== 'master'" class="actor-cli mono">{{ row.actorName }}</span>
+                <span v-else class="muted-sm">管理员</span>
+                <span class="mono muted-sm">{{ row.actorIp || '-' }}</span>
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="108" align="right" header-align="right" fixed="right">
@@ -381,6 +386,7 @@ async function applyImport() {
             <div><span class="k">动作</span><code class="mono">{{ detailItem.action }}</code></div>
             <div><span class="k">资源</span><span>{{ RESOURCE_LABEL[detailItem.resourceType] ?? detailItem.resourceType }} #{{ detailItem.resourceId || '-' }}</span></div>
             <div><span class="k">时间</span><span class="num">{{ fmtTime(detailItem.createdAt) }}</span></div>
+            <div><span class="k">操作者</span><span class="mono">{{ detailItem.actorName || 'master' }}</span></div>
             <div><span class="k">来源 IP</span><span class="mono">{{ detailItem.actorIp || '-' }}</span></div>
           </div>
         </div>
@@ -451,6 +457,20 @@ async function applyImport() {
 .summary-text {
   font-size: 13px;
   color: var(--text-primary);
+}
+.actor-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.actor-cli {
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r-xs);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
 }
 .pager-bar {
   display: flex;

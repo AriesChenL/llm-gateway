@@ -12,6 +12,7 @@ import {
   PhListMagnifyingGlass,
   PhShieldWarning,
   PhStack,
+  PhTerminalWindow,
   PhTreeStructure,
   PhUsers,
 } from '@phosphor-icons/vue'
@@ -60,6 +61,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     label: '访问',
     items: [
       { id: 'keys', path: '/keys', label: 'API Key', icon: PhKey, keywords: 'keys api key 密钥' },
+      { id: 'tokens', path: '/tokens', label: 'Agent 令牌', icon: PhTerminalWindow, keywords: 'cli agent token admin scope llmgw 令牌 运维 授权' },
       { id: 'users', path: '/users', label: '用户', icon: PhUsers, keywords: 'users 用户 充值' },
       { id: 'guide', path: '/guide', label: '接入指南', icon: PhBookOpenText, keywords: 'guide docs sdk curl claude codex cursor 接入 指南 文档 示例' },
     ],

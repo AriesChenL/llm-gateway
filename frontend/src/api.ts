@@ -664,6 +664,7 @@ export interface AuditLogView {
   beforeState: unknown
   afterState: unknown
   actorIp: string | null
+  actorName?: string | null
 }
 
 export interface AuditLogPage {
@@ -792,5 +793,36 @@ export interface SessionPage {
   total: number
   page: number
   size: number
+}
+
+/* ---------- Agent / CLI 管理访问令牌 ---------- */
+
+export type AdminScope = 'read' | 'keys' | 'routing' | 'admin'
+
+export interface AdminTokenView {
+  id: number
+  name: string
+  tokenPrefix: string
+  scopes: AdminScope[]
+  enabled: boolean
+  expiresAt: string | null
+  lastUsedAt: string | null
+  createdAt: string
+}
+
+export interface AdminTokenUpsert {
+  name: string
+  scopes: AdminScope[]
+  enabled?: boolean
+  expiresAt?: string | null
+}
+
+export interface CreatedAdminToken {
+  id: number
+  token: string
+  tokenPrefix: string
+  name: string
+  scopes: AdminScope[]
+  expiresAt: string | null
 }
 

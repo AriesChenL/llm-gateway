@@ -1,5 +1,6 @@
 package com.lynn.gateway.cluster;
 
+import com.lynn.gateway.admin.AdminTokenService;
 import com.lynn.gateway.alert.AlertDispatcher;
 import com.lynn.gateway.billing.AccountCache;
 import com.lynn.gateway.breaker.StoredBreakerSettings;
@@ -67,14 +68,15 @@ public class GatewayRedisConfiguration {
             StoredBreakerSettings breakerSettings,
             AlertDispatcher alertDispatcher,
             AccountCache accountCache,
-            StoredTraceHeaderSettings traceHeaderSettings) {
+            StoredTraceHeaderSettings traceHeaderSettings,
+            AdminTokenService adminTokenService) {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         container.setConnectionFactory(factory);
         container.addMessageListener(
                 (Message message, byte[] _) -> handleClusterMessage(
                         new String(message.getBody(), StandardCharsets.UTF_8),
                         broadcaster.instanceId(), catalog, breakerSettings, alertDispatcher, accountCache,
-                        traceHeaderSettings),
+                        traceHeaderSettings, adminTokenService),
                 ChannelTopic.of(broadcaster.channel()));
         return container;
     }
@@ -96,13 +98,14 @@ public class GatewayRedisConfiguration {
     static void handleClusterMessage(String payload, String selfInstanceId,
                                      RelayCatalog catalog, StoredBreakerSettings breakerSettings,
                                      AlertDispatcher alertDispatcher, AccountCache accountCache) {
-        handleClusterMessage(payload, selfInstanceId, catalog, breakerSettings, alertDispatcher, accountCache, null);
+        handleClusterMessage(payload, selfInstanceId, catalog, breakerSettings, alertDispatcher, accountCache, null, null);
     }
 
     static void handleClusterMessage(String payload, String selfInstanceId,
                                      RelayCatalog catalog, StoredBreakerSettings breakerSettings,
                                      AlertDispatcher alertDispatcher, AccountCache accountCache,
-                                     StoredTraceHeaderSettings traceHeaderSettings) {
+                                     StoredTraceHeaderSettings traceHeaderSettings,
+                                     AdminTokenService adminTokenService) {
         int sep = payload.indexOf('|');
         if (sep <= 0 || sep >= payload.length() - 1) return;
         String sender = payload.substring(0, sep);
@@ -130,6 +133,11 @@ public class GatewayRedisConfiguration {
                 if (traceHeaderSettings != null) {
                     traceHeaderSettings.reload();
                     log.debug("reloaded trace header settings from cluster event");
+                }
+            } else if (event == ClusterEvent.ADMIN_TOKENS) {
+                if (adminTokenService != null) {
+                    adminTokenService.evictAllLocal();
+                    log.debug("evicted local admin token cache from cluster event");
                 }
             } else {
                 event.catalogPart().ifPresent(part -> {
