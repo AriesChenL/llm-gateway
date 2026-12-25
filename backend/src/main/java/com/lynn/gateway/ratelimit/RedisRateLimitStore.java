@@ -1,15 +1,13 @@
 package com.lynn.gateway.ratelimit;
 
 import com.lynn.gateway.cluster.RedisEnabledCondition;
+import com.lynn.gateway.cluster.RedisFailover;
 import com.lynn.gateway.cluster.RedisProperties;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -24,7 +22,6 @@ import org.springframework.stereotype.Component;
 @Primary
 @Conditional(RedisEnabledCondition.class)
 public class RedisRateLimitStore implements RateLimitStore {
-    private static final Logger log = LoggerFactory.getLogger(RedisRateLimitStore.class);
     private static final long WINDOW_MS = Duration.ofMinutes(1).toMillis();
 
     private static final DefaultRedisScript<Long> ACQUIRE_SCRIPT = new DefaultRedisScript<>("""
@@ -86,17 +83,19 @@ public class RedisRateLimitStore implements RateLimitStore {
 
     private final StringRedisTemplate redis;
     private final RedisProperties props;
+    private final RedisFailover failover;
     private final LocalRateLimitStore fallback = new LocalRateLimitStore();
 
-    public RedisRateLimitStore(StringRedisTemplate redis, RedisProperties props) {
+    public RedisRateLimitStore(StringRedisTemplate redis, RedisProperties props, RedisFailover failover) {
         this.redis = redis;
         this.props = props;
+        this.failover = failover;
     }
 
     @Override
     public Optional<Duration> tryAcquire(long keyId, Integer rpmLimit) {
         String key = props.key("rl:" + keyId);
-        try {
+        return failover.call("rate limit", () -> {
             if (rpmLimit == null) {
                 redis.delete(key);
                 return Optional.empty();
@@ -105,17 +104,13 @@ public class RedisRateLimitStore implements RateLimitStore {
                     Integer.toString(rpmLimit), Long.toString(WINDOW_MS));
             if (waitMs <= 0) return Optional.empty();
             return Optional.of(Duration.ofMillis(waitMs));
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis rate limit failed for key {}, falling back to local limiter: {}", keyId, e.getMessage());
-            return fallback.tryAcquire(keyId, rpmLimit);
-        }
+        }, () -> fallback.tryAcquire(keyId, rpmLimit));
     }
 
     @Override
     public Optional<Duration> checkTpm(long keyId, Integer tpmLimit) {
         String key = props.key("tpm:" + keyId);
-        try {
+        return failover.call("tpm check", () -> {
             if (tpmLimit == null) {
                 redis.delete(key);
                 return Optional.empty();
@@ -123,24 +118,16 @@ public class RedisRateLimitStore implements RateLimitStore {
             long waitMs = redis.execute(CHECK_TPM_SCRIPT, List.of(key), Integer.toString(tpmLimit));
             if (waitMs <= 0) return Optional.empty();
             return Optional.of(Duration.ofMillis(waitMs));
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis tpm check failed for key {}, falling back to local limiter: {}", keyId, e.getMessage());
-            return fallback.checkTpm(keyId, tpmLimit);
-        }
+        }, () -> fallback.checkTpm(keyId, tpmLimit));
     }
 
     @Override
     public void recordTokens(long keyId, Integer tpmLimit, long tokens) {
         if (tpmLimit == null || tokens <= 0) return;
         String key = props.key("tpm:" + keyId);
-        try {
+        failover.run("tpm record", () -> {
             redis.execute(RECORD_TPM_SCRIPT, List.of(key),
                     Integer.toString(tpmLimit), Long.toString(tokens), Long.toString(WINDOW_MS));
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis tpm record failed for key {}, falling back to local limiter: {}", keyId, e.getMessage());
-            fallback.recordTokens(keyId, tpmLimit, tokens);
-        }
+        }, () -> fallback.recordTokens(keyId, tpmLimit, tokens));
     }
 }

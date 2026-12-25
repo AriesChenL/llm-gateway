@@ -64,7 +64,16 @@ public class ChannelHealth {
      * 否则半开状态的试探名额会被占住。
      */
     public boolean tryAcquire(long channelId) {
-        return backend.tryAcquire(channelId, settings.current().errorRate());
+        return backend.acquire(channelId, settings.current().errorRate()) != ChannelHealthBackend.Admission.REJECTED;
+    }
+
+    /** 申请调用名额；渠道熔断中返回 empty。 */
+    public Optional<ChannelPermit> permit(long channelId) {
+        return switch (backend.acquire(channelId, settings.current().errorRate())) {
+            case REJECTED -> Optional.empty();
+            case ALLOWED -> Optional.of(new ChannelPermit(this, channelId, false));
+            case PROBE -> Optional.of(new ChannelPermit(this, channelId, true));
+        };
     }
 
     /** 调用没有真正完成（比如调用方中途断开），不计入统计，归还名额。 */
@@ -76,9 +85,13 @@ public class ChannelHealth {
      * 记录一次调用结果，并让所有规则判断是否需要熔断；状态发生熔断或恢复切换时异步触发告警通知。
      */
     public Optional<Trip> record(CallOutcome outcome) {
+        return record(outcome, true);
+    }
+
+    Optional<Trip> record(CallOutcome outcome, boolean probe) {
         BreakerSettings.ErrorRate errCfg = settings.current().errorRate();
         String beforeState = backend.status(outcome.channelId(), errCfg).state();
-        Optional<Trip> trip = backend.record(outcome, errCfg, rules, properties.historySize());
+        Optional<Trip> trip = backend.record(outcome, probe, errCfg, rules, properties.historySize());
         ChannelHealthStatus after = backend.status(outcome.channelId(), errCfg);
 
         if (trip.isPresent() || (!"OPEN".equals(beforeState) && "OPEN".equals(after.state()))) {

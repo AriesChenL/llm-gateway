@@ -1,6 +1,5 @@
 package com.lynn.gateway.relay;
 
-import com.lynn.gateway.billing.BillingService;
 import com.lynn.gateway.billing.Quote;
 import com.lynn.gateway.billing.TokenEstimator;
 import com.lynn.gateway.domain.ApiKey;
@@ -55,7 +54,7 @@ public class RelayContext {
     private String sessionId;
     private Map<String, String> customHeaders;
     private String responsePreview;
-    private BillingService.Hold hold;
+    private final List<Runnable> finishers = new ArrayList<>();
     private double deliveredTokens;
     private boolean usageEstimated;
 
@@ -139,8 +138,10 @@ public class RelayContext {
         this.stream = stream;
     }
 
-    public BillingService.Hold hold() { return hold; }
-    public void hold(BillingService.Hold hold) { this.hold = hold; }
+    /** 登记请求结束（无论成败）时要做的清理，如归还占用的额度。 */
+    public void onFinish(Runnable action) { finishers.add(action); }
+
+    public void finish() { finishers.forEach(Runnable::run); }
 
     public long estimatedInputTokens() { return Math.round(TokenEstimator.ofJson(body)); }
 

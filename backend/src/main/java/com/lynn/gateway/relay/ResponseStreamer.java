@@ -45,6 +45,8 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 public class ResponseStreamer {
     private static final int ERROR_SNIPPET = 2048;
+    /** 非流式响应体上限，防止异常上游把内存撑爆。 */
+    private static final int MAX_RESPONSE = 64 * 1024 * 1024;
 
     private final JsonMapper json;
     private final TraceProperties traceProperties;
@@ -59,11 +61,6 @@ public class ResponseStreamer {
         this(json, TraceProperties.defaults());
     }
 
-    /** 同协议直通转发成功的响应（流式或非流式）。 */
-    public void relay(RelayContext ctx, ProtocolAdapter upstreamProtocol, UpstreamResponse upstream) throws IOException {
-        relay(ctx, upstreamProtocol, upstream, ctx.model(), null, false, null);
-    }
-
     /**
      * 同协议直通转发成功的响应（流式或非流式）；当开启内容质量检测且后续仍有降级候选时，
      * 在响应头与上下文提交前检测空响应与模型拒答，命中则抛出 {@link ResponseFallbackTriggeredException}。
@@ -73,34 +70,44 @@ public class ResponseStreamer {
                       boolean allowContentFallback, Runnable onBeforeCommit) throws IOException {
         boolean inspect = allowContentFallback && triggers != null && triggers.needsResponseInspection();
         try (InputStream in = upstream.body()) {
-            if (!ctx.stream()) {
-                byte[] body = readAll(in);
-                if (inspect) {
-                    ResponseQualityInspector.InspectionResult result = ResponseQualityInspector.inspectRawJson(
-                            body, upstreamProtocol, candidateModel, triggers, json);
-                    if (result.rejected()) {
-                        throw new ResponseFallbackTriggeredException(result.fallbackReasonCode(), result.detail());
-                    }
+            if (ctx.stream() && isEventStream(upstream)) {
+                streamPassthrough(ctx, upstreamProtocol, upstream, in,
+                        inspect ? new ResponseQualityInspector.StreamQualityGate(triggers) : null, onBeforeCommit);
+                return;
+            }
+            byte[] body = readAll(in);
+            rejectErrorBody(body);
+            if (inspect) {
+                ResponseQualityInspector.InspectionResult result = ResponseQualityInspector.inspectRawJson(
+                        body, upstreamProtocol, candidateModel, triggers, json);
+                if (result.rejected()) {
+                    throw new ResponseFallbackTriggeredException(result.fallbackReasonCode(), result.detail());
                 }
-                if (onBeforeCommit != null) onBeforeCommit.run();
-                commitPassthroughHeaders(ctx.response(), upstream);
-                ctx.responsePreview(ResponsePreviewCapture.fromRawJson(
-                        body, upstreamProtocol, candidateModel, traceProperties, json));
-                readUsage(ctx, upstreamProtocol, body);
-                if (ctx.usage().output == 0) ctx.deliveredTokens(estimateOutput(body));
-                writeBody(ctx.response().getOutputStream(), body);
-                return;
             }
-
-            if (!inspect) {
-                if (onBeforeCommit != null) onBeforeCommit.run();
-                commitPassthroughHeaders(ctx.response(), upstream);
-                streamPassthroughEvents(ctx, upstreamProtocol, in, ctx.response().getOutputStream());
-                return;
-            }
-
-            streamPassthroughWithGate(ctx, upstreamProtocol, upstream, in, triggers, onBeforeCommit);
+            onBeforeCommit.run();
+            commitPassthroughHeaders(ctx.response(), upstream);
+            ctx.responsePreview(ResponsePreviewCapture.fromRawJson(
+                    body, upstreamProtocol, candidateModel, traceProperties, json));
+            readUsage(ctx, upstreamProtocol, body);
+            if (ctx.usage().output == 0) ctx.deliveredTokens(estimateOutput(body));
+            writeBody(ctx.response().getOutputStream(), body);
         }
+    }
+
+    private static boolean isEventStream(UpstreamResponse upstream) {
+        String contentType = upstream.header("content-type");
+        return contentType == null || !contentType.contains("json");
+    }
+
+    /** 有些中转站出错也返回 200，正文却是错误；按渠道故障处理。 */
+    private void rejectErrorBody(byte[] body) throws UpstreamStreamException {
+        String error;
+        try {
+            error = StreamSignals.errorOf(json.readTree(body));
+        } catch (JacksonException e) {
+            return;
+        }
+        if (error != null) throw new UpstreamStreamException("upstream returned an error with HTTP 200: " + error, false);
     }
 
     private static void commitPassthroughHeaders(HttpServletResponse res, UpstreamResponse upstream) {
@@ -109,90 +116,82 @@ public class ResponseStreamer {
         res.setContentType(contentType != null ? contentType : "application/json");
     }
 
-    /** 同协议 SSE 门控转发：在确认非空且未命中拒答前先缓冲帧，一旦通过门控立刻切换为实时逐行透传。 */
-    private void streamPassthroughWithGate(RelayContext ctx, ProtocolAdapter upstreamProtocol,
-                                           UpstreamResponse upstream, InputStream in,
-                                           FallbackPolicy.FallbackTriggers triggers,
-                                           Runnable onBeforeCommit) throws IOException {
-        ResponseQualityInspector.StreamQualityGate gate = new ResponseQualityInspector.StreamQualityGate(triggers);
-        ResponsePreviewCapture.StreamCollector previewCollector =
+    /**
+     * 同协议 SSE 逐行透传，每个事件结束时 flush，同时采集用量与响应预览。
+     *
+     * <p>收到第一段有效数据（开启内容检测时要等检测放行）才提交响应头：此前的断流、报错都还能换渠道。
+     * 流结束时没见到结束标记，或中途收到上游的错误事件，一律抛出 {@link UpstreamStreamException}。
+     */
+    private void streamPassthrough(RelayContext ctx, ProtocolAdapter upstreamProtocol, UpstreamResponse upstream,
+                                   InputStream in, ResponseQualityInspector.StreamQualityGate gate,
+                                   Runnable onBeforeCommit) throws IOException {
+        ResponsePreviewCapture.StreamCollector collector =
                 ResponsePreviewCapture.newStreamCollector(traceProperties, json);
         BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-        List<String> bufferedLines = new ArrayList<>();
-        List<String> bufferedUsageJson = new ArrayList<>();
+        List<String> held = new ArrayList<>();
+        List<JsonNode> heldUsage = new ArrayList<>();
         OutputStream out = null;
+        boolean finished = false;
+        String upstreamError = null;
 
-        String line;
         try {
+            String line;
             while ((line = readLine(reader)) != null) {
-                if (!gate.released()) {
-                    bufferedLines.add(line);
-                    if (line.startsWith("data:")) {
-                        String data = line.substring(5).trim();
-                        if (!data.isEmpty() && !"[DONE]".equals(data)) {
-                            previewCollector.onRawSseData(data);
-                            if (data.contains("\"usage")) {
-                                bufferedUsageJson.add(data);
-                            }
-                            try {
-                                JsonNode node = json.readTree(data);
-                                gate.onSignal(ResponseQualityInspector.inspectRawStreamEvent(node));
-                            } catch (JacksonException ignored) {
-                                // 非 JSON 注释或心跳帧忽略
-                            }
-                        }
+                boolean isData = line.startsWith("data:");
+                JsonNode event = null;
+                if (isData) {
+                    String data = line.substring(5).trim();
+                    finished |= "[DONE]".equals(data);
+                    event = collector.onRawSseData(data);
+                }
+                if (event != null) {
+                    String error = StreamSignals.errorOf(event);
+                    if (error != null) {
+                        if (out == null) throw new UpstreamStreamException("upstream reported an error: " + error, false);
+                        upstreamError = error;
                     }
-                    if (gate.released()) {
-                        if (onBeforeCommit != null) onBeforeCommit.run();
-                        commitPassthroughHeaders(ctx.response(), upstream);
-                        for (String usageJson : bufferedUsageJson) {
-                            readUsage(ctx, upstreamProtocol, usageJson);
-                        }
-                        bufferedUsageJson.clear();
-                        out = ctx.response().getOutputStream();
-                        flushBufferedPassthroughLines(ctx, out, bufferedLines);
-                        bufferedLines.clear();
-                    }
+                    finished |= StreamSignals.isTerminal(event);
+                    if (gate != null && !gate.released()) gate.onSignal(ResponseQualityInspector.inspectRawStreamEvent(event));
+                }
+                if (out != null) {
+                    if (event != null) upstreamProtocol.readUsage(event, ctx.usage());
+                    writeLine(ctx, out, line);
                     continue;
                 }
-
-                if (!line.isEmpty()) ctx.firstByte();
-                if (line.startsWith("data:")) {
-                    String data = line.substring(5).trim();
-                    if (!data.isEmpty() && !"[DONE]".equals(data)) {
-                        previewCollector.onRawSseData(data);
-                        if (data.contains("\"usage")) {
-                            readUsage(ctx, upstreamProtocol, data);
-                        }
-                    }
+                held.add(line);
+                if (event != null) heldUsage.add(event);
+                if (gate == null ? isData : gate.released()) {
+                    out = commitHeld(ctx, upstreamProtocol, upstream, held, heldUsage, onBeforeCommit);
                 }
-                write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
             }
-
-            if (!gate.released()) {
+            if (upstreamError != null) throw new UpstreamStreamException("upstream reported an error: " + upstreamError, true);
+            if (!finished) throw new UpstreamStreamException("upstream closed the stream before it finished", false);
+            if (out == null) {
                 gate.onStreamEnd();
-                if (onBeforeCommit != null) onBeforeCommit.run();
-                commitPassthroughHeaders(ctx.response(), upstream);
-                for (String usageJson : bufferedUsageJson) {
-                    readUsage(ctx, upstreamProtocol, usageJson);
-                }
-                out = ctx.response().getOutputStream();
-                flushBufferedPassthroughLines(ctx, out, bufferedLines);
+                out = commitHeld(ctx, upstreamProtocol, upstream, held, heldUsage, onBeforeCommit);
             }
-        } finally {
-            finishPreview(ctx, previewCollector);
-        }
-        if (out != null) {
             write(out, new byte[0], true);
+        } finally {
+            finishPreview(ctx, collector);
         }
     }
 
-    private static void flushBufferedPassthroughLines(RelayContext ctx, OutputStream out, List<String> lines)
-            throws ClientDisconnectedException {
-        for (String buffered : lines) {
-            if (!buffered.isEmpty()) ctx.firstByte();
-            write(out, (buffered + "\n").getBytes(StandardCharsets.UTF_8), buffered.isEmpty());
-        }
+    private static OutputStream commitHeld(RelayContext ctx, ProtocolAdapter upstreamProtocol, UpstreamResponse upstream,
+                                           List<String> held, List<JsonNode> heldUsage, Runnable onBeforeCommit)
+            throws IOException {
+        onBeforeCommit.run();
+        commitPassthroughHeaders(ctx.response(), upstream);
+        for (JsonNode event : heldUsage) upstreamProtocol.readUsage(event, ctx.usage());
+        OutputStream out = ctx.response().getOutputStream();
+        for (String line : held) writeLine(ctx, out, line);
+        held.clear();
+        heldUsage.clear();
+        return out;
+    }
+
+    private static void writeLine(RelayContext ctx, OutputStream out, String line) throws ClientDisconnectedException {
+        if (!line.isEmpty()) ctx.firstByte();
+        write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
     }
 
     /** 将官方 SDK 返回的统一非流式响应编码为入口协议 JSON 并返回。 */
@@ -252,7 +251,7 @@ public class ResponseStreamer {
             out.release();
         } catch (SdkInvocationException e) {
             if (triggeredRef.get() != null) throw triggeredRef.get();
-            if (out.committed()) throw new UpstreamStreamException(new IOException(e));
+            if (out.committed()) throw new UpstreamStreamException(new IOException(e.getMessage(), e));
             throw e;
         } finally {
             finishPreview(ctx, previewCollector);
@@ -320,7 +319,7 @@ public class ResponseStreamer {
 
     /** 转发向量化上游响应：读取用量并按需跨协议转换为标准 OpenAI Embeddings JSON 后写回调用方。 */
     public void writeEmbeddingResponse(RelayContext ctx, EmbeddingAdapter adapter, UpstreamResponse upstream,
-                                       String externalModel) throws IOException {
+                                       String externalModel, Runnable onBeforeCommit) throws IOException {
         byte[] raw;
         try (InputStream in = upstream.body()) {
             raw = readAll(in);
@@ -331,6 +330,7 @@ public class ResponseStreamer {
         } catch (IOException e) {
             throw new UpstreamStreamException(e);
         }
+        onBeforeCommit.run();
         HttpServletResponse res = ctx.response();
         res.setStatus(upstream.status());
         String contentType = adapter.isPassthrough() ? upstream.header("content-type") : null;
@@ -368,46 +368,28 @@ public class ResponseStreamer {
 
     /** 读完上游响应体，读失败算上游故障。 */
     public static byte[] readAll(InputStream in) throws UpstreamStreamException {
+        byte[] body;
         try {
-            return in.readAllBytes();
+            body = in.readNBytes(MAX_RESPONSE + 1);
         } catch (IOException e) {
             throw new UpstreamStreamException(e);
         }
+        if (body.length > MAX_RESPONSE) {
+            throw new UpstreamStreamException("upstream response exceeds " + MAX_RESPONSE + " bytes", false);
+        }
+        return body;
     }
 
     public static String snippet(byte[] body) {
         return new String(body, 0, Math.min(body.length, ERROR_SNIPPET), StandardCharsets.UTF_8);
     }
 
-    /** 同协议 SSE：逐行转发，每个事件结束时 flush，同时低开销增量采集响应预览。 */
-    private void streamPassthroughEvents(RelayContext ctx, ProtocolAdapter upstreamProtocol,
-                                         InputStream in, OutputStream out) throws IOException {
-        ResponsePreviewCapture.StreamCollector previewCollector =
-                ResponsePreviewCapture.newStreamCollector(traceProperties, json);
-        BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-        String line;
-        try {
-            while ((line = readLine(reader)) != null) {
-                if (!line.isEmpty()) ctx.firstByte();
-                if (line.startsWith("data:")) {
-                    String data = line.substring(5).trim();
-                    if (!data.isEmpty() && !"[DONE]".equals(data)) {
-                        previewCollector.onRawSseData(data);
-                        if (data.contains("\"usage")) {
-                            readUsage(ctx, upstreamProtocol, data);
-                        }
-                    }
-                }
-                write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
-            }
-            write(out, new byte[0], true);
-        } finally {
-            finishPreview(ctx, previewCollector);
-        }
-    }
-
     private void readUsage(RelayContext ctx, ProtocolAdapter upstreamProtocol, byte[] body) {
-        readUsage(ctx, upstreamProtocol, new String(body, StandardCharsets.UTF_8));
+        try {
+            upstreamProtocol.readUsage(json.readTree(body), ctx.usage());
+        } catch (JacksonException ignored) {
+            // 记账出错也不能影响返回给调用方的响应
+        }
     }
 
     /** 各协议的输出内容都在这几个顶层字段里，外层的 id、model 等不计入。 */
@@ -424,14 +406,6 @@ public class ResponseStreamer {
     private static void finishPreview(RelayContext ctx, ResponsePreviewCapture.StreamCollector collector) {
         ctx.responsePreview(collector.finish());
         ctx.deliveredTokens(collector.estimatedTokens());
-    }
-
-    private void readUsage(RelayContext ctx, ProtocolAdapter upstreamProtocol, String jsonText) {
-        try {
-            upstreamProtocol.readUsage(json.readTree(jsonText), ctx.usage());
-        } catch (JacksonException ignored) {
-            // 记账出错也不能影响返回给调用方的响应
-        }
     }
 
     private static String readLine(BufferedReader reader) throws UpstreamStreamException {

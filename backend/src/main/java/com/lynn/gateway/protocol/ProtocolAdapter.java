@@ -154,6 +154,11 @@ public interface ProtocolAdapter {
     /** 按本协议格式生成的错误响应体。 */
     String errorBody(String type, String message);
 
+    /** 流式响应已经开始后出错时，告诉调用方内容不完整的 SSE 帧。 */
+    default String streamErrorFrame(String type, String message) {
+        return "data: " + errorBody(type, message) + "\n\n";
+    }
+
     /** 从本协议的上游错误响应体里提取简洁错误信息（用于跨协议错误转换）。 */
     default String extractErrorMessage(byte[] body) {
         if (body == null || body.length == 0) return "upstream returned an error";

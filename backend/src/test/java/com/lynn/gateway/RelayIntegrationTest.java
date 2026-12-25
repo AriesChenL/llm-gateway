@@ -83,6 +83,10 @@ class RelayIntegrationTest {
         volatile long headerDelayMs;
         /** 发完第一个 SSE 事件后停多久再发剩下的。 */
         volatile long stallAfterFirstEventMs;
+        /** 返回响应头后停多久才发正文。 */
+        volatile long stallBeforeBodyMs;
+        /** 声明的长度比实际发的多，模拟正文传到一半断开。 */
+        volatile boolean truncateBody;
 
         Upstream() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -113,6 +117,17 @@ class RelayIntegrationTest {
             ex.getResponseHeaders().set("Content-Type", contentType);
             responseHeaders.forEach((k, v) -> ex.getResponseHeaders().set(k, v));
             sleep(headerDelayMs);
+            if (truncateBody || stallBeforeBodyMs > 0) {
+                ex.sendResponseHeaders(status, truncateBody ? out.length + 100 : 0);
+                try (OutputStream os = ex.getResponseBody()) {
+                    os.flush();
+                    sleep(stallBeforeBodyMs);
+                    os.write(out);
+                } catch (IOException ignored) {
+                    // 故意没写够，或网关已超时断开
+                }
+                return;
+            }
             if (stallAfterFirstEventMs == 0) {
                 ex.sendResponseHeaders(status, out.length);
                 try (OutputStream os = ex.getResponseBody()) {
@@ -2568,5 +2583,125 @@ class RelayIntegrationTest {
 
         // 5 分钟档 $3.75（输入价 1.25 倍），1 小时档是输入价 2 倍即 $6
         assertThat(log.cost()).isEqualByComparingTo("6");
+    }
+
+    // ---------- 上游断流与容灾边界 ----------
+
+    static final String CHAT_STREAM = "{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+    static final String CHAT_OK_SSE = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"good\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+    @Test
+    void bodyBrokenBeforeAnythingWasSent_failsOverToTheNextChannel() throws Exception {
+        Upstream broken = jsonUpstream(200, "{\"choices\":[");
+        broken.truncateBody = true;
+        long brokenId = channel("openai", broken, "k1", "gpt-x", Map.of(), 10);
+        long goodId = channel("openai", jsonUpstream(200, "{\"choices\":[],\"ok\":1}"), "k2", "gpt-x", Map.of(), 0);
+
+        HttpResponse<String> r = chat("hi");
+
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.body()).contains("\"ok\":1");
+        assertThat(log(r).channelId()).isEqualTo(goodId);
+        assertThat(log(r).attempts().getFirst().channelId()).isEqualTo(brokenId);
+    }
+
+    @Test
+    void bodyBrokenOnTheLastChannel_returnsAnErrorInsteadOfAnEmpty200() throws Exception {
+        Upstream broken = jsonUpstream(200, "{\"choices\":[");
+        broken.truncateBody = true;
+        channel("openai", broken, "k1", "gpt-x", Map.of(), 10);
+
+        HttpResponse<String> r = chat("hi");
+
+        assertThat(r.statusCode()).isEqualTo(502);
+        assertThat(r.body()).contains("upstream_error");
+        assertThat(log(r).attempts()).hasSize(1);
+    }
+
+    @Test
+    void streamStalledBeforeTheFirstEvent_failsOver() throws Exception {
+        Upstream stalled = upstream();
+        stalled.response = CHAT_OK_SSE;
+        stalled.stallBeforeBodyMs = 3000;
+        channel("openai", stalled, "k1", "gpt-x", Map.of(), 10);
+        Upstream good = upstream();
+        good.response = CHAT_OK_SSE;
+        long goodId = channel("openai", good, "k2", "gpt-x", Map.of(), 0);
+
+        HttpResponse<String> r = post("/v1/chat/completions", CHAT_STREAM, "Authorization", "Bearer " + KEY);
+
+        assertThat(r.body()).contains("good").contains("[DONE]").doesNotContain("\"error\"");
+        assertThat(log(r).channelId()).isEqualTo(goodId);
+    }
+
+    @Test
+    void errorEventAtTheStartOfA200Stream_failsOver() throws Exception {
+        Upstream overloaded = upstream();
+        overloaded.response = "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n";
+        channel("anthropic", overloaded, "k1", "claude-x", Map.of(), 10);
+        Upstream good = upstream();
+        good.response = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+        long goodId = channel("anthropic", good, "k2", "claude-x", Map.of(), 0);
+
+        HttpResponse<String> r = post("/v1/messages", "{\"model\":\"claude-x\",\"stream\":true,\"max_tokens\":5,\"messages\":[]}", "x-api-key", KEY);
+
+        assertThat(r.body()).contains("message_stop").doesNotContain("Overloaded");
+        assertThat(log(r).channelId()).isEqualTo(goodId);
+        assertThat(log(r).attempts().getFirst().error()).contains("Overloaded");
+    }
+
+    @Test
+    void streamCutHalfway_tellsTheClientInItsOwnProtocol() throws Exception {
+        Upstream chatCut = upstream();
+        chatCut.response = "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n";
+        channel("openai", chatCut, "k", "gpt-x", Map.of(), 0);
+        HttpResponse<String> chat = post("/v1/chat/completions", CHAT_STREAM, "Authorization", "Bearer " + KEY);
+        assertThat(chat.body()).contains("hel").contains("data: {\"error\":").doesNotContain("[DONE]");
+        assertThat(log(chat).error()).contains("before it finished");
+
+        Upstream claudeCut = upstream();
+        claudeCut.response = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n";
+        channel("anthropic", claudeCut, "k", "claude-x", Map.of(), 0);
+        HttpResponse<String> claude = post("/v1/messages", "{\"model\":\"claude-x\",\"stream\":true,\"max_tokens\":5,\"messages\":[]}", "x-api-key", KEY);
+        assertThat(claude.body()).contains("event: error\ndata: {\"type\":\"error\"");
+    }
+
+    @Test
+    void crossProtocolStreamCutHalfway_isNotDressedUpAsACompleteAnswer() throws Exception {
+        Upstream cut = upstream();
+        cut.response = "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"hel\"},\"finish_reason\":null}]}\n\n";
+        channel("openai", cut, "k", "gpt-x", Map.of(), 0);
+
+        HttpResponse<String> r = post("/v1/messages", "{\"model\":\"gpt-x\",\"stream\":true,\"max_tokens\":5,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "x-api-key", KEY);
+
+        assertThat(r.body()).contains("hel").contains("event: error").doesNotContain("message_stop").doesNotContain("end_turn");
+    }
+
+    @Test
+    void outOfRangeNumbersAreA400NotAServerError() throws Exception {
+        channel("anthropic", upstream(), "k", "claude-x", Map.of(), 0);
+        HttpResponse<String> r = post("/v1/chat/completions",
+                "{\"model\":\"claude-x\",\"max_tokens\":3000000000,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "Authorization", "Bearer " + KEY);
+        assertThat(r.statusCode()).isEqualTo(400);
+        assertThat(r.body()).contains("invalid_request_error");
+    }
+
+    @Test
+    void slowRoutingOnlyLooksAtStreamingFirstTokenTime() throws Exception {
+        admin("PUT", "/admin/breaker/settings", """
+                {"windowSize":20,"minimumCalls":10,"failureRateThreshold":50,"openSeconds":60,"halfOpenCalls":1,
+                 "authFailure":{"enabled":true,"openSeconds":600},"quotaExhausted":{"enabled":true,"openSeconds":3600},
+                 "retryAfter":{"enabled":true,"openSeconds":600},
+                 "slowRouting":{"enabled":true,"ttftThresholdMs":500,"windowSize":3,"minimumCalls":1,"degradeSeconds":60}}""");
+        Upstream slow = jsonUpstream(200, "{\"choices\":[]}");
+        slow.headerDelayMs = 700;
+        long id = channel("openai", slow, "k", "gpt-x", Map.of(), 0);
+
+        assertThat(chat("long answer").statusCode()).isEqualTo(200);
+
+        JsonNode health = json.readTree(admin("GET", "/admin/channels/health", null).body());
+        assertThat(health.valueStream().filter(h -> h.path("channelId").asLong() == id).findFirst().orElseThrow()
+                .path("degraded").asBoolean()).isFalse();
     }
 }

@@ -9,6 +9,8 @@ import com.lynn.gateway.breaker.BreakerSettings;
 import com.lynn.gateway.breaker.CallHistory;
 import com.lynn.gateway.breaker.CallOutcome;
 import com.lynn.gateway.breaker.ChannelHealth;
+import com.lynn.gateway.breaker.ChannelHealthBackend;
+import com.lynn.gateway.breaker.ChannelPermit;
 import com.lynn.gateway.breaker.RedisChannelHealthBackend;
 import com.lynn.gateway.breaker.RedisChannelLatencyStore;
 import com.lynn.gateway.breaker.Trip;
@@ -123,13 +125,13 @@ class RedisClusterIntegrationTest {
     private ChannelHealth newNodeHealth(BreakerProperties props, Supplier<BreakerSettings> source,
                                         List<BreakerRule> rules) {
         return new ChannelHealth(props, source::get, rules,
-                new RedisChannelHealthBackend(redisTemplate, redisProps, JSON));
+                new RedisChannelHealthBackend(redisTemplate, redisProps, new RedisFailover(redisProps), JSON));
     }
 
     @Test
     void rateLimiterSharesQuotaAcrossInstancesAndAppliesChangedLimitImmediately() {
-        KeyRateLimiter nodeA = new KeyRateLimiter(new RedisRateLimitStore(redisTemplate, redisProps));
-        KeyRateLimiter nodeB = new KeyRateLimiter(new RedisRateLimitStore(redisTemplate, redisProps));
+        KeyRateLimiter nodeA = new KeyRateLimiter(new RedisRateLimitStore(redisTemplate, redisProps, new RedisFailover(redisProps)));
+        KeyRateLimiter nodeB = new KeyRateLimiter(new RedisRateLimitStore(redisTemplate, redisProps, new RedisFailover(redisProps)));
 
         ApiKey key = new ApiKey(101, 1, 2);
         // 节点 A 消耗 1 次，节点 B 消耗 1 次，配额用尽
@@ -286,8 +288,8 @@ class RedisClusterIntegrationTest {
     @Test
     void tpmRateLimitLatencyDegradationAndAlertCooldownShareAcrossInstances() {
         // 1. 跨实例 TPM 限流共享
-        RedisRateLimitStore rlA = new RedisRateLimitStore(redisTemplate, redisProps);
-        RedisRateLimitStore rlB = new RedisRateLimitStore(redisTemplate, redisProps);
+        RedisRateLimitStore rlA = new RedisRateLimitStore(redisTemplate, redisProps, new RedisFailover(redisProps));
+        RedisRateLimitStore rlB = new RedisRateLimitStore(redisTemplate, redisProps, new RedisFailover(redisProps));
         assertThat(rlA.checkTpm(201, 1000)).isEmpty();
         rlA.recordTokens(201, 1000, 600);
         assertThat(rlB.checkTpm(201, 1000)).isEmpty();
@@ -298,8 +300,8 @@ class RedisClusterIntegrationTest {
         assertThat(rlA.checkTpm(201, 5000)).isEmpty();
 
         // 2. 跨实例慢渠道 TTFT 软降级、滞后恢复与手动重置
-        RedisChannelLatencyStore latA = new RedisChannelLatencyStore(redisTemplate, redisProps);
-        RedisChannelLatencyStore latB = new RedisChannelLatencyStore(redisTemplate, redisProps);
+        RedisChannelLatencyStore latA = new RedisChannelLatencyStore(redisTemplate, redisProps, new RedisFailover(redisProps));
+        RedisChannelLatencyStore latB = new RedisChannelLatencyStore(redisTemplate, redisProps, new RedisFailover(redisProps));
         BreakerSettings.SlowRouting cfg = new BreakerSettings.SlowRouting(true, 3000, 4, 3, Duration.ofMinutes(2));
 
         assertThat(latA.record(55, 3500, cfg).newlyDegraded()).isFalse();
@@ -329,10 +331,58 @@ class RedisClusterIntegrationTest {
         assertThat(latB.isDegraded(56, cfg)).isFalse();
 
         // 3. 跨实例告警防刷屏互斥
-        RedisAlertCooldownStore cdA = new RedisAlertCooldownStore(redisTemplate, redisProps);
-        RedisAlertCooldownStore cdB = new RedisAlertCooldownStore(redisTemplate, redisProps);
+        RedisAlertCooldownStore cdA = new RedisAlertCooldownStore(redisTemplate, redisProps, new RedisFailover(redisProps));
+        RedisAlertCooldownStore cdB = new RedisAlertCooldownStore(redisTemplate, redisProps, new RedisFailover(redisProps));
         assertThat(cdA.tryAcquire("1:channel_tripped:channel:55", 60)).isTrue();
         assertThat(cdB.tryAcquire("1:channel_tripped:channel:55", 60)).isFalse();
         assertThat(cdB.tryAcquire("1:channel_tripped:channel:56", 60)).isTrue();
+    }
+
+    @Test
+    void aProbeHeldByACrashedInstanceIsTakenOverAfterItsLease() throws Exception {
+        BreakerProperties props = breakerProps();
+        ChannelHealth crashed = newNodeHealth(props, props::defaults, List.of(teapotRule(Duration.ofMillis(100))));
+        ChannelHealth survivor = newNodeHealth(props, props::defaults, List.of(teapotRule(Duration.ofMillis(100))));
+        crashed.record(status(9, 418));
+        Thread.sleep(130);
+        assertThat(crashed.permit(9)).isPresent(); // 拿到名额后再也没有结果
+        assertThat(survivor.permit(9)).isEmpty();
+
+        long expired = System.currentTimeMillis() - ChannelHealthBackend.PROBE_LEASE.toMillis() - 5_000;
+        redisTemplate.opsForHash().put(redisProps.key("cb:9:state"), "probeAtMs", Long.toString(expired));
+
+        assertThat(survivor.permit(9)).isPresent();
+        assertThat(crashed.permit(9)).isEmpty();
+    }
+
+    @Test
+    void aSlowRequestFromBeforeTheTripCannotCloseTheBreaker() throws Exception {
+        BreakerProperties props = breakerProps();
+        ChannelHealth health = newNodeHealth(props, props::defaults, List.of(teapotRule(Duration.ofMillis(100))));
+        ChannelPermit old = health.permit(10).orElseThrow();
+        health.record(status(10, 418));
+        Thread.sleep(130);
+        ChannelPermit probe = health.permit(10).orElseThrow();
+
+        old.record(ok(10));
+        assertThat(health.status(10).state()).isEqualTo("HALF_OPEN");
+
+        probe.contentStarted(200, Duration.ofMillis(5));
+        assertThat(health.status(10).state()).isEqualTo("CLOSED");
+    }
+
+    @Test
+    void redisOutageIsPaidForOnceNotOnEveryCommand() {
+        RedisProperties open = new RedisProperties(true, "redis://127.0.0.1:1", "x", Duration.ofMillis(200), true);
+        RedisFailover failover = new RedisFailover(open);
+        java.util.concurrent.atomic.AtomicInteger redisCalls = new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < 5; i++) {
+            String got = failover.call("test", () -> {
+                redisCalls.incrementAndGet();
+                throw new org.springframework.dao.QueryTimeoutException("down");
+            }, () -> "local");
+            assertThat(got).isEqualTo("local");
+        }
+        assertThat(redisCalls).hasValue(1);
     }
 }

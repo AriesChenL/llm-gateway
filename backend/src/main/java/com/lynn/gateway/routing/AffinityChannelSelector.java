@@ -6,6 +6,8 @@ import com.lynn.gateway.domain.Channel;
 import java.nio.ByteBuffer;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -34,8 +36,11 @@ public class AffinityChannelSelector implements ChannelSelector {
     @Override
     public List<Channel> order(List<Channel> candidates, String affinityKey) {
         long seed = ByteBuffer.wrap(Hashing.sha256(affinityKey)).getLong();
+        // 先取好再排序：比较器会被反复调用，Redis 模式下每次都是一次网络往返
+        Set<Long> degraded = latencyTracker == null || candidates.size() < 2 ? Set.of()
+                : candidates.stream().map(Channel::id).filter(latencyTracker::isDegraded).collect(Collectors.toSet());
         return candidates.stream()
-                .sorted(Comparator.comparing((Channel c) -> latencyTracker != null && latencyTracker.isDegraded(c.id()))
+                .sorted(Comparator.comparing((Channel c) -> degraded.contains(c.id()))
                         .thenComparing(Comparator.comparingInt(Channel::priority).reversed())
                         .thenComparing(Comparator.comparingDouble((Channel c) -> score(seed, c)).reversed()))
                 .toList();

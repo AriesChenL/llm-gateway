@@ -191,6 +191,11 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public String streamErrorFrame(String type, String message) {
+        return "event: error\n" + ProtocolAdapter.super.streamErrorFrame(type, message);
+    }
+
+    @Override
     public String extractErrorMessage(byte[] body) {
         if (body == null || body.length == 0) return "upstream returned an error";
         String raw = new String(body, StandardCharsets.UTF_8).trim();

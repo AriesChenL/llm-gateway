@@ -148,7 +148,7 @@ public class GeminiSdkExecutor implements VendorSdkExecutor {
                 }
             }
             if (!finished) {
-                callback.onEvent(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
+                throw SdkInvocationException.brokenStream("upstream closed the stream before it finished");
             }
         } catch (ApiException e) {
             throw SdkInvocationException.httpStatus(e.code(), formatApiException(e), null, e);

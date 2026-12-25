@@ -122,16 +122,20 @@ public final class ResponsePreviewCapture {
             }
         }
 
-        /** 解析同协议直通 SSE 的单条 {@code data:} JSON 负载并增量聚合正文、思考与工具调用。 */
-        public void onRawSseData(String jsonData) {
-            if (jsonData == null || jsonData.isBlank() || "[DONE]".equals(jsonData)) return;
+        /** 解析同协议直通 SSE 的单条 {@code data:} JSON 负载并增量聚合正文、思考与工具调用；返回解析结果供调用方复用，非 JSON 返回 null。 */
+        public JsonNode onRawSseData(String jsonData) {
+            if (jsonData == null || jsonData.isBlank() || "[DONE]".equals(jsonData)) return null;
             JsonNode node;
             try {
                 node = json.readTree(jsonData);
             } catch (JacksonException e) {
-                return;
+                return null;
             }
-            if (!node.isObject()) return;
+            if (node.isObject()) collect(node);
+            return node;
+        }
+
+        private void collect(JsonNode node) {
 
             // 1. OpenAI Chat Completions chunk
             JsonNode choices = node.path("choices");
