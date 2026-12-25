@@ -2417,4 +2417,156 @@ class RelayIntegrationTest {
                 "{\"name\":\"reader\",\"scopes\":[\"read\"]}").body()).path("token").asString();
         assertThat(adminWithToken(readToken, "GET", "/admin/%74okens", null).statusCode()).isEqualTo(403);
     }
+
+    // ---------- 计费可靠性 ----------
+
+    @Test
+    void keyBudgetSurvivesTraceCleanup() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[],\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":0}}");
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        String key = json.readTree(admin("POST", "/admin/users/" + userId + "/keys",
+                "{\"name\":\"total\",\"budgetUsd\":1,\"budgetPeriod\":\"total\"}").body()).path("key").asString();
+
+        assertThat(chatWith(key, "gpt-x").statusCode()).isEqualTo(200);
+        requestLogs.deleteAll();
+
+        HttpResponse<String> r = chatWith(key, "gpt-x");
+        assertThat(r.statusCode()).isEqualTo(402);
+        assertThat(admin("GET", "/admin/keys", null).body()).contains("\"periodCost\":2");
+    }
+
+    @Test
+    void missingUpstreamUsageIsEstimatedAndBilled() throws Exception {
+        Upstream u = upstream();
+        u.response = """
+                data: {"choices":[{"delta":{"content":"%s"}}]}
+
+                data: [DONE]
+
+                """.formatted("hello world ".repeat(100));
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+
+        RequestLog log = log(post("/v1/chat/completions",
+                "{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"%s\"}]}".formatted("word ".repeat(400)),
+                "Authorization", "Bearer " + KEY));
+
+        assertThat(log.usageEstimated()).isTrue();
+        assertThat(log.inputTokens()).isBetween(300L, 800L);
+        assertThat(log.outputTokens()).isBetween(200L, 500L);
+        assertThat(log.cost()).isPositive();
+        assertThat(balance(userId)).isLessThan(BigDecimal.TEN);
+    }
+
+    /** 发一个流式请求，读到首段内容后直接断开，返回这次请求的 trace。 */
+    RequestLog streamAndHangUp(String model) throws Exception {
+        String body = "{\"model\":\"" + model + "\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        try (java.net.Socket socket = new java.net.Socket("127.0.0.1", port)) {
+            socket.setSoLinger(true, 0);
+            socket.getOutputStream().write(("POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + KEY
+                    + "\r\nContent-Type: application/json\r\nContent-Length: " + body.length() + "\r\n\r\n" + body).getBytes(StandardCharsets.UTF_8));
+            StringBuilder got = new StringBuilder();
+            byte[] buf = new byte[1024];
+            while (!got.toString().contains("first-part")) {
+                int n = socket.getInputStream().read(buf);
+                assertThat(n).as("stream ended early: " + got).isPositive();
+                got.append(new String(buf, 0, n, StandardCharsets.UTF_8));
+            }
+        }
+        for (int i = 0; i < 100 && requestLogs.count() == 0; i++) Thread.sleep(50);
+        return requestLogs.findAll().getFirst().toLog();
+    }
+
+    @Test
+    void clientHangingUpBeforeTheUsageFrameIsStillBilled() throws Exception {
+        Upstream u = upstream();
+        String chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"" + "more text ".repeat(50) + "\"}}]}\n\n";
+        u.response = "data: {\"choices\":[{\"delta\":{\"content\":\"first-part\"}}]}\n\n" + chunk.repeat(400);
+        u.stallAfterFirstEventMs = 300;
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+
+        RequestLog log = streamAndHangUp("gpt-x");
+
+        assertThat(log.error()).isNotNull();
+        assertThat(log.usageEstimated()).isTrue();
+        assertThat(log.cost()).isPositive();
+    }
+
+    @Test
+    void hangingUpDuringACrossModelFallbackBillsTheModelThatActuallyAnswered() throws Exception {
+        Upstream bad = jsonUpstream(500, "{\"error\":\"boom\"}");
+        channel("openai", bad, "k", "gpt-x", Map.of(), 0);
+        Upstream u = upstream();
+        String delta = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"%s\"}}\n\n";
+        u.response = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-x\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":1000,\"output_tokens\":1}}}\n\n"
+                + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+                + delta.formatted("first-part") + delta.formatted("more text ".repeat(50)).repeat(2000);
+        long claude = channel("anthropic", u, "k", "claude-x", Map.of(), 0);
+        ModelEntity m = models.findById("gpt-x").orElseThrow();
+        m.replaceFallbackModels(List.of("claude-x"));
+        models.save(m);
+
+        RequestLog log = streamAndHangUp("gpt-x");
+
+        assertThat(log.model()).isEqualTo("claude-x");
+        assertThat(log.fallbackFromModel()).isEqualTo("gpt-x");
+        assertThat(log.channelId()).isEqualTo(claude);
+        assertThat(log.attempts()).hasSize(2);
+    }
+
+    @Test
+    void concurrentRequestsCannotOverspendTheBalance() throws Exception {
+        Upstream u = jsonUpstream(200, "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2000}}");
+        u.headerDelayMs = 500;
+        channel("openai", u, "k", "gpt-x", Map.of(), 0);
+        users.addBalance(userId, new BigDecimal("-9.99"));
+        String body = "{\"model\":\"gpt-x\",\"max_tokens\":2000,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+
+        List<Integer> statuses;
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            statuses = IntStream.range(0, 10)
+                    .mapToObj(_ -> pool.submit(() -> post("/v1/chat/completions", body, "Authorization", "Bearer " + KEY).statusCode()))
+                    .toList().stream().map(f -> {
+                        try { return f.get(); } catch (Exception e) { throw new IllegalStateException(e); }
+                    }).toList();
+        }
+
+        // 余额 $0.01，单次约 $0.016：只该放行一个，其余提示稍后重试
+        assertThat(statuses).filteredOn(s -> s == 200).hasSize(1);
+        assertThat(statuses).filteredOn(s -> s == 429).hasSize(9);
+        assertThat(u.bodies).hasSize(1);
+        // 占用随请求结束释放
+        users.addBalance(userId, BigDecimal.TEN);
+        assertThat(chat("again").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void freeModelCannotFallBackToAPaidOneWithoutBalance() throws Exception {
+        price("free-x", "0", "0", "0", "0");
+        channel("openai", jsonUpstream(500, "{}"), "k", "free-x", Map.of(), 0);
+        Upstream paid = jsonUpstream(200, "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":10}}");
+        channel("openai", paid, "k", "gpt-x", Map.of(), 0);
+        ModelEntity m = models.findById("free-x").orElseThrow();
+        m.replaceFallbackModels(List.of("gpt-x"));
+        models.save(m);
+
+        assertThat(chatWith(KEY, "free-x").statusCode()).isEqualTo(200);
+        users.addBalance(userId, balance(userId).negate());
+
+        assertThat(chatWith(KEY, "free-x").statusCode()).isEqualTo(502);
+        assertThat(paid.bodies).hasSize(1);
+    }
+
+    @Test
+    void anthropicOneHourCacheWritesCostMoreThanFiveMinuteOnes() throws Exception {
+        Upstream u = jsonUpstream(200, """
+                {"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":0,"output_tokens":0,
+                 "cache_creation_input_tokens":1000000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1000000}}}""");
+        channel("anthropic", u, "k", "claude-x", Map.of(), 0);
+        users.addBalance(userId, BigDecimal.TEN);
+
+        RequestLog log = log(post("/v1/messages", "{\"model\":\"claude-x\",\"max_tokens\":1,\"messages\":[]}", "x-api-key", KEY));
+
+        // 5 分钟档 $3.75（输入价 1.25 倍），1 小时档是输入价 2 倍即 $6
+        assertThat(log.cost()).isEqualByComparingTo("6");
+    }
 }

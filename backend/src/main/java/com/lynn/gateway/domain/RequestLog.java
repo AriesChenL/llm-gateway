@@ -1,5 +1,6 @@
 package com.lynn.gateway.domain;
 
+import com.lynn.gateway.common.TextSanitizer;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -7,7 +8,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 一次转发请求的 trace；存库之前 {@code createdAt} 为 null。
+ * 一次转发请求的 trace；{@code createdAt} 为 null 时以写库时间为准。
  *
  * @param model             最终执行计费的统一对外模型名
  * @param requestedModel    调用方实际发来的名字，用了别名时和主模型不同，否则为 null
@@ -20,6 +21,7 @@ import java.util.UUID;
  * @param fallbackReason    降级原因；未降级为 null
  * @param clientApp         调用方客户端/工具归类（如 Claude Code / Codex / Cursor / Playground）
  * @param sessionId         调用方通过自定义 Header 传入的会话归类标识（用于 ReAct Agent 多轮回溯）
+ * @param usageEstimated    上游没给完整用量，Token 与费用按文本长度估算
  * @param customHeaders     按自定义前缀或白名单采集的扩展标签（绝不含鉴权等敏感头）
  */
 public record RequestLog(UUID traceId, OffsetDateTime createdAt, long userId, long apiKeyId, String protocol,
@@ -28,7 +30,16 @@ public record RequestLog(UUID traceId, OffsetDateTime createdAt, long userId, lo
                          long inputTokens, long outputTokens, long cacheReadTokens, long cacheWriteTokens,
                          BigDecimal cost, String systemHash, String prefixHash, Integer messageCount,
                          String requestPreview, String fallbackFromModel, String fallbackReason, String clientApp,
-                         String sessionId, Map<String, String> customHeaders, String responsePreview) {
+                         String sessionId, Map<String, String> customHeaders, String responsePreview,
+                         boolean usageEstimated) {
+
+    public RequestLog {
+        model = TextSanitizer.stripNul(model);
+        requestedModel = TextSanitizer.stripNul(requestedModel);
+        error = TextSanitizer.stripNul(error);
+        requestPreview = TextSanitizer.stripNul(requestPreview);
+        responsePreview = TextSanitizer.stripNul(responsePreview);
+    }
 
     public RequestLog(UUID traceId, OffsetDateTime createdAt, long userId, long apiKeyId, String protocol,
                       String model, String requestedModel, boolean stream, Long channelId, String upstreamModel,
@@ -39,6 +50,6 @@ public record RequestLog(UUID traceId, OffsetDateTime createdAt, long userId, lo
         this(traceId, createdAt, userId, apiKeyId, protocol, model, requestedModel, stream, channelId, upstreamModel,
                 statusCode, error, attempts, ttftMs, durationMs, inputTokens, outputTokens, cacheReadTokens,
                 cacheWriteTokens, cost, systemHash, prefixHash, messageCount, requestPreview,
-                fallbackFromModel, fallbackReason, clientApp, null, null, null);
+                fallbackFromModel, fallbackReason, clientApp, null, null, null, false);
     }
 }

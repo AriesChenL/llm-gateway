@@ -7,7 +7,7 @@ spring:
   application:
     name: llm-gateway
   lifecycle:
-    timeout-per-shutdown-phase: 30s
+    timeout-per-shutdown-phase: ${GATEWAY_SHUTDOWN_TIMEOUT:120s}
   threads:
     virtual:
       enabled: true
@@ -17,6 +17,11 @@ spring:
     password: ${DB_PASSWORD:gateway}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:32}
+      # 数据库故障时尽快失败，让结算落到本地文件而不是一直排队
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:10000}
+      data-source-properties:
+        # 网络断了却收不到通知时，避免读数据库的线程永远挂住（单位秒；要大于最长的迁移脚本）
+        socketTimeout: ${DB_SOCKET_TIMEOUT_SECONDS:300}
   jpa:
     # 表结构由 Flyway 迁移脚本管理，Hibernate 不自动建表
     hibernate:
@@ -55,13 +60,14 @@ gateway:
     key-prefix: ${GATEWAY_REDIS_PREFIX:llmgw}
     command-timeout: ${GATEWAY_REDIS_TIMEOUT:2s}
     fail-open: ${GATEWAY_REDIS_FAIL_OPEN:true}
-  # 计费与 Trace 结算热路径配置（默认异步批量刷盘，高并发消除单用户行锁争用；停机自动清空队列）
+  # 计费与 Trace 结算热路径配置（默认异步批量刷盘；停机自动清空队列，数据库故障时暂存本地文件并在恢复后补录）
   billing:
     async-settle: ${GATEWAY_BILLING_ASYNC_SETTLE:true}
     batch-size: ${GATEWAY_BILLING_BATCH_SIZE:256}
     flush-interval: ${GATEWAY_BILLING_FLUSH_INTERVAL:100ms}
     queue-capacity: ${GATEWAY_BILLING_QUEUE_CAPACITY:50000}
     account-cache-ttl: ${GATEWAY_BILLING_ACCOUNT_CACHE_TTL:1s}
+    journal-dir: ${GATEWAY_BILLING_JOURNAL_DIR:data/billing-journal}
   # Trace 前缀指纹与发往上游请求快照配置（用于排查 Prompt Cache 命中/失效）
   trace:
     store-request-preview: ${GATEWAY_TRACE_STORE_REQUEST_PREVIEW:true}

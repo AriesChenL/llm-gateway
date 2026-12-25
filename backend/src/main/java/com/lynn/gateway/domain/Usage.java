@@ -9,4 +9,10 @@ public class Usage {
     public long output;
     public long cacheRead;
     public long cacheWrite;
+    /** cacheWrite 中按 1 小时保留的部分（仅 Anthropic），单价高于默认的 5 分钟档。 */
+    public long cacheWrite1h;
+
+    public long totalInput() {
+        return Math.max(0, input) + Math.max(0, cacheRead) + Math.max(0, cacheWrite);
+    }
 }

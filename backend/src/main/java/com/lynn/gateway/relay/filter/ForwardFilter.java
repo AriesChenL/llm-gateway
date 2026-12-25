@@ -1,5 +1,6 @@
 package com.lynn.gateway.relay.filter;
 
+import com.lynn.gateway.billing.BillingService;
 import com.lynn.gateway.billing.Quote;
 import com.lynn.gateway.breaker.CallOutcome;
 import com.lynn.gateway.breaker.ChannelHealth;
@@ -78,13 +79,14 @@ public class ForwardFilter implements RelayFilter {
     private final VendorSdkRegistry sdkRegistry;
     private final TraceDiagnostics traceDiagnostics;
     private final StoredTraceHeaderSettings headerSettings;
+    private final BillingService billing;
     private final JsonMapper json;
 
     public ForwardFilter(FallbackRoutePlanner planner, ChannelHealth health,
                          UpstreamClient upstream, ResponseStreamer streamer, ProtocolRegistry protocols,
                          EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry,
                          TraceDiagnostics traceDiagnostics, StoredTraceHeaderSettings headerSettings,
-                         JsonMapper json) {
+                         BillingService billing, JsonMapper json) {
         this.planner = planner;
         this.health = health;
         this.upstream = upstream;
@@ -94,6 +96,7 @@ public class ForwardFilter implements RelayFilter {
         this.sdkRegistry = sdkRegistry;
         this.traceDiagnostics = traceDiagnostics;
         this.headerSettings = headerSettings;
+        this.billing = billing;
         this.json = json;
     }
 
@@ -128,6 +131,11 @@ public class ForwardFilter implements RelayFilter {
             }
 
             Channel channel = exec.channel();
+            if (exec.isFallbackModel() && exec.candidatePrice() != null && !exec.candidatePrice().isFree()
+                    && ctx.quote().price().isFree() && !billing.canSpend(ctx.apiKey(), ctx.startedAt())) {
+                ctx.attempted(new Attempt(channel.id(), 0, "余额或预算不足，不能从免费模型降级到付费模型", 0, attemptModel));
+                continue;
+            }
             boolean hasMoreCandidates = plan.hasMoreExecutableCandidates(idx);
             ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
 
@@ -390,18 +398,24 @@ public class ForwardFilter implements RelayFilter {
         }
         final CanonicalRequest snapshotRequest = upstreamRequest;
         ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureUpstream(upstreamAdapter, snapshotRequest));
-        String fallbackHeader = exec.isFallbackModel() ? candidateModel : (ctx.fallbackFromModel() != null ? ctx.model() : null);
+        AtomicBoolean committed = new AtomicBoolean(false);
+        // 首帧发出之前就切换计价模型并记录渠道，调用方中途断开时 trace 和费用才对得上
+        Runnable commit = () -> {
+            if (!committed.compareAndSet(false, true)) return;
+            commitFallbackIfNeeded(ctx, candidateModel, exec.candidatePrice(),
+                    exec.isFallbackModel(), fallbackReasonRef.get());
+            setFallbackHeaderIfNeeded(ctx);
+            ctx.attempted(new Attempt(channel.id(), 200, null,
+                    ChannelExecutionSupport.elapsedSince(started).toMillis(), attemptModel));
+            ctx.servedBy(channel.id(), upstreamModel, 200, channel.priceMultiplier());
+        };
 
         try {
             if (ctx.stream()) {
-                ctx.channelPriceMultiplier(channel.priceMultiplier());
-                streamer.streamFromSdk(ctx, sdk, channel, upstreamRequest, candidateModel, fallbackHeader,
-                        exec.triggers(), hasMoreCandidates, upstreamClientReq);
+                streamer.streamFromSdk(ctx, sdk, channel, upstreamRequest, candidateModel,
+                        exec.triggers(), hasMoreCandidates, upstreamClientReq, commit);
+                commit.run(); // 上游一帧都没给时补记
                 Duration lat = ChannelExecutionSupport.elapsedSince(started);
-                commitFallbackIfNeeded(ctx, candidateModel, exec.candidatePrice(),
-                        exec.isFallbackModel(), fallbackReasonRef.get());
-                ctx.attempted(new Attempt(channel.id(), 200, null, lat.toMillis(), attemptModel));
-                ctx.servedBy(channel.id(), upstreamModel, 200, channel.priceMultiplier());
                 if (acquired) health.record(CallOutcome.response(channel.id(), 200, null, null, lat));
                 int ttft = ctx.ttftMs() != null ? ctx.ttftMs() : (int) Math.min(Integer.MAX_VALUE, lat.toMillis());
                 health.recordTtft(channel.id(), channel.name(), ttft);
@@ -418,11 +432,7 @@ public class ForwardFilter implements RelayFilter {
                         return false;
                     }
                 }
-                commitFallbackIfNeeded(ctx, candidateModel, exec.candidatePrice(),
-                        exec.isFallbackModel(), fallbackReasonRef.get());
-                setFallbackHeaderIfNeeded(ctx);
-                ctx.attempted(new Attempt(channel.id(), 200, null, lat.toMillis(), attemptModel));
-                ctx.servedBy(channel.id(), upstreamModel, 200, channel.priceMultiplier());
+                commit.run();
                 streamer.writeCanonicalResponse(ctx, canonicalRes);
                 if (acquired) {
                     health.record(CallOutcome.response(channel.id(), 200, null, null,
@@ -441,14 +451,9 @@ public class ForwardFilter implements RelayFilter {
             return handleSdkError(ctx, channel, upstreamModel, e, started,
                     exec, acquired, attemptModel, fallbackReasonRef.get());
         } catch (UpstreamStreamException e) {
-            Duration lat = ChannelExecutionSupport.elapsedSince(started);
-            commitFallbackIfNeeded(ctx, candidateModel, exec.candidatePrice(),
-                    exec.isFallbackModel(), fallbackReasonRef.get());
-            ctx.attempted(new Attempt(channel.id(), 200, e.getMessage(), lat.toMillis(), attemptModel));
-            ctx.servedBy(channel.id(), upstreamModel, 200, channel.priceMultiplier());
             if (acquired) {
                 health.record(CallOutcome.failed(channel.id(), ChannelExecutionSupport.classifyStreamFailure(e),
-                        e.getMessage(), lat));
+                        e.getMessage(), ChannelExecutionSupport.elapsedSince(started)));
             }
             throw e;
         } catch (ClientDisconnectedException | RuntimeException e) {

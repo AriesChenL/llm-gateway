@@ -9,6 +9,7 @@ import com.lynn.gateway.repository.RequestLogRepository;
 import com.lynn.gateway.repository.TraceRetentionRepository;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -33,7 +34,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class TraceRetentionService {
     private static final Logger log = LoggerFactory.getLogger(TraceRetentionService.class);
     static final int BATCH_SIZE = 5000;
-    static final int MAX_BATCHES_PER_RUN = 20;
+    /** 单次清理最长时长；没清完的下一轮继续。 */
+    private static final Duration MAX_RUN = Duration.ofMinutes(15);
     private static final long ADVISORY_LOCK_KEY = 762_849_103L;
 
     private final TraceRetentionRepository settingsRepo;
@@ -165,7 +167,8 @@ public class TraceRetentionService {
 
     private long executeBatched(BatchStep step) {
         long total = 0;
-        for (int i = 0; i < MAX_BATCHES_PER_RUN; i++) {
+        long deadline = System.nanoTime() + MAX_RUN.toNanos();
+        while (System.nanoTime() - deadline < 0) {
             Integer affected = tx.execute(_ -> step.run());
             int n = affected == null ? 0 : affected;
             total += n;

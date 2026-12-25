@@ -1,5 +1,6 @@
 package com.lynn.gateway.domain;
 
+import com.lynn.gateway.common.TextSanitizer;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
@@ -13,6 +14,10 @@ public record Attempt(
         String error,
         long ms,
         @JsonInclude(JsonInclude.Include.NON_NULL) String model) {
+
+    public Attempt {
+        error = TextSanitizer.stripNul(error);
+    }
 
     public Attempt(long channelId, int status, String error, long ms) {
         this(channelId, status, error, ms, null);

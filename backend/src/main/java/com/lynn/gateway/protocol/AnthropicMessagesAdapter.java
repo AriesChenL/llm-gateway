@@ -179,6 +179,8 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
         if (u.path("output_tokens").isNumber()) usage.output = u.get("output_tokens").asLong();
         if (u.path("cache_read_input_tokens").isNumber()) usage.cacheRead = u.get("cache_read_input_tokens").asLong();
         if (u.path("cache_creation_input_tokens").isNumber()) usage.cacheWrite = u.get("cache_creation_input_tokens").asLong();
+        JsonNode longCache = u.path("cache_creation").path("ephemeral_1h_input_tokens");
+        if (longCache.isNumber()) usage.cacheWrite1h = longCache.asLong();
     }
 
     @Override

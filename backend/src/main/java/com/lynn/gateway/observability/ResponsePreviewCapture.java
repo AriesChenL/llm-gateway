@@ -1,5 +1,6 @@
 package com.lynn.gateway.observability;
 
+import com.lynn.gateway.billing.TokenEstimator;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.protocol.ir.CanonicalStreamEvent;
@@ -87,6 +88,7 @@ public final class ResponsePreviewCapture {
         private final StringBuilder reasoning = new StringBuilder();
         private final Map<Integer, ToolCallAcc> toolCalls = new LinkedHashMap<>();
         private String stopReason;
+        private double tokens;
 
         private StreamCollector(boolean enabled, int budget, JsonMapper json) {
             this.enabled = enabled;
@@ -95,22 +97,22 @@ public final class ResponsePreviewCapture {
         }
 
         public void onCanonicalEvent(CanonicalStreamEvent event) {
-            if (!enabled || event == null) return;
+            if (event == null) return;
             switch (event) {
-                case CanonicalStreamEvent.TextDelta(String delta) -> appendBounded(text, delta, budget);
-                case CanonicalStreamEvent.ReasoningDelta(String delta) -> appendBounded(reasoning, delta, budget / 2);
+                case CanonicalStreamEvent.TextDelta(String delta) -> append(text, delta, budget);
+                case CanonicalStreamEvent.ReasoningDelta(String delta) -> append(reasoning, delta, budget / 2);
                 case CanonicalStreamEvent.ToolCallStart(int index, String id, String name) ->
                         toolCall(index).setMeta(id, name);
                 case CanonicalStreamEvent.ToolCallArgsDelta(int index, String id, String name, String argsDelta) -> {
                     ToolCallAcc acc = toolCall(index);
                     acc.setMeta(id, name);
-                    acc.appendArgs(argsDelta, Math.min(2048, budget / 4));
+                    appendArgs(acc, argsDelta);
                 }
                 case CanonicalStreamEvent.ToolCallComplete(int index, String id, String name, JsonNode arguments) -> {
                     ToolCallAcc acc = toolCall(index);
                     acc.setMeta(id, name);
                     if (arguments != null && !arguments.isNull()) {
-                        acc.appendArgs(arguments.toString(), Math.min(2048, budget / 4));
+                        appendArgs(acc, arguments.toString());
                     }
                 }
                 case CanonicalStreamEvent.MessageEnd(StopReason reason) -> {
@@ -122,7 +124,7 @@ public final class ResponsePreviewCapture {
 
         /** 解析同协议直通 SSE 的单条 {@code data:} JSON 负载并增量聚合正文、思考与工具调用。 */
         public void onRawSseData(String jsonData) {
-            if (!enabled || jsonData == null || jsonData.isBlank() || "[DONE]".equals(jsonData)) return;
+            if (jsonData == null || jsonData.isBlank() || "[DONE]".equals(jsonData)) return;
             JsonNode node;
             try {
                 node = json.readTree(jsonData);
@@ -139,17 +141,17 @@ public final class ResponsePreviewCapture {
                 if (!finish.isEmpty()) stopReason = finish;
                 JsonNode delta = first.path("delta");
                 if (delta.isObject()) {
-                    appendBounded(text, delta.path("content").asString(""), budget);
+                    append(text, delta.path("content").asString(""), budget);
                     String r = delta.path("reasoning_content").asString("");
                     if (r.isEmpty()) r = delta.path("reasoning").asString("");
-                    appendBounded(reasoning, r, budget / 2);
+                    append(reasoning, r, budget / 2);
                     JsonNode tcs = delta.path("tool_calls");
                     if (tcs.isArray()) {
                         for (JsonNode tc : tcs) {
                             int idx = tc.path("index").asInt(toolCalls.size());
                             ToolCallAcc acc = toolCall(idx);
                             acc.setMeta(tc.path("id").asString(""), tc.path("function").path("name").asString(""));
-                            acc.appendArgs(tc.path("function").path("arguments").asString(""), Math.min(2048, budget / 4));
+                            appendArgs(acc, tc.path("function").path("arguments").asString(""));
                         }
                     }
                 }
@@ -166,9 +168,9 @@ public final class ResponsePreviewCapture {
                     if ("tool_use".equals(bType)) {
                         toolCall(idx).setMeta(block.path("id").asString(""), block.path("name").asString(""));
                     } else if ("text".equals(bType)) {
-                        appendBounded(text, block.path("text").asString(""), budget);
+                        append(text, block.path("text").asString(""), budget);
                     } else if ("thinking".equals(bType)) {
-                        appendBounded(reasoning, block.path("thinking").asString(""), budget / 2);
+                        append(reasoning, block.path("thinking").asString(""), budget / 2);
                     }
                 }
                 case "content_block_delta" -> {
@@ -176,10 +178,10 @@ public final class ResponsePreviewCapture {
                     JsonNode delta = node.path("delta");
                     String dType = delta.path("type").asString("");
                     switch (dType) {
-                        case "text_delta" -> appendBounded(text, delta.path("text").asString(""), budget);
-                        case "thinking_delta" -> appendBounded(reasoning, delta.path("thinking").asString(""), budget / 2);
+                        case "text_delta" -> append(text, delta.path("text").asString(""), budget);
+                        case "thinking_delta" -> append(reasoning, delta.path("thinking").asString(""), budget / 2);
                         case "input_json_delta" ->
-                                toolCall(idx).appendArgs(delta.path("partial_json").asString(""), Math.min(2048, budget / 4));
+                                appendArgs(toolCall(idx), delta.path("partial_json").asString(""));
                         default -> {}
                     }
                 }
@@ -187,9 +189,9 @@ public final class ResponsePreviewCapture {
                     String sr = node.path("delta").path("stop_reason").asString("");
                     if (!sr.isEmpty()) stopReason = sr;
                 }
-                case "response.output_text.delta" -> appendBounded(text, node.path("delta").asString(""), budget);
+                case "response.output_text.delta" -> append(text, node.path("delta").asString(""), budget);
                 case "response.reasoning_summary_text.delta", "response.reasoning_text.delta" ->
-                        appendBounded(reasoning, node.path("delta").asString(""), budget / 2);
+                        append(reasoning, node.path("delta").asString(""), budget / 2);
                 case "response.output_item.added" -> {
                     JsonNode item = node.path("item");
                     if ("function_call".equals(item.path("type").asString(""))) {
@@ -199,7 +201,7 @@ public final class ResponsePreviewCapture {
                 }
                 case "response.function_call_arguments.delta" -> {
                     int idx = node.path("output_index").asInt(0);
-                    toolCall(idx).appendArgs(node.path("delta").asString(""), Math.min(2048, budget / 4));
+                    appendArgs(toolCall(idx), node.path("delta").asString(""));
                 }
                 case "response.completed", "response.incomplete" -> {
                     String status = node.path("response").path("status").asString("");
@@ -220,6 +222,21 @@ public final class ResponsePreviewCapture {
                 if (!acc.args.isEmpty()) obj.put("arguments", acc.args.toString());
             }
             return serializePreview(text.toString(), reasoning.toString(), tcArr, stopReason, budget, json);
+        }
+
+        /** 已收到的输出内容（正文、思考、工具参数）估算 Token 数，不受预览长度上限影响。 */
+        public double estimatedTokens() {
+            return tokens;
+        }
+
+        private void append(StringBuilder target, String chunk, int limit) {
+            tokens += TokenEstimator.ofText(chunk);
+            if (enabled) appendBounded(target, chunk, limit);
+        }
+
+        private void appendArgs(ToolCallAcc acc, String chunk) {
+            tokens += TokenEstimator.ofText(chunk);
+            if (enabled) acc.appendArgs(chunk, Math.min(2048, budget / 4));
         }
 
         private ToolCallAcc toolCall(int index) {

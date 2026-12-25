@@ -14,14 +14,6 @@ import org.springframework.data.repository.query.Param;
 public interface RequestLogRepository extends JpaRepository<RequestLogEntity, UUID>,
         JpaSpecificationExecutor<RequestLogEntity> {
 
-    /** 统计单个 API Key 累计总花费（用于 total 预算校验）。 */
-    @Query("select coalesce(sum(l.cost), 0) from RequestLogEntity l where l.apiKeyId = :apiKeyId")
-    BigDecimal sumCostByApiKey(@Param("apiKeyId") long apiKeyId);
-
-    /** 统计单个 API Key 自指定时间起的周期花费（走 request_logs_key_idx 索引）。 */
-    @Query("select coalesce(sum(l.cost), 0) from RequestLogEntity l where l.apiKeyId = :apiKeyId and l.createdAt >= :since")
-    BigDecimal sumCostByApiKeySince(@Param("apiKeyId") long apiKeyId, @Param("since") OffsetDateTime since);
-
     long countByRequestPreviewIsNotNull();
 
     @Query("select min(l.createdAt) from RequestLogEntity l")

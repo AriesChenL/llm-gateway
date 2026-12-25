@@ -62,9 +62,14 @@ public class RelayService {
             // 调用方断开或上游中途出错；已经拿到的用量照样计费并记录
             ctx.failed(null, e.toString());
         } finally {
-            int status = ctx.statusCode() != null ? ctx.statusCode() : res.getStatus();
-            metrics.recordRelay(ctx, status);
-            if (ctx.traceable()) settle(ctx);
+            try {
+                int status = ctx.statusCode() != null ? ctx.statusCode() : res.getStatus();
+                if (ctx.traceable()) ctx.estimateMissingUsage();
+                metrics.recordRelay(ctx, status);
+                if (ctx.traceable()) settle(ctx);
+            } finally {
+                billing.release(ctx.hold());
+            }
         }
     }
 

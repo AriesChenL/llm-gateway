@@ -35,6 +35,10 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
+    # 要大于 GATEWAY_SHUTDOWN_TIMEOUT（默认 120s），否则进行中的流式请求会被强杀，丢掉这部分扣费
+    stop_grace_period: 150s
+    volumes:
+      - backend_data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -45,7 +49,7 @@ services:
       - path: .env
         required: false
     environment:
-      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-gateway}
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-gateway}?reWriteBatchedInserts=true
       DB_USER: ${DB_USER:-gateway}
       DB_PASSWORD: ${DB_PASSWORD:-gateway}
       REDIS_URL: ${REDIS_URL-redis://redis:6379}
@@ -84,3 +88,4 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  backend_data:

@@ -59,6 +59,7 @@ public class RequestLogEntity implements Persistable<UUID> {
     @JdbcTypeCode(SqlTypes.JSON)
     private Map<String, String> customHeaders;
     private String responsePreview;
+    private boolean usageEstimated;
     @Transient
     private boolean isNew = true;
 
@@ -95,6 +96,7 @@ public class RequestLogEntity implements Persistable<UUID> {
         e.sessionId = l.sessionId();
         e.customHeaders = l.customHeaders() == null || l.customHeaders().isEmpty() ? null : Map.copyOf(l.customHeaders());
         e.responsePreview = l.responsePreview();
+        e.usageEstimated = l.usageEstimated();
         return e;
     }
 
@@ -102,7 +104,7 @@ public class RequestLogEntity implements Persistable<UUID> {
         return new RequestLog(traceId, createdAt, userId, apiKeyId, protocol, model, requestedModel, stream, channelId, upstreamModel,
                 statusCode, error, attempts, ttftMs, durationMs, inputTokens, outputTokens, cacheReadTokens,
                 cacheWriteTokens, cost, systemHash, prefixHash, messageCount, requestPreview,
-                fallbackFromModel, fallbackReason, clientApp, sessionId, customHeaders, responsePreview);
+                fallbackFromModel, fallbackReason, clientApp, sessionId, customHeaders, responsePreview, usageEstimated);
     }
 
     @Override
