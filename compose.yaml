@@ -40,11 +40,15 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # .env 里的其余 GATEWAY_* 选项原样传给后端；下面 environment 里的同名项优先
+    env_file:
+      - path: .env
+        required: false
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-gateway}
       DB_USER: ${DB_USER:-gateway}
       DB_PASSWORD: ${DB_PASSWORD:-gateway}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_URL: ${REDIS_URL-redis://redis:6379}
       GATEWAY_SECRET: ${GATEWAY_SECRET:?请先在 .env 中设置 GATEWAY_SECRET}
       GATEWAY_ADMIN_TOKEN: ${GATEWAY_ADMIN_TOKEN:?请先在 .env 中设置 GATEWAY_ADMIN_TOKEN}
       ACTUATOR_HEALTH_DETAILS: ${ACTUATOR_HEALTH_DETAILS:-never}
@@ -69,7 +73,8 @@ services:
     environment:
       BACKEND_UPSTREAM: backend:8080
     ports:
-      - "${GATEWAY_PORT:-8080}:80"
+      # 默认只监听本机；对外提供服务请在前面放一层 HTTPS 反向代理，或显式设 GATEWAY_BIND=0.0.0.0
+      - "${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8080}:80"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
       interval: 15s

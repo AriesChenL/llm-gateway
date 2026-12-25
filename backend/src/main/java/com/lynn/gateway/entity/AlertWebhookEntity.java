@@ -1,5 +1,6 @@
 package com.lynn.gateway.entity;
 
+import com.lynn.gateway.security.EncryptedProxyUrlConverter;
 import com.lynn.gateway.security.EncryptedStringConverter;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
@@ -25,6 +26,8 @@ public class AlertWebhookEntity {
     private Long id;
     private String name;
     private String provider;
+    /** 地址本身就是凭据，加密落库；转换器兼容升级前写入的明文地址。 */
+    @Convert(converter = EncryptedProxyUrlConverter.class)
     private String url;
     @Convert(converter = EncryptedStringConverter.class)
     private String secret;

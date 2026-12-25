@@ -145,7 +145,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-启动后访问（端口由 `.env` 的 `GATEWAY_PORT` 控制，默认 `8080`）：
+启动后访问（端口由 `.env` 的 `GATEWAY_PORT` 控制，默认 `8080`；默认只监听本机，对外提供服务请放在 HTTPS 反向代理之后，或设置 `GATEWAY_BIND=0.0.0.0`）：
 - **管理后台**：`http://localhost:8080/`（使用 `GATEWAY_ADMIN_TOKEN` 登录）
 - **网关 API**：`http://localhost:8080/v1/chat/completions`、`/v1/responses`、`/v1/messages`、`/v1/embeddings`、`/v1/models`
 - **健康检查**：`GET http://localhost:8080/healthz`（Actuator `/actuator/*` 与 Prometheus 指标默认仅在容器内网暴露）

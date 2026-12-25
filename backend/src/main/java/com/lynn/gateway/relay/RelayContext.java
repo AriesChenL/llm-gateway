@@ -20,6 +20,8 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** 一次转发请求在 {@link RelayFilter} 链中流转时的状态，最终生成这次请求的 trace。 */
 public class RelayContext {
+    private static final String UNKNOWN_MODEL = "unknown";
+
     private final ProtocolAdapter protocol;
     private final RelayOperation operation;
     private final HttpServletRequest request;
@@ -34,6 +36,7 @@ public class RelayContext {
     private ObjectNode body;
     private String model;
     private String requestedModel;
+    private boolean modelResolved;
     private boolean stream;
     private Quote quote;
     private Long channelId;
@@ -74,6 +77,8 @@ public class RelayContext {
     public ApiKey apiKey() { return apiKey; }
     public ObjectNode body() { return body; }
     public String model() { return model; }
+    /** 指标与统计使用的模型名：目录里没有的名字由调用方随意填写，统一记为 unknown。 */
+    public String reportedModel() { return modelResolved ? model : UNKNOWN_MODEL; }
     public boolean stream() { return stream; }
     public Quote quote() { return quote; }
     public BigDecimal channelPriceMultiplier() { return channelPriceMultiplier; }
@@ -134,6 +139,7 @@ public class RelayContext {
     public void resolvedModel(String canonical) {
         if (!canonical.equals(model)) requestedModel = model;
         this.model = canonical;
+        this.modelResolved = true;
     }
 
     public void attempted(Attempt attempt) { attempts.add(attempt); }
@@ -166,7 +172,8 @@ public class RelayContext {
     public RequestLog toLog(BigDecimal cost, int finalDurationMs) {
         TracePrefixSnapshot snap = deferredPrefixSnapshot != null ? deferredPrefixSnapshot.get() : null;
         if (snap == null) snap = TracePrefixSnapshot.EMPTY;
-        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), traceProtocol(), model, requestedModel, stream, channelId,
+        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), traceProtocol(), reportedModel(),
+                modelResolved ? requestedModel : model, stream, channelId,
                 upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, finalDurationMs,
                 usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost,
                 snap.systemHash(), snap.prefixHash(), snap.messageCount(), snap.requestPreview(),

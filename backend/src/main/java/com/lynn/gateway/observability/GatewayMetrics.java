@@ -23,7 +23,7 @@ public class GatewayMetrics {
     /** 记录一次转发请求的结果、耗时和 token 用量。 */
     public void recordRelay(RelayContext ctx, int statusCode) {
         String protocol = ctx.traceProtocol();
-        String model = ctx.model() != null ? ctx.model() : "unknown";
+        String model = ctx.reportedModel();
         String stream = Boolean.toString(ctx.stream());
         String status = Integer.toString(statusCode);
         String outcome = statusCode >= 200 && statusCode < 400 ? "success" : "error";

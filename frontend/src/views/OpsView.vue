@@ -313,7 +313,7 @@ async function applyImport() {
           </div>
         </div>
         <div class="info-strip">
-          <PhShieldCheck :size="14" />安全保障：导出文件绝不包含上游明文 API Key、代理密码或 Webhook 签名密钥，可直接纳入备份或 Git 版本控制。
+          <PhShieldCheck :size="14" />安全保障：导出文件不含上游 API Key、代理密码、Webhook 完整地址与签名密钥；也不含用户、余额与 API Key，不能代替数据库备份。
         </div>
         <pre v-if="exportedPreview" class="json-box mono">{{ exportedPreview }}</pre>
       </section>

@@ -8,6 +8,9 @@ server {
     # 与后端 30MB 请求体上限匹配，留出编码余量
     client_max_body_size 32m;
 
+    # 安全响应头（location 内自己写了 add_header 就不会继承，需要重复声明）
+    add_header X-Content-Type-Options "nosniff" always;
+
     # 容器健康检查端点（不转发给后端）
     location = /healthz {
         access_log off;
@@ -22,7 +25,8 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # 用真实来源覆盖，避免调用方伪造来源 IP
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
 
         proxy_buffering off;
@@ -42,7 +46,8 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # 用真实来源覆盖，避免调用方伪造来源 IP
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
 
         proxy_buffering off;
@@ -58,12 +63,17 @@ server {
     location /assets/ {
         expires 30d;
         add_header Cache-Control "public, immutable";
+        add_header X-Content-Type-Options "nosniff" always;
         try_files $uri =404;
     }
 
     # Vue SPA 路由回退；index.html 不强缓存，确保发版立即生效
     location / {
         add_header Cache-Control "no-cache";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Frame-Options "DENY" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
         try_files $uri $uri/ /index.html;
     }
 }

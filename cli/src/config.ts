@@ -59,15 +59,24 @@ export function clearStoredConfig(env: NodeJS.ProcessEnv = process.env): boolean
   return true
 }
 
-/** 解析最终生效的网关地址与管理令牌：命令行参数 > 环境变量 > ~/.llmgw/config.json。 */
+/**
+ * 解析最终生效的网关地址与管理令牌：命令行参数 > 环境变量 > ~/.llmgw/config.json。
+ * 令牌只发往与它一起配置的地址：只改 `--url` 而不同时给出令牌时，不会把已保存的令牌发给新地址。
+ */
 export function resolveAuth(
   flagUrl?: string,
   flagToken?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): CliConfig | null {
   const stored = loadStoredConfig(env)
-  const rawUrl = flagUrl?.trim() || env.LLMGW_URL?.trim() || stored.url?.trim() || ''
-  const token = flagToken?.trim() || env.LLMGW_TOKEN?.trim() || stored.token?.trim() || ''
-  if (!rawUrl || !token) return null
-  return { url: normalizeBaseUrl(rawUrl), token }
+  const envUrl = env.LLMGW_URL?.trim() || ''
+  const storedUrl = stored.url?.trim() || ''
+  const rawUrl = flagUrl?.trim() || envUrl || storedUrl
+  if (!rawUrl) return null
+  const url = normalizeBaseUrl(rawUrl)
+  const boundTo = (owner: string) => owner !== '' && normalizeBaseUrl(owner) === url
+  const envToken = boundTo(envUrl || storedUrl || rawUrl) ? env.LLMGW_TOKEN?.trim() : ''
+  const storedToken = boundTo(storedUrl) ? stored.token?.trim() : ''
+  const token = flagToken?.trim() || envToken || storedToken || ''
+  return token ? { url, token } : null
 }

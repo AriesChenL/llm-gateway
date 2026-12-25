@@ -25,7 +25,7 @@ const QUOTE_RE = /^>\s?/
 const UL_RE = /^\s*[-*+]\s+/
 const OL_RE = /^\s*\d+\.\s+/
 
-function escapeHtml(raw: string): string {
+export function escapeHtml(raw: string): string {
   if (!raw || !/[&<>"']/.test(raw)) return raw
   return raw.replace(HTML_ESCAPE_RE, (ch) => HTML_ESCAPE_MAP[ch])
 }

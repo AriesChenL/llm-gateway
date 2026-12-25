@@ -3,6 +3,7 @@ package com.lynn.gateway.admin;
 import com.lynn.gateway.admin.dto.ChannelTestResult;
 import com.lynn.gateway.admin.dto.UpstreamModels;
 import com.lynn.gateway.admin.dto.UpstreamModelsRequest;
+import com.lynn.gateway.audit.AdminAuditService;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.entity.ChannelEntity;
@@ -13,6 +14,7 @@ import com.lynn.gateway.protocol.embedding.EmbeddingRegistry;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.upstream.ProxyConfig;
 import com.lynn.gateway.upstream.UpstreamClient;
+import com.lynn.gateway.upstream.UpstreamOrigin;
 import com.lynn.gateway.upstream.UpstreamResponse;
 import com.lynn.gateway.upstream.sdk.SdkInvocationException;
 import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
@@ -40,15 +42,18 @@ public class ChannelTester {
     private final ProtocolRegistry protocols;
     private final EmbeddingRegistry embeddings;
     private final VendorSdkRegistry sdkRegistry;
+    private final AdminAuditService audit;
 
     public ChannelTester(ChannelRepository channels, UpstreamClient upstream, JsonMapper json,
-                         ProtocolRegistry protocols, EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry) {
+                         ProtocolRegistry protocols, EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry,
+                         AdminAuditService audit) {
         this.channels = channels;
         this.upstream = upstream;
         this.json = json;
         this.protocols = protocols;
         this.embeddings = embeddings;
         this.sdkRegistry = sdkRegistry;
+        this.audit = audit;
     }
 
     public ChannelTestResult test(long channelId, String requestedModel) {
@@ -139,10 +144,15 @@ public class ChannelTester {
             throw GatewayException.badRequest("baseUrl must be an http(s) URL");
         }
         if (key == null) throw GatewayException.badRequest("apiKey is required");
+        if (stored != null && (req.apiKey() == null || req.apiKey().isBlank())) {
+            UpstreamOrigin.requireSameForStoredKey(stored.toChannel().baseUrl(), baseUrl);
+        }
 
         String storedProxy = stored == null ? null : stored.toChannel().proxyUrl();
         String proxyUrl = ProxyConfig.resolveForProbe(req.proxyUrl(), storedProxy);
 
+        audit.record("channel.probe_models", "channel", stored == null ? null : Long.toString(stored.getId()),
+                "拉取上游模型列表：" + baseUrl, null, null);
         Channel probe = new Channel(0, "probe", protocol.id(), baseUrl, key, proxyUrl, Map.of(), 0, 1);
         if (protocol.usesSdkForAdminProbe()) {
             try {

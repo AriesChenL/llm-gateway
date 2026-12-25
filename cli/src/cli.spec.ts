@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseArgs } from './args.js'
+import { resolveAuth, saveStoredConfig } from './config.js'
 import { runCli } from './index.js'
 
 function mockResponse(status: number, body: unknown): Response {
@@ -94,6 +95,19 @@ describe('llmgw CLI', () => {
     })
     expect(whoamiCode).toBe(0)
     expect(JSON.parse(out).name).toBe('codex-ops')
+  })
+
+  it('never sends a saved or env token to a different address', () => {
+    const env = tempConfigEnv()
+    saveStoredConfig({ url: 'https://gw.example.com', token: 'saved' }, env)
+    expect(resolveAuth(undefined, undefined, env)?.token).toBe('saved')
+    expect(resolveAuth('https://gw.example.com/', undefined, env)?.token).toBe('saved')
+    expect(resolveAuth('https://evil.example', undefined, env)).toBeNull()
+    expect(resolveAuth('https://other.example', 'explicit', env)?.token).toBe('explicit')
+
+    const withEnv = { ...env, LLMGW_URL: 'https://env.example', LLMGW_TOKEN: 'from-env' }
+    expect(resolveAuth(undefined, undefined, withEnv)?.token).toBe('from-env')
+    expect(resolveAuth('https://evil.example', undefined, withEnv)).toBeNull()
   })
 
   it('provisions an API key via keys create with exact backend DTO fields', async () => {
