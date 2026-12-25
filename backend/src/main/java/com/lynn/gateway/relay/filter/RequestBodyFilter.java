@@ -63,7 +63,7 @@ public class RequestBodyFilter implements RelayFilter {
     /** 在途请求体合计不超过堆的四分之一：虚拟线程不限并发，不拦的话一批大图请求就能撑爆内存。 */
     private void reserveMemory(RelayContext ctx) {
         long declared = ctx.request().getContentLengthLong();
-        int kb = (int) (Math.clamp(declared < 0 ? MAX_BODY : declared, 0, MAX_BODY) / 1024 + 1);
+        int kb = Math.clamp(declared < 0 ? MAX_BODY : declared, 0, MAX_BODY) / 1024 + 1;
         if (!memoryKb.tryAcquire(kb)) {
             throw new GatewayException(503, "overloaded_error", "gateway is handling too much request data, retry shortly")
                     .retryAfter(Duration.ofSeconds(1));

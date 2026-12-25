@@ -97,12 +97,6 @@ public class GatewayRedisConfiguration {
 
     static void handleClusterMessage(String payload, String selfInstanceId,
                                      RelayCatalog catalog, StoredBreakerSettings breakerSettings,
-                                     AlertDispatcher alertDispatcher, AccountCache accountCache) {
-        handleClusterMessage(payload, selfInstanceId, catalog, breakerSettings, alertDispatcher, accountCache, null, null);
-    }
-
-    static void handleClusterMessage(String payload, String selfInstanceId,
-                                     RelayCatalog catalog, StoredBreakerSettings breakerSettings,
                                      AlertDispatcher alertDispatcher, AccountCache accountCache,
                                      StoredTraceHeaderSettings traceHeaderSettings,
                                      AdminTokenService adminTokenService) {
@@ -130,15 +124,11 @@ public class GatewayRedisConfiguration {
                 accountCache.evictAllLocal();
                 log.debug("evicted local account cache from cluster event");
             } else if (event == ClusterEvent.TRACE_HEADERS) {
-                if (traceHeaderSettings != null) {
-                    traceHeaderSettings.reload();
-                    log.debug("reloaded trace header settings from cluster event");
-                }
+                traceHeaderSettings.reload();
+                log.debug("reloaded trace header settings from cluster event");
             } else if (event == ClusterEvent.ADMIN_TOKENS) {
-                if (adminTokenService != null) {
-                    adminTokenService.evictAllLocal();
-                    log.debug("evicted local admin token cache from cluster event");
-                }
+                adminTokenService.evictAllLocal();
+                log.debug("evicted local admin token cache from cluster event");
             } else {
                 event.catalogPart().ifPresent(part -> {
                     catalog.evictLocal(part);

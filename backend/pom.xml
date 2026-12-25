@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.2.0</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
@@ -17,12 +17,10 @@
 
     <properties>
         <java.version>25</java.version>
-        <tomcat.version>11.0.30</tomcat.version>
-        <hibernate.version>7.4.18.Final</hibernate.version>
-        <netty.version>4.2.22.Final</netty.version>
-        <postgresql.version>42.7.15</postgresql.version>
         <commons-codec.version>1.23.0</commons-codec.version>
-        <okhttp.version>4.12.1</okhttp.version>
+        <!-- 修复 CVE-2026-142546、CVE-2026-150521；Spring Boot 自带版本跟上后可删 -->
+        <jackson-bom.version>3.1.10</jackson-bom.version>
+        <okhttp.version>5.5.1</okhttp.version>
         <resilience4j.version>2.4.0</resilience4j.version>
     </properties>
 
@@ -34,6 +32,12 @@
                 <version>${okhttp.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
+            </dependency>
+            <!-- Mockito 带入的旧版本有已知漏洞，仅测试使用 -->
+            <dependency>
+                <groupId>org.objenesis</groupId>
+                <artifactId>objenesis</artifactId>
+                <version>3.6</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -95,7 +99,7 @@
         </dependency>
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>okhttp</artifactId>
+            <artifactId>okhttp-jvm</artifactId>
         </dependency>
 
         <dependency>

@@ -220,7 +220,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | `relay` | 转发入口与责任链：鉴权 → 解析 → 限流 → 模型解析 → 额度检查 → 转发 → 异步结算 | 新增步骤实现 `RelayFilter` |
 | `protocol` | 多协议适配器与统一 IR（`protocol/ir`、`protocol/embedding`） | 新协议实现 `ProtocolAdapter` / `EmbeddingAdapter` |
-| `upstream` | OkHttp 4.12 直连 / 代理客户端与流空闲超时守卫；六种协议共用 | — |
+| `upstream` | OkHttp 5 直连 / 代理客户端与流空闲超时守卫；六种协议共用 | — |
 | `routing` | 渠道选择策略（默认加权 Rendezvous Hashing `AffinityChannelSelector`） | 替换策略实现 `ChannelSelector` |
 | `breaker` | 渠道熔断（`ChannelHealthBackend`）、TTFT 软降级（`ChannelLatencyStore`）与熔断规则 | 新规则新增 `BreakerRule` Bean |
 | `billing` | 短 TTL 账户缓存（`AccountCache`）、周期预算校验、标准/阶梯/分时计价引擎与异步批量结算队列 | 自定义计价实现 `PricingPolicy` |

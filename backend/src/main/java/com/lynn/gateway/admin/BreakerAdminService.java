@@ -17,7 +17,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,12 +29,6 @@ public class BreakerAdminService {
     private final ClusterBroadcaster broadcaster;
     private final AdminAuditService audit;
 
-    public BreakerAdminService(BreakerSettingsRepository settingsRepo, BreakerRuleRepository rules,
-                               StoredBreakerSettings source, ClusterBroadcaster broadcaster) {
-        this(settingsRepo, rules, source, broadcaster, AdminAuditService.NOOP);
-    }
-
-    @Autowired
     public BreakerAdminService(BreakerSettingsRepository settingsRepo, BreakerRuleRepository rules,
                                StoredBreakerSettings source, ClusterBroadcaster broadcaster,
                                AdminAuditService audit) {

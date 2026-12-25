@@ -28,7 +28,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -51,12 +50,6 @@ public class UserAdminService {
     private final AccountCache accountCache;
     private final ClusterBroadcaster broadcaster;
 
-    public UserAdminService(UserRepository users, ApiKeyRepository keys, ModelRepository models,
-                            ApplicationEventPublisher events, AnalyticsRepository analytics) {
-        this(users, keys, models, events, analytics, AdminAuditService.NOOP, new AccountCache(users), _ -> {});
-    }
-
-    @Autowired
     public UserAdminService(UserRepository users, ApiKeyRepository keys, ModelRepository models,
                             ApplicationEventPublisher events, AnalyticsRepository analytics,
                             AdminAuditService audit, AccountCache accountCache, ClusterBroadcaster broadcaster) {

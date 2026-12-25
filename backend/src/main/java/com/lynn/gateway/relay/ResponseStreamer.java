@@ -48,14 +48,9 @@ public class ResponseStreamer {
     private final JsonMapper json;
     private final TraceProperties traceProperties;
 
-    @org.springframework.beans.factory.annotation.Autowired
     public ResponseStreamer(JsonMapper json, TraceProperties traceProperties) {
         this.json = json;
         this.traceProperties = traceProperties == null ? TraceProperties.defaults() : traceProperties;
-    }
-
-    public ResponseStreamer(JsonMapper json) {
-        this(json, TraceProperties.defaults());
     }
 
     /**
