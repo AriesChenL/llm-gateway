@@ -1,6 +1,7 @@
 package com.lynn.gateway.breaker;
 
 import com.lynn.gateway.cluster.RedisEnabledCondition;
+import com.lynn.gateway.cluster.RedisFailover;
 import com.lynn.gateway.cluster.RedisProperties;
 import java.time.Duration;
 import java.time.Instant;
@@ -12,7 +13,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -37,11 +37,12 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
     private static final Logger log = LoggerFactory.getLogger(RedisChannelHealthBackend.class);
     private static final long BASE_TTL_MS = Duration.ofHours(24).toMillis();
 
-    /** 原子申请渠道调用名额：1 表示允许，0 表示熔断中或半开名额已满。 */
+    /** 原子申请渠道调用名额：0 表示熔断中或半开名额已满，1 表示正常放行，2 表示拿到半开试探名额。 */
     private static final DefaultRedisScript<Long> TRY_ACQUIRE_SCRIPT = new DefaultRedisScript<>("""
             local stateKey = KEYS[1]
             local halfOpenCalls = tonumber(ARGV[1])
             local ttlMs = tonumber(ARGV[2])
+            local leaseMs = tonumber(ARGV[3])
             local t = redis.call('TIME')
             local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
 
@@ -55,17 +56,22 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
               if nowMs < openUntil then
                 return 0
               end
-              redis.call('HSET', stateKey, 'state', 'HALF_OPEN', 'halfOpenInFlight', 1)
+              redis.call('HSET', stateKey, 'state', 'HALF_OPEN', 'halfOpenInFlight', 1, 'probeAtMs', nowMs)
               redis.call('PEXPIRE', stateKey, ttlMs)
-              return 1
+              return 2
             end
 
             if state == 'HALF_OPEN' then
               local inFlight = tonumber(redis.call('HGET', stateKey, 'halfOpenInFlight') or '0')
+              -- 占着名额却迟迟没有结果，多半是持有的实例已经没了
+              local probeAt = tonumber(redis.call('HGET', stateKey, 'probeAtMs') or '0')
+              if nowMs - probeAt > leaseMs then
+                inFlight = 0
+              end
               if inFlight < halfOpenCalls then
-                redis.call('HINCRBY', stateKey, 'halfOpenInFlight', 1)
+                redis.call('HSET', stateKey, 'halfOpenInFlight', inFlight + 1, 'probeAtMs', nowMs)
                 redis.call('PEXPIRE', stateKey, ttlMs)
-                return 1
+                return 2
               end
               return 0
             end
@@ -104,6 +110,7 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
             local tripReason = ARGV[8]
             local configSig = ARGV[9]
             local baseTtlMs = tonumber(ARGV[10])
+            local isProbe = ARGV[11] == '1'
 
             local t = redis.call('TIME')
             local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -138,7 +145,10 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
               return 1
             end
 
-            -- 2. 半开试探结束
+            -- 2. 半开试探结束；熔断前发出的老请求不参与判断
+            if state == 'HALF_OPEN' and not isProbe then
+              return 0
+            end
             if state == 'HALF_OPEN' then
               local nextInFlight = math.max(0, inFlight - 1)
               if fault == '1' then
@@ -246,46 +256,43 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
 
     private final StringRedisTemplate redis;
     private final RedisProperties props;
+    private final RedisFailover failover;
     private final JsonMapper json;
     private final LocalChannelHealthBackend fallback = new LocalChannelHealthBackend();
 
-    public RedisChannelHealthBackend(StringRedisTemplate redis, RedisProperties props, JsonMapper json) {
+    public RedisChannelHealthBackend(StringRedisTemplate redis, RedisProperties props, RedisFailover failover,
+                                     JsonMapper json) {
         this.redis = redis;
         this.props = props;
+        this.failover = failover;
         this.json = json;
     }
 
     @Override
-    public boolean tryAcquire(long channelId, BreakerSettings.ErrorRate config) {
-        try {
+    public Admission acquire(long channelId, BreakerSettings.ErrorRate config) {
+        return failover.call("breaker tryAcquire", () -> {
             Long allowed = redis.execute(TRY_ACQUIRE_SCRIPT,
                     List.of(stateKey(channelId)),
                     Integer.toString(config.halfOpenCalls()),
-                    Long.toString(BASE_TTL_MS));
-            return allowed == null || allowed == 1L;
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis breaker tryAcquire failed for channel {}, falling back to local: {}", channelId, e.getMessage());
-            return fallback.tryAcquire(channelId, config);
-        }
+                    Long.toString(BASE_TTL_MS),
+                    Long.toString(PROBE_LEASE.toMillis()));
+            if (allowed == null || allowed == 1L) return Admission.ALLOWED;
+            return allowed == 2L ? Admission.PROBE : Admission.REJECTED;
+        }, () -> fallback.acquire(channelId, config));
     }
 
     @Override
     public void release(long channelId, BreakerSettings.ErrorRate config) {
-        try {
+        failover.run("breaker release", () -> {
             redis.execute(RELEASE_SCRIPT, List.of(stateKey(channelId)));
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis breaker release failed for channel {}, falling back to local: {}", channelId, e.getMessage());
-            fallback.release(channelId, config);
-        }
+        }, () -> fallback.release(channelId, config));
     }
 
     @Override
-    public Optional<Trip> record(CallOutcome outcome, BreakerSettings.ErrorRate config,
+    public Optional<Trip> record(CallOutcome outcome, boolean probe, BreakerSettings.ErrorRate config,
                                  List<BreakerRule> rules, int historySize) {
         long id = outcome.channelId();
-        try {
+        return failover.call("breaker record", () -> {
             List<CallOutcome> recent = appendAndReadHistory(id, outcome, historySize);
             CallHistory history = () -> recent;
 
@@ -305,7 +312,8 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
                     trip.map(t -> Long.toString(t.openFor().toMillis())).orElse("0"),
                     trip.map(Trip::reason).orElse(""),
                     configSignature(config),
-                    Long.toString(BASE_TTL_MS));
+                    Long.toString(BASE_TTL_MS),
+                    probe ? "1" : "0");
 
             if (action != null && action == 1L && trip.isPresent()) {
                 log.warn("channel {} opened across cluster for {}: {}", id, trip.get().openFor(), trip.get().reason());
@@ -313,38 +321,28 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
                 log.warn("channel {} opened across cluster (action={})", id, action);
             }
             return trip;
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis breaker record failed for channel {}, falling back to local: {}", id, e.getMessage());
-            return fallback.record(outcome, config, rules, historySize);
-        }
+        }, () -> fallback.record(outcome, probe, config, rules, historySize));
     }
 
     @Override
     public void reset(long channelId, BreakerSettings.ErrorRate config) {
-        try {
+        failover.run("breaker reset", () -> {
             redis.delete(List.of(stateKey(channelId), winKey(channelId), histKey(channelId)));
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis breaker reset failed for channel {}: {}", channelId, e.getMessage());
-        }
+        }, () -> {});
         fallback.reset(channelId, config);
     }
 
     @Override
     public void forget(long channelId, BreakerSettings.ErrorRate config) {
-        try {
+        failover.run("breaker forget", () -> {
             redis.delete(List.of(stateKey(channelId), winKey(channelId), histKey(channelId)));
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis breaker forget failed for channel {}: {}", channelId, e.getMessage());
-        }
+        }, () -> {});
         fallback.forget(channelId, config);
     }
 
     @Override
     public ChannelHealthStatus status(long channelId, BreakerSettings.ErrorRate config) {
-        try {
+        return failover.call("breaker status", () -> {
             List<?> raw = redis.execute(STATUS_SCRIPT,
                     List.of(stateKey(channelId), winKey(channelId)),
                     configSignature(config));
@@ -362,11 +360,7 @@ public class RedisChannelHealthBackend implements ChannelHealthBackend {
             Instant openUntil = closed || openUntilStr.isBlank() ? null : Instant.ofEpochMilli(Long.parseLong(openUntilStr));
             String reason = closed || reasonStr.isBlank() ? null : reasonStr;
             return new ChannelHealthStatus(channelId, state, rate, total, openUntil, reason);
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis breaker status failed for channel {}, falling back to local: {}", channelId, e.getMessage());
-            return fallback.status(channelId, config);
-        }
+        }, () -> fallback.status(channelId, config));
     }
 
     private List<CallOutcome> appendAndReadHistory(long channelId, CallOutcome outcome, int historySize) {

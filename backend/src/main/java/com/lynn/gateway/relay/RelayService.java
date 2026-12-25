@@ -53,23 +53,46 @@ public class RelayService {
     private void execute(RelayContext ctx) throws IOException {
         HttpServletResponse res = ctx.response();
         res.setHeader("x-trace-id", ctx.traceId().toString());
+        boolean broken = false;
         try {
             new RelayChain(filters).next(ctx);
         } catch (GatewayException e) {
             ctx.failed(e.status(), e.getMessage());
             writeError(ctx, e);
-        } catch (IOException e) {
-            // 调用方断开或上游中途出错；已经拿到的用量照样计费并记录
+        } catch (ClientDisconnectedException e) {
+            // 已经拿到的用量照样计费并记录
             ctx.failed(null, e.toString());
+        } catch (IOException e) {
+            broken = true;
+            ctx.failed(null, e.getMessage());
+            tellClientItIsBroken(ctx, e);
         } finally {
             try {
                 int status = ctx.statusCode() != null ? ctx.statusCode() : res.getStatus();
                 if (ctx.traceable()) ctx.estimateMissingUsage();
-                metrics.recordRelay(ctx, status);
+                metrics.recordRelay(ctx, broken ? 502 : status);
                 if (ctx.traceable()) settle(ctx);
             } finally {
-                billing.release(ctx.hold());
+                ctx.finish();
             }
+        }
+    }
+
+    /** 上游中途出错：没开始响应就返回标准错误；流式已发出一部分则补一帧错误，避免半截内容被当成完整回答。 */
+    private static void tellClientItIsBroken(RelayContext ctx, IOException e) {
+        try {
+            if (!ctx.response().isCommitted()) {
+                ctx.failed(502, e.getMessage());
+                writeError(ctx, new GatewayException(502, "upstream_error", "upstream failed, trace " + ctx.traceId()));
+            } else if (ctx.stream() && !(e instanceof UpstreamStreamException u && u.clientInformed())) {
+                // 先补一个换行，上游可能断在一行中间
+                String frame = "\n" + ctx.protocol().streamErrorFrame("api_error",
+                        "upstream stream ended unexpectedly, the response is incomplete, trace " + ctx.traceId());
+                ctx.response().getOutputStream().write(frame.getBytes(StandardCharsets.UTF_8));
+                ctx.response().flushBuffer();
+            }
+        } catch (IOException ignored) {
+            // 调用方也断开了
         }
     }
 

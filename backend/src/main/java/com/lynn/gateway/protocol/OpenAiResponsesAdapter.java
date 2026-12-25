@@ -189,6 +189,14 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public String streamErrorFrame(String type, String message) {
+        ObjectNode event = JsonNodeFactory.instance.objectNode()
+                .put("type", "error").put("code", type).put("message", message);
+        event.putNull("param");
+        return "event: error\ndata: " + event + "\n\n";
+    }
+
+    @Override
     public String extractErrorMessage(byte[] body) {
         if (body == null || body.length == 0) return "upstream returned an error";
         String raw = new String(body, StandardCharsets.UTF_8).trim();

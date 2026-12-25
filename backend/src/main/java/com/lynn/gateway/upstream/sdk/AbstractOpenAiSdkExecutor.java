@@ -153,7 +153,7 @@ public abstract class AbstractOpenAiSdkExecutor extends AbstractOpenAiClientExec
                 }
             }
             if (!finished) {
-                callback.onEvent(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
+                throw SdkInvocationException.brokenStream("upstream closed the stream before it finished");
             }
         } catch (OpenAIServiceException e) {
             throw toServiceException(e);

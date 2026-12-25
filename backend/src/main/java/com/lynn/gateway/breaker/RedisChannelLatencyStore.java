@@ -1,15 +1,13 @@
 package com.lynn.gateway.breaker;
 
 import com.lynn.gateway.cluster.RedisEnabledCondition;
+import com.lynn.gateway.cluster.RedisFailover;
 import com.lynn.gateway.cluster.RedisProperties;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -27,7 +25,6 @@ import org.springframework.stereotype.Component;
 @Primary
 @Conditional(RedisEnabledCondition.class)
 public class RedisChannelLatencyStore implements ChannelLatencyStore {
-    private static final Logger log = LoggerFactory.getLogger(RedisChannelLatencyStore.class);
     private static final long BASE_TTL_MS = Duration.ofHours(24).toMillis();
 
     /**
@@ -150,16 +147,18 @@ public class RedisChannelLatencyStore implements ChannelLatencyStore {
 
     private final StringRedisTemplate redis;
     private final RedisProperties props;
+    private final RedisFailover failover;
     private final LocalChannelLatencyStore fallback = new LocalChannelLatencyStore();
 
-    public RedisChannelLatencyStore(StringRedisTemplate redis, RedisProperties props) {
+    public RedisChannelLatencyStore(StringRedisTemplate redis, RedisProperties props, RedisFailover failover) {
         this.redis = redis;
         this.props = props;
+        this.failover = failover;
     }
 
     @Override
     public RecordResult record(long channelId, int ttftMs, BreakerSettings.SlowRouting cfg) {
-        try {
+        return failover.call("latency record", () -> {
             int cap = Math.max(3, cfg.windowSize());
             List<?> raw = redis.execute(RECORD_SCRIPT,
                     List.of(stateKey(channelId), winKey(channelId)),
@@ -178,29 +177,21 @@ public class RedisChannelLatencyStore implements ChannelLatencyStore {
             Instant until = parseInstantOrNull(str(raw.get(2)));
             int samples = Integer.parseInt(str(raw.get(3)));
             return new RecordResult(newlyDegraded, p90, until, samples);
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis latency record failed for channel {}, falling back to local: {}", channelId, e.getMessage());
-            return fallback.record(channelId, ttftMs, cfg);
-        }
+        }, () -> fallback.record(channelId, ttftMs, cfg));
     }
 
     @Override
     public boolean isDegraded(long channelId, BreakerSettings.SlowRouting cfg) {
         if (!cfg.enabled()) return false;
-        try {
+        return failover.call("latency check", () -> {
             Long res = redis.execute(IS_DEGRADED_SCRIPT, List.of(stateKey(channelId)));
             return res == 1L;
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis latency check failed for channel {}, falling back to local: {}", channelId, e.getMessage());
-            return fallback.isDegraded(channelId, cfg);
-        }
+        }, () -> fallback.isDegraded(channelId, cfg));
     }
 
     @Override
     public ChannelLatencyTracker.Snapshot snapshot(long channelId, BreakerSettings.SlowRouting cfg) {
-        try {
+        return failover.call("latency snapshot", () -> {
             List<?> raw = redis.execute(SNAPSHOT_SCRIPT,
                     List.of(stateKey(channelId), winKey(channelId)),
                     cfg.enabled() ? "1" : "0");
@@ -210,21 +201,14 @@ public class RedisChannelLatencyStore implements ChannelLatencyStore {
             Instant until = parseInstantOrNull(str(raw.get(2)));
             int samples = Integer.parseInt(str(raw.get(3)));
             return new ChannelLatencyTracker.Snapshot(degraded, p90, until, samples);
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis latency snapshot failed for channel {}, falling back to local: {}", channelId, e.getMessage());
-            return fallback.snapshot(channelId, cfg);
-        }
+        }, () -> fallback.snapshot(channelId, cfg));
     }
 
     @Override
     public void reset(long channelId) {
-        try {
+        failover.run("latency reset", () -> {
             redis.delete(List.of(stateKey(channelId), winKey(channelId)));
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis latency reset failed for channel {}: {}", channelId, e.getMessage());
-        }
+        }, () -> {});
         fallback.reset(channelId);
     }
 

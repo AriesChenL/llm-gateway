@@ -42,8 +42,10 @@ public class LocalChannelHealthBackend implements ChannelHealthBackend {
     }
 
     @Override
-    public boolean tryAcquire(long channelId, BreakerSettings.ErrorRate config) {
-        return breaker(channelId, config).tryAcquirePermission();
+    public Admission acquire(long channelId, BreakerSettings.ErrorRate config) {
+        CircuitBreaker breaker = breaker(channelId, config);
+        if (!breaker.tryAcquirePermission()) return Admission.REJECTED;
+        return breaker.getState() == CircuitBreaker.State.HALF_OPEN ? Admission.PROBE : Admission.ALLOWED;
     }
 
     @Override
@@ -52,7 +54,7 @@ public class LocalChannelHealthBackend implements ChannelHealthBackend {
     }
 
     @Override
-    public Optional<Trip> record(CallOutcome outcome, BreakerSettings.ErrorRate config,
+    public Optional<Trip> record(CallOutcome outcome, boolean probe, BreakerSettings.ErrorRate config,
                                  List<BreakerRule> rules, int historySize) {
         long id = outcome.channelId();
         History history = histories.computeIfAbsent(id, _ -> new History(historySize));
@@ -61,6 +63,9 @@ public class LocalChannelHealthBackend implements ChannelHealthBackend {
         Breakers active = breakers(config);
         CircuitBreaker breaker = active.registry().circuitBreaker(name(id));
         long nanos = outcome.elapsed().toNanos();
+        if (!probe && breaker.getState() == CircuitBreaker.State.HALF_OPEN) {
+            return Optional.empty();
+        }
         if (outcome.channelFault()) {
             breaker.onError(nanos, TimeUnit.NANOSECONDS, new UpstreamFault(describe(outcome)));
         } else {
@@ -161,6 +166,7 @@ public class LocalChannelHealthBackend implements ChannelHealthBackend {
                 .failureRateThreshold(config.failureRateThreshold())
                 .waitDurationInOpenState(config.openDuration())
                 .permittedNumberOfCallsInHalfOpenState(config.halfOpenCalls())
+                .maxWaitDurationInHalfOpenState(PROBE_LEASE)
                 // 不用后台线程转半开：到期后第一个请求来时再转
                 .automaticTransitionFromOpenToHalfOpenEnabled(false)
                 .build()));

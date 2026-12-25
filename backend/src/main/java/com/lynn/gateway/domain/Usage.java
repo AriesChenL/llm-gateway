@@ -12,6 +12,11 @@ public class Usage {
     /** cacheWrite 中按 1 小时保留的部分（仅 Anthropic），单价高于默认的 5 分钟档。 */
     public long cacheWrite1h;
 
+    /** 换渠道重试前清掉上一个渠道已报告的用量。 */
+    public void clear() {
+        input = output = cacheRead = cacheWrite = cacheWrite1h = 0;
+    }
+
     public long totalInput() {
         return Math.max(0, input) + Math.max(0, cacheRead) + Math.max(0, cacheWrite);
     }

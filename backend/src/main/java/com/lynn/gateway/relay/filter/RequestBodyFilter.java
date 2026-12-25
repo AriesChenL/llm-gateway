@@ -6,6 +6,8 @@ import com.lynn.gateway.relay.RelayChain;
 import com.lynn.gateway.relay.RelayContext;
 import com.lynn.gateway.relay.RelayFilter;
 import java.io.IOException;
+import java.time.Duration;
+import java.util.concurrent.Semaphore;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -22,6 +24,8 @@ public class RequestBodyFilter implements RelayFilter {
 
     private static final int MAX_MODEL_NAME = 256;
 
+    private final Semaphore memoryKb =
+            new Semaphore((int) (Math.max(2L * MAX_BODY, Runtime.getRuntime().maxMemory() / 4) / 1024));
     private final JsonMapper json;
 
     public RequestBodyFilter(JsonMapper json) {
@@ -30,6 +34,7 @@ public class RequestBodyFilter implements RelayFilter {
 
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
+        reserveMemory(ctx);
         byte[] raw = ctx.request().getInputStream().readNBytes(MAX_BODY + 1);
         if (raw.length > MAX_BODY) {
             throw new GatewayException(413, "invalid_request_error", "request body exceeds " + MAX_BODY + " bytes");
@@ -53,6 +58,17 @@ public class RequestBodyFilter implements RelayFilter {
             ctx.parsed(body, model, body.path("stream").asBoolean(false));
         }
         chain.next(ctx);
+    }
+
+    /** 在途请求体合计不超过堆的四分之一：虚拟线程不限并发，不拦的话一批大图请求就能撑爆内存。 */
+    private void reserveMemory(RelayContext ctx) {
+        long declared = ctx.request().getContentLengthLong();
+        int kb = (int) (Math.clamp(declared < 0 ? MAX_BODY : declared, 0, MAX_BODY) / 1024 + 1);
+        if (!memoryKb.tryAcquire(kb)) {
+            throw new GatewayException(503, "overloaded_error", "gateway is handling too much request data, retry shortly")
+                    .retryAfter(Duration.ofSeconds(1));
+        }
+        ctx.onFinish(() -> memoryKb.release(kb));
     }
 
     private static void validateEmbeddingBody(ObjectNode body) {

@@ -27,7 +27,7 @@ public class QuotaFilter implements RelayFilter {
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
         BillingService.Authorization auth = billing.authorize(ctx.apiKey(), ctx.model(), expectedUsage(ctx), ctx.startedAt());
-        ctx.hold(auth.hold());
+        ctx.onFinish(() -> billing.release(auth.hold()));
         if (auth.downgradedModel() != null) {
             ctx.switchedModel(auth.downgradedModel(), "budget_fallback");
         }

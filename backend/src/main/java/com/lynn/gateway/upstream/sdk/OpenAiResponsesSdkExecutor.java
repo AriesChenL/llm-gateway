@@ -253,14 +253,14 @@ public class OpenAiResponsesSdkExecutor extends AbstractOpenAiClientExecutor {
                     if (resp != null && resp.usage().isPresent()) {
                         callback.onEvent(new CanonicalStreamEvent.UsageDelta(decodeUsage(resp.usage().get())));
                     }
-                    if (!finished) {
-                        finished = true;
-                        callback.onEvent(new CanonicalStreamEvent.MessageEnd(StopReason.OTHER));
-                    }
+                    throw SdkInvocationException.brokenStream("upstream reported failure: "
+                            + (resp == null ? "unknown" : resp.error().map(Object::toString).orElse("unknown")));
+                } else if (ev.error().isPresent()) {
+                    throw SdkInvocationException.brokenStream("upstream reported failure: " + ev.error().get().message());
                 }
             }
             if (!finished) {
-                callback.onEvent(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
+                throw SdkInvocationException.brokenStream("upstream closed the stream before it finished");
             }
         } catch (OpenAIServiceException e) {
             throw toServiceException(e);

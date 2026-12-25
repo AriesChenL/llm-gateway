@@ -30,6 +30,11 @@ public class SdkInvocationException extends Exception {
         return new SdkInvocationException(0, failure, message, null, cause);
     }
 
+    /** 上游在 200 流里报错，或没给结束标记就断开；内容不完整，不能当成正常结束。 */
+    public static SdkInvocationException brokenStream(String message) {
+        return networkFailure(CallOutcome.Failure.STREAM_BROKEN, message, null);
+    }
+
     /** 将非 HTTP 状态的运行时/IO 异常统一归类为超时或连接故障。 */
     public static SdkInvocationException fromNetworkError(Throwable cause) {
         CallOutcome.Failure failure = SdkJsonBridge.isTimeout(cause)

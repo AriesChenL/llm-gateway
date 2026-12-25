@@ -1,13 +1,11 @@
 package com.lynn.gateway.alert;
 
 import com.lynn.gateway.cluster.RedisEnabledCondition;
+import com.lynn.gateway.cluster.RedisFailover;
 import com.lynn.gateway.cluster.RedisProperties;
 import java.time.Duration;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Primary;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
@@ -19,28 +17,25 @@ import org.springframework.stereotype.Component;
 @Primary
 @Conditional(RedisEnabledCondition.class)
 public class RedisAlertCooldownStore implements AlertCooldownStore {
-    private static final Logger log = LoggerFactory.getLogger(RedisAlertCooldownStore.class);
 
     private final StringRedisTemplate redis;
     private final RedisProperties props;
+    private final RedisFailover failover;
     private final LocalAlertCooldownStore fallback = new LocalAlertCooldownStore();
 
-    public RedisAlertCooldownStore(StringRedisTemplate redis, RedisProperties props) {
+    public RedisAlertCooldownStore(StringRedisTemplate redis, RedisProperties props, RedisFailover failover) {
         this.redis = redis;
         this.props = props;
+        this.failover = failover;
     }
 
     @Override
     public boolean tryAcquire(String cooldownKey, int cooldownSeconds) {
         if (cooldownSeconds <= 0) return true;
         String key = props.key("alert:cd:" + cooldownKey);
-        try {
+        return failover.call("alert cooldown", () -> {
             Boolean ok = redis.opsForValue().setIfAbsent(key, "1", Duration.ofSeconds(cooldownSeconds));
             return Boolean.TRUE.equals(ok);
-        } catch (DataAccessException e) {
-            if (!props.isFailOpen()) throw e;
-            log.warn("redis alert cooldown failed for {}, falling back to local: {}", cooldownKey, e.getMessage());
-            return fallback.tryAcquire(cooldownKey, cooldownSeconds);
-        }
+        }, () -> fallback.tryAcquire(cooldownKey, cooldownSeconds));
     }
 }

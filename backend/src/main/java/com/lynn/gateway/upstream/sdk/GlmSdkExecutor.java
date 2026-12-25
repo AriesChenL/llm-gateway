@@ -193,7 +193,7 @@ public class GlmSdkExecutor implements VendorSdkExecutor {
                 }
             }
             if (!finished) {
-                callback.onEvent(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
+                throw SdkInvocationException.brokenStream("upstream closed the stream before it finished");
             }
         } catch (RuntimeException e) {
             throw translateRuntime(e);
