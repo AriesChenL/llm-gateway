@@ -19,7 +19,6 @@ import {
 import { toast } from '../notify'
 import { formatTokensShort, formatUsdPrice, getPricingBadges, hasAdvancedPricing } from '../utils/pricing'
 import { getOfficialModelStatus, matchOfficialModel, type OfficialModelSyncStatus } from '../utils/officialPricing'
-import SegmentedControl from './SegmentedControl.vue'
 import StatusBadge from './StatusBadge.vue'
 
 const MAIN_PROVIDERS = new Set(['openai', 'anthropic', 'google', 'deepseek', 'glm', 'qwen', 'moonshotai', 'typesafe', 'x-ai'])
@@ -224,7 +223,7 @@ async function syncUnpricedCatalog() {
   <el-dialog
     append-to-body
     v-model="open"
-    title="一键配置 OpenRouter 统一标价"
+    title="导入官方价格"
     width="min(940px, calc(100vw - 32px))"
     class="official-pricing-dialog"
   >
@@ -234,7 +233,7 @@ async function syncUnpricedCatalog() {
         <PhInfo v-else :size="15" />
         <span>
           <template v-if="isLiveOpenRouter">
-            数据源：<strong>OpenRouter 实时标价</strong>（共 {{ officialModels.length }} 个模型，同步于 {{ catalog?.updatedAt }}），单位 USD / 1M Token，自动转换长上下文阶梯与 UTC 分时规则。
+            数据源：<strong>OpenRouter 实时标价</strong>（共 {{ officialModels.length }} 个模型，同步于 {{ catalog?.updatedAt }}），单位：美元 / 百万 Token。
           </template>
           <template v-else>
             {{ catalog?.notice || '尚未获取到 OpenRouter 实时标价，请点击右侧「重试同步」或手动填写模型价格。' }}
@@ -256,20 +255,14 @@ async function syncUnpricedCatalog() {
         </span>
       </div>
       <el-button size="small" type="primary" plain :loading="syncingUnpriced" @click="syncUnpricedCatalog">
-        一键补全已有未定价模型
+        补全未定价的模型
       </el-button>
     </div>
 
-    <div class="op-toolbar">
-      <SegmentedControl
-        v-model="providerFilter"
-        :options="providerOptions"
-        size="sm"
-        aria-label="按厂商筛选"
-      />
-    </div>
-
     <div class="op-quickbar">
+      <el-select v-model="providerFilter" aria-label="按厂商筛选" class="op-filter">
+        <el-option v-for="o in providerOptions" :key="o.value" :value="o.value" :label="o.label" />
+      </el-select>
       <el-input v-model="search" placeholder="搜索模型名 / OpenRouter ID…" clearable class="op-search">
         <template #prefix><PhMagnifyingGlass :size="14" /></template>
       </el-input>
@@ -314,8 +307,8 @@ async function syncUnpricedCatalog() {
           <div class="op-price-grid mono">
             <span><em class="pk">入</em>{{ formatUsdPrice(m.inputPrice) }}</span>
             <span><em class="pk">出</em>{{ formatUsdPrice(m.outputPrice) }}</span>
-            <span><em class="pk">缓读</em>{{ formatUsdPrice(m.cacheReadPrice) }}</span>
-            <span><em class="pk">缓写</em>{{ formatUsdPrice(m.cacheWritePrice) }}</span>
+            <span><em class="pk">缓存读</em>{{ formatUsdPrice(m.cacheReadPrice) }}</span>
+            <span><em class="pk">缓存写</em>{{ formatUsdPrice(m.cacheWritePrice) }}</span>
           </div>
           <div v-if="hasAdvancedPricing(m.pricingRules)" class="op-badges">
             <span v-for="b in getPricingBadges(m)" :key="b.label" class="op-rule-pill mono">
@@ -341,20 +334,14 @@ async function syncUnpricedCatalog() {
     <template #footer>
       <div class="op-footer">
         <div class="op-options">
-          <label class="op-opt">
-            <el-switch v-model="overwriteExisting" size="small" />
-            <span>覆盖已有价格</span>
-          </label>
-          <label class="op-opt">
-            <el-switch v-model="includeAliases" size="small" />
-            <span>写入推荐别名</span>
-          </label>
+          <el-checkbox v-model="overwriteExisting">覆盖已有价格</el-checkbox>
+          <el-checkbox v-model="includeAliases">写入推荐别名</el-checkbox>
         </div>
         <div class="op-footer-btns">
           <el-button @click="open = false">取消</el-button>
           <el-button type="primary" :loading="applying" :disabled="!selectedNames.length" @click="applySelected">
             <PhCheckCircle :size="15" weight="bold" />
-            一键应用（{{ selectedNames.length }}）
+            导入（{{ selectedNames.length }}）
           </el-button>
         </div>
       </div>
@@ -363,6 +350,7 @@ async function syncUnpricedCatalog() {
 </template>
 
 <style scoped>
+.op-filter { width: 150px; flex: none; }
 .op-head-note {
   display: flex;
   align-items: center;

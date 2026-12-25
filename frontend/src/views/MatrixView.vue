@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
 import { computed, onMounted, ref } from 'vue'
 import {
   PhArrowClockwise,
@@ -24,7 +25,7 @@ type RiskFilter = 'all' | 'unavailable' | 'degraded' | 'single_point' | 'healthy
 const RISK_OPTIONS: { value: RiskFilter; label: string }[] = [
   { value: 'all', label: '全部' },
   { value: 'unavailable', label: '不可用' },
-  { value: 'degraded', label: '仅偏慢' },
+  { value: 'degraded', label: '偏慢' },
   { value: 'single_point', label: '单点风险' },
   { value: 'healthy', label: '高可用' },
 ]
@@ -34,6 +35,7 @@ const search = ref('')
 const riskFilter = ref<RiskFilter>('all')
 const resettingId = ref<number | null>(null)
 
+const router = useRouter()
 const { loading, loadError, load } = useLoad(async () => {
   matrix.value = await api<ResilienceMatrixView>('GET', '/ops/matrix')
 }, () => matrix.value != null)
@@ -58,7 +60,7 @@ const channels = computed<MatrixChannelColumn[]>(() => matrix.value?.channels ??
 const RISK_META = {
   healthy: { kind: 'ok', label: '高可用' },
   single_point: { kind: 'warn', label: '单点风险' },
-  degraded: { kind: 'warn', label: '仅偏慢' },
+  degraded: { kind: 'warn', label: '偏慢' },
   unavailable: { kind: 'err', label: '不可用' },
 } as const
 
@@ -94,25 +96,25 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
 <template>
   <div class="matrix-page">
     <Teleport to="#page-actions" defer>
-      <el-button :loading="loading" @click="load"><PhArrowClockwise :size="15" />刷新矩阵</el-button>
+      <el-button :loading="loading" @click="load"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
     </Teleport>
 
     <!-- 顶部四格容灾概览 -->
     <div v-if="matrix" class="kpi-grid">
       <div class="panel kpi-card">
-        <span class="kpi-label">对外模型总计</span>
+        <span class="kpi-label">模型总数</span>
         <div class="kpi-value num">{{ matrix.summary.totalModels }}</div>
         <span class="kpi-sub num">高可用 {{ matrix.summary.healthyModels }} · 启用渠道 {{ matrix.summary.enabledChannels }}/{{ matrix.summary.totalChannels }}</span>
       </div>
       <div class="panel kpi-card" :class="{ 'is-warn': matrix.summary.singlePointModels > 0 }">
         <span class="kpi-label">单点风险模型</span>
         <div class="kpi-value num">{{ matrix.summary.singlePointModels }}</div>
-        <span class="kpi-sub">仅 1 条健康渠道且未配置降级链</span>
+        <span class="kpi-sub">只有 1 个渠道可用，也没有降级路径</span>
       </div>
       <div class="panel kpi-card" :class="{ 'is-warn': matrix.summary.degradedModels > 0 || matrix.summary.slowDegradedChannels > 0 }">
-        <span class="kpi-label">慢响应 / 仅偏慢</span>
+        <span class="kpi-label">响应偏慢</span>
         <div class="kpi-value num">{{ matrix.summary.degradedModels }}</div>
-        <span class="kpi-sub num">当前软降权渠道 {{ matrix.summary.slowDegradedChannels }} 个</span>
+        <span class="kpi-sub num">偏慢的渠道 {{ matrix.summary.slowDegradedChannels }} 个</span>
       </div>
       <div class="panel kpi-card" :class="{ 'is-err': matrix.summary.unavailableModels > 0 || matrix.summary.openBreakerChannels > 0 }">
         <span class="kpi-label">不可用模型</span>
@@ -124,7 +126,6 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
     <section class="panel">
       <div class="panel-toolbar">
         <div class="toolbar-title">
-          <h2>模型 × 渠道实时覆盖矩阵</h2>
           <span class="toolbar-count num">显示 {{ filteredRows.length }} / {{ matrix?.rows.length ?? 0 }} 个模型</span>
         </div>
         <div class="toolbar-right">
@@ -139,9 +140,12 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
       <LoadError v-else-if="loadError" what="容灾矩阵" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState
         v-else-if="!filteredRows.length"
-        title="没有匹配的模型记录"
-        description="调整上方风险筛选或搜索条件，或先在模型与渠道页完成配置。"
-      />
+:title="matrix?.rows.length ? '没有匹配的模型' : '还没有模型'"
+        :description="matrix?.rows.length ? '换个筛选条件或关键词再试。' : '添加渠道后，这里显示每个模型有几个渠道可用。'"
+      >
+        <el-button v-if="matrix?.rows.length" @click="search = ''; riskFilter = 'all'">重置筛选</el-button>
+        <el-button v-else type="primary" @click="router.push({ path: '/channels', query: { action: 'new' } })">新建渠道</el-button>
+      </EmptyState>
 
       <div v-else class="matrix-scroll">
         <table class="matrix-table">
@@ -203,8 +207,9 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
                   :content="cellTooltip(row, ch)"
                   placement="top"
                   popper-class="tip-pre"
+                  :trigger="['hover', 'focus']"
                 >
-                  <div class="cell-pill" :class="`st-${row.cells[String(ch.id)].status}`">
+                  <div tabindex="0" class="cell-pill" :class="`st-${row.cells[String(ch.id)].status}`">
                     <span class="cell-up mono">{{ row.cells[String(ch.id)].upstreamModel }}</span>
                     <span class="cell-state num">
                       {{ CELL_LABEL[row.cells[String(ch.id)].status] }}

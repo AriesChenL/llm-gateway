@@ -1,5 +1,5 @@
 import { createApp } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElTooltip } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
@@ -10,6 +10,10 @@ import './theme'
 import App from './App.vue'
 import router from './router'
 import { ApiError, reportError } from './api'
+
+// 组件库的提示气泡默认会吃掉回车和空格，被它包住的按钮用键盘就点不动；这里关掉这个默认行为
+const tooltipProps = ElTooltip.props as unknown as { triggerKeys: { default: () => string[] } }
+tooltipProps.triggerKeys.default = () => []
 
 const app = createApp(App).use(router).use(ElementPlus, { locale: zhCn })
 

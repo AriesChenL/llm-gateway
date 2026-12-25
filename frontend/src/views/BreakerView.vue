@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
-import { PhPlus, PhInfo, PhArrowCounterClockwise, PhFloppyDisk } from '@phosphor-icons/vue'
+import { PhPlus, PhInfo, PhArrowCounterClockwise } from '@phosphor-icons/vue'
 import { api, fmtInt } from '../api'
 import { QUOTA_RULE_VENDOR_SUMMARY } from '../constants/protocols'
 import { fmtDurationHuman } from '../utils/format'
@@ -43,7 +43,7 @@ const COMMON_CODES = [429, 500, 502, 503, 504, 529]
 
 const route = useRoute()
 const router = useRouter()
-const activeTab = ref<'all' | 'base' | 'rules'>('all')
+const activeTab = ref<'base' | 'rules'>('base')
 const breakerTabsRef = ref<HTMLElement | null>(null)
 const saving = ref(false)
 const usingDefaults = ref(true)
@@ -91,9 +91,12 @@ onMounted(async () => {
   await load()
   if (route.query.action === 'new') {
     router.replace({ query: {} })
+    activeTab.value = 'rules'
     openCreate()
   }
 })
+
+const discard = () => { form.value = JSON.parse(JSON.stringify(saved.value)) }
 
 async function save() {
   if (!form.value || hasValidationError.value) return
@@ -188,16 +191,13 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 <template>
   <div class="breaker">
     <Teleport to="#page-actions" defer>
-      <el-button v-if="!usingDefaults" @click="restoreDefaults"><PhArrowCounterClockwise :size="15" />恢复默认</el-button>
-      <el-button type="primary" :disabled="!dirty || hasValidationError" :loading="saving" @click="save">
-        <PhFloppyDisk :size="15" />保存配置
-      </el-button>
+      <template v-if="activeTab === 'base'">
+        <el-button v-if="form && !usingDefaults" @click="restoreDefaults"><PhArrowCounterClockwise :size="15" />恢复默认</el-button>
+      </template>
+      <el-button v-else-if="rules.length" type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新建规则</el-button>
     </Teleport>
 
     <div ref="breakerTabsRef" class="breaker-tabs underline-tabs has-sliding-bar" role="tablist" aria-label="熔断策略视图">
-      <button type="button" role="tab" :aria-selected="activeTab === 'all'" class="underline-tab" :class="{ active: activeTab === 'all' }" @click="activeTab = 'all'">
-        全部策略
-      </button>
       <button type="button" role="tab" :aria-selected="activeTab === 'base'" class="underline-tab" :class="{ active: activeTab === 'base' }" @click="activeTab = 'base'">
         错误率与内置规则
       </button>
@@ -214,9 +214,9 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
       />
     </div>
 
-    <div class="notice-banner surface-card">
+    <div v-if="activeTab === 'base'" class="notice-banner surface-card">
       <PhInfo :size="15" />
-      <span>保存后立即生效，不用重启。改了错误率相关的参数，错误率统计会重新开始；正在熔断的渠道会熔断到原定时间。</span>
+      <span>保存后立即生效，错误率重新统计。已经暂停的渠道会到原定时间再恢复。</span>
       <StatusBadge v-if="usingDefaults" kind="info" label="当前为部署默认值" class="src" />
     </div>
 
@@ -224,7 +224,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
     <LoadError v-else-if="loadError" what="熔断策略" :message="loadError" :loading="loading" @retry="load" />
     <Transition v-else-if="form" name="tab-panel" mode="out-in">
       <div :key="activeTab" class="breaker-tab-pane">
-        <section v-if="activeTab === 'all' || activeTab === 'base'" class="panel">
+        <section v-if="activeTab === 'base'" class="panel">
         <div class="panel-toolbar">
           <div class="toolbar-title">
             <h2>按错误率熔断</h2>
@@ -246,11 +246,11 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
         </p>
       </section>
 
-      <section v-if="(activeTab === 'all' || activeTab === 'base') && form.slowRouting" class="panel">
+      <section v-if="activeTab === 'base' && form.slowRouting" class="panel">
         <div class="panel-toolbar">
           <div class="toolbar-title">
-            <h2>慢渠道自动降权（软降级感知路由）</h2>
-            <span class="toolbar-count">上游没报错但首字极慢时，自动排到健康快渠道之后；无备选渠道时仍可兜底</span>
+            <h2>响应慢的渠道排到后面</h2>
+            <span class="toolbar-count">没有报错但首字很慢时，优先用其他渠道；没有别的渠道时仍会使用</span>
           </div>
           <div class="toolbar-right">
             <el-switch v-model="form.slowRouting.enabled" aria-label="开启慢渠道自动降权" />
@@ -269,12 +269,12 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
             <b>{{ fmtInt(form.slowRouting.ttftThresholdMs) }} ms</b> 时，自动降权 <b>{{ fmtDurationHuman(form.slowRouting.degradeSeconds) }}</b>；当 P90 回落至阈值 80% 以下时提前恢复。
           </template>
           <template v-else>
-            已关闭：路由仅按优先级和会话亲和排序，不根据首字延迟动态降权。
+            已关闭：不管快慢，只按优先级选择渠道。
           </template>
         </p>
       </section>
 
-      <section v-if="activeTab === 'all' || activeTab === 'base'" class="panel">
+      <section v-if="activeTab === 'base'" class="panel">
         <div class="panel-toolbar">
           <div class="toolbar-title">
             <h2>内置规则</h2>
@@ -290,19 +290,15 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
         </ul>
       </section>
 
-      <section v-if="activeTab === 'all' || activeTab === 'rules'" class="panel">
+      <section v-if="activeTab === 'rules'" class="panel">
         <div class="panel-toolbar">
           <div class="toolbar-title">
-            <h2>自定义规则</h2>
-            <span class="toolbar-count num">共 {{ rules.length }} 条 · 改动立即生效，不用点上方保存</span>
-          </div>
-          <div class="toolbar-right">
-            <el-button size="small" @click="openCreate"><PhPlus :size="13" />添加规则</el-button>
+            <span class="toolbar-count num">共 {{ rules.length }} 条 · 改动立即生效</span>
           </div>
         </div>
         <EmptyState v-if="!rules.length" title="还没有自定义规则"
           description="比如：上游返回 529，或错误里出现 overloaded 时熔断 5 分钟。上游出了新的错误格式时，在这里加一条就行。">
-          <el-button type="primary" @click="openCreate"><PhPlus :size="14" />添加规则</el-button>
+          <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新建规则</el-button>
         </EmptyState>
         <el-table v-else :data="pagedRules" border :fit="true" :row-class-name="rowClass"
           :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
@@ -347,7 +343,15 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
       </div>
     </Transition>
 
-    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '添加熔断规则' : '编辑熔断规则'" width="500px">
+    <Transition name="save-bar">
+      <div v-if="dirty" class="save-bar" role="region" aria-label="未保存的修改">
+        <span>有未保存的修改</span>
+        <el-button @click="discard">放弃</el-button>
+        <el-button type="primary" :disabled="hasValidationError" :loading="saving" @click="save">保存</el-button>
+      </div>
+    </Transition>
+
+    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '新建熔断规则' : '编辑熔断规则'" width="500px">
       <el-form id="rule-form" ref="ruleFormRef" :model="ruleForm" :rules="ruleRules" label-width="88px" @submit.prevent="saveRule">
         <el-form-item label="规则名称" prop="name">
           <el-input v-model="ruleForm.name" maxlength="100" placeholder="比如 上游过载" />
@@ -372,13 +376,34 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
       </el-form>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="ruleSaving" native-type="submit" form="rule-form">保存规则</el-button>
+        <el-button type="primary" :loading="ruleSaving" native-type="submit" form="rule-form">保存</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <style scoped>
+/* 有修改时才出现，跟着视口走，滚到哪里都能保存 */
+.save-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 10;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 20px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-overlay);
+  font-size: 13px;
+}
+.save-bar .el-button + .el-button { margin-left: 0; }
+.save-bar span { margin-right: 8px; }
+.save-bar-enter-active, .save-bar-leave-active { transition: opacity 0.15s; }
+.save-bar-enter-from, .save-bar-leave-to { opacity: 0; }
+
 .breaker { display: flex; flex-direction: column; gap: 16px; }
 .breaker-tab-pane { display: flex; flex-direction: column; gap: 16px; }
 .breaker-tabs { margin-top: -4px; }

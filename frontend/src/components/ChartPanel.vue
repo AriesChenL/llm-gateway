@@ -5,6 +5,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import VChart from 'vue-echarts'
+import { prefersReducedMotion } from '../utils/motion'
 import { isDark } from '../theme'
 import { escapeHtml } from '../utils/markdown'
 
@@ -71,6 +72,7 @@ const option = computed(() => {
   const topStacked = stacked[stacked.length - 1]?.name
   const hasBar = props.series.some((s) => s.type === 'bar')
   return {
+    animation: !prefersReducedMotion(),
     animationDuration: 240,
     animationDurationUpdate: 180,
     color: palette.value,

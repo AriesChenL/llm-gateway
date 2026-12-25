@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
-import { PhCopy, PhInfo, PhPlus, PhShieldWarning, PhTerminalWindow } from '@phosphor-icons/vue'
+import { PhCopy, PhPlus, PhShieldWarning, PhTerminalWindow } from '@phosphor-icons/vue'
 import {
   api,
   copyText,
@@ -30,10 +30,10 @@ interface ScopeOption {
 }
 
 const SCOPE_OPTIONS: readonly ScopeOption[] = [
-  { code: 'read', label: '只读观测 (read)', desc: '查看统计、Trace、Session 回溯、容灾矩阵、模型/渠道/Key 列表与导出快照' },
-  { code: 'keys', label: '密钥管理 (keys)', desc: '含只读权限 + 创建/充值用户、签发/更新/吊销业务 API Key' },
-  { code: 'routing', label: '路由运维 (routing)', desc: '含只读权限 + 配置模型/降级路径/渠道/熔断/告警/Session Header 与调试台' },
-  { code: 'admin', label: '全权限 (admin)', desc: '完整管理权限，含配置导入、Trace 清理以及管理令牌自身的签发与吊销' },
+  { code: 'read', label: '只读', desc: '查看所有页面、导出配置，不能修改' },
+  { code: 'keys', label: 'API Key 管理', desc: '管理用户、充值和 API Key' },
+  { code: 'routing', label: '路由运维', desc: '管理渠道、模型、降级、熔断和告警，使用模型调试' },
+  { code: 'admin', label: '全权限', desc: '包含以上全部，以及导入配置、清理 Trace、管理令牌' },
 ]
 
 const rows = ref<AdminTokenView[]>([])
@@ -111,7 +111,7 @@ llmgw sessions replay react-sess-20261217-01
 llmgw channels health
 llmgw matrix`)
 
-const { loading, loadError, load } = useLoad(async () => {
+const { loading, loadError, loaded, load } = useLoad(async () => {
   rows.value = await api<AdminTokenView[]>('GET', '/tokens')
 }, () => rows.value.length > 0)
 
@@ -160,7 +160,7 @@ async function save() {
       const res = await api<CreatedAdminToken>('POST', '/tokens', payload)
       dialogOpen.value = false
       createdToken.value = res
-      toast.success(`已签发 Agent 令牌「${res.name}」`)
+      toast.success(`已新建 Agent 令牌「${res.name}」`)
     } else {
       await api('PUT', `/tokens/${editingId.value}`, payload)
       dialogOpen.value = false
@@ -203,34 +203,26 @@ async function remove(row: AdminTokenView) {
 <template>
   <div class="tokens-page">
     <Teleport to="#page-actions" defer>
-      <el-button type="primary" @click="openCreate">
-        <PhPlus :size="15" weight="bold" />签发 Agent 令牌
+      <el-button v-if="rows.length || !loaded" type="primary" @click="openCreate">
+        <PhPlus :size="15" weight="bold" />新建 Agent 令牌
       </el-button>
     </Teleport>
 
     <section class="panel">
       <div class="panel-toolbar">
         <div class="toolbar-title">
-          <h2>Agent / CLI 管理令牌</h2>
-          <span class="toolbar-count num">共 {{ rows.length }} 把令牌</span>
+          <span class="toolbar-count num">共 {{ rows.length }} 个</span>
         </div>
-      </div>
-
-      <div class="info-strip">
-        <PhInfo :size="14" />
-        <span>
-          给外部 AI Agent 或 <code class="mono">llmgw</code> CLI 签发独立的受控管理令牌（前缀 <code class="mono">agw_adm_</code>），无需暴露超级 <code class="mono">GATEWAY_ADMIN_TOKEN</code>；支持按 Scope 最小权限隔离、独立吊销，所有写操作均在「审计与备份」记录具体操作者。
-        </span>
       </div>
 
       <TableSkeleton v-if="loading && !rows.length" :cols="6" :rows="3" />
       <LoadError v-else-if="loadError" what="令牌" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState
         v-else-if="!rows.length"
-        title="还没有签发 Agent 管理令牌"
-        description="签发一把带最小权限（如只读观测或密钥管理）的令牌，即可让外部 Agent 通过 llmgw CLI 自动开 Key、排查 Session 或检查渠道健康。"
+        title="还没有 Agent 令牌"
+        description="给外部 Agent 或命令行一个只带所需权限的令牌，可以随时停用。"
       >
-        <el-button type="primary" @click="openCreate"><PhPlus :size="14" />签发第一把令牌</el-button>
+        <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新建 Agent 令牌</el-button>
       </EmptyState>
 
       <el-table v-else :data="rows" border :fit="true">
@@ -293,10 +285,10 @@ async function remove(row: AdminTokenView) {
     <section class="panel panel-body cli-guide-panel">
       <div class="guide-head">
         <PhTerminalWindow :size="16" class="guide-icon" />
-        <h3>llmgw CLI 快速上手（供外部 Agent 调用）</h3>
+        <h3>安装 llmgw 命令行</h3>
       </div>
       <p class="guide-desc">
-        仓库内置零运行时依赖 TypeScript CLI（<code class="mono">cli/</code>）及 Agent Skill 说明（<code class="mono">cli/SKILL.md</code>），支持管道自动 JSON 输出与结构化错误码。
+        按下面的命令安装并登录，完整说明见 <code class="mono">cli/SKILL.md</code>。
       </p>
       <CodeBlock :code="quickGuideSnippet" lang="bash" compact />
     </section>
@@ -306,7 +298,7 @@ async function remove(row: AdminTokenView) {
       append-to-body
       v-model="dialogOpen"
       :before-close="beforeClose"
-      :title="editingId == null ? '签发 Agent 管理令牌' : '编辑 Agent 管理令牌'"
+      :title="editingId == null ? '新建 Agent 令牌' : '编辑 Agent 令牌'"
       width="560px"
     >
       <el-form id="token-form" ref="formRef" :model="form" :rules="rules" label-width="88px" @submit.prevent="save">
@@ -336,7 +328,7 @@ async function remove(row: AdminTokenView) {
       <template #footer>
         <el-button @click="dialogOpen = false">取消</el-button>
         <el-button type="primary" :loading="saving" native-type="submit" form="token-form">
-          {{ editingId == null ? '签发' : '保存' }}
+          {{ editingId == null ? '新建' : '保存' }}
         </el-button>
       </template>
     </el-dialog>
@@ -345,7 +337,7 @@ async function remove(row: AdminTokenView) {
     <el-dialog
       append-to-body
       :model-value="createdToken != null"
-      title="Agent 管理令牌已签发（请立即保存）"
+      title="Agent 令牌已创建"
       width="620px"
       :close-on-click-modal="false"
       :close-on-press-escape="false"

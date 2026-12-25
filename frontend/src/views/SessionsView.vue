@@ -183,7 +183,7 @@ function sessionSpan(s: SessionSummary): string {
   <div class="sessions-page">
     <Teleport to="#page-actions" defer>
       <el-button :disabled="!headerSettings" @click="settingsOpen = true">
-        <PhSlidersHorizontal :size="15" />Header 提取配置
+        <PhSlidersHorizontal :size="15" />会话识别设置
       </el-button>
       <el-button :loading="loading" @click="loadSessions">
         <PhArrowClockwise :size="15" />刷新
@@ -193,7 +193,7 @@ function sessionSpan(s: SessionSummary): string {
     <!-- 顶部四格概览 -->
     <div class="kpi-grid">
       <div class="panel kpi-card">
-        <span class="kpi-label">已归类会话总数</span>
+        <span class="kpi-label">会话总数</span>
         <div class="kpi-value num">{{ loaded ? fmtInt(total) : '-' }}</div>
         <span class="kpi-sub num">当前页展示 {{ items.length }} 个会话</span>
       </div>
@@ -206,20 +206,19 @@ function sessionSpan(s: SessionSummary): string {
         <span class="kpi-label">当前页缓存命中率</span>
         <div class="kpi-value num">{{ pageKpi.cacheHitRate == null ? '-' : fmtPercent(pageKpi.cacheHitRate) }}</div>
         <span class="kpi-sub">
-          {{ !headerSettings ? 'Session 亲和状态未知' : headerSettings.sessionAffinityEnabled ? '已开启 Session 优先渠道亲和' : '未开启 Session 亲和' }}
+          {{ !headerSettings ? '同一会话走同一渠道：未知' : headerSettings.sessionAffinityEnabled ? '同一会话走同一渠道：已开启' : '同一会话走同一渠道：未开启' }}
         </span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">当前页会话费用</span>
         <div class="kpi-value num"><Money v-if="loaded" :value="pageKpi.cost" /><template v-else>-</template></div>
-        <span class="kpi-sub">按实际执行模型与渠道倍率累计</span>
+        <span class="kpi-sub">已乘渠道倍率</span>
       </div>
     </div>
 
     <section class="panel">
       <div class="panel-toolbar">
         <div class="toolbar-title">
-          <h2>Agent 会话回溯</h2>
           <span class="toolbar-count num">共 {{ fmtInt(total) }} 个会话</span>
         </div>
         <div class="toolbar-right">
@@ -247,11 +246,8 @@ function sessionSpan(s: SessionSummary): string {
 
       <div class="info-strip">
         <PhInfo :size="14" />
-        <span v-if="headerSettings">
-          当前提取规则：Session Header <code class="mono">{{ headerSettings.sessionHeaders.join(' / ') || '未配置' }}</code>
-          <template v-if="headerSettings.tagPrefix"> · 标签前缀 <code class="mono">{{ headerSettings.tagPrefix }}*</code></template>
-          <template v-if="headerSettings.extraHeaders.length"> · 额外头 <code class="mono">{{ headerSettings.extraHeaders.join(', ') }}</code></template>
-          · 点击任意会话即可按时间正序回溯 ReAct 每一步的思考、Tool Call 与完整快照。
+        <span>
+          <template v-if="headerSettings?.sessionHeaders.length">按请求头 <code class="mono">{{ headerSettings.sessionHeaders[0] }}</code>{{ headerSettings.sessionHeaders.length > 1 ? ` 等 ${headerSettings.sessionHeaders.length} 种` : '' }}识别会话。</template>点击会话查看每一轮。
         </span>
       </div>
 
@@ -259,17 +255,17 @@ function sessionSpan(s: SessionSummary): string {
       <LoadError v-else-if="loadError" what="会话" :message="loadError" :loading="loading" @retry="loadSessions" />
       <EmptyState
         v-else-if="!items.length"
-        title="暂无已归类的会话记录"
-        description="Claude Code 与 Codex 会自动归类；其他客户端在请求头带上 X-Session-Id（或自定义的 Session Header）即可。"
+        title="还没有会话"
+        description="Claude Code 与 Codex 会自动归类；其他客户端在请求头带上 X-Session-Id 即可。"
       >
-        <el-button type="primary" :disabled="!headerSettings" @click="settingsOpen = true">查看 / 配置 Header 接入示例</el-button>
+        <el-button type="primary" :disabled="!headerSettings" @click="settingsOpen = true">查看接入示例</el-button>
       </EmptyState>
 
       <el-table v-else :data="items" border :fit="true" class="session-table" @row-click="(row: SessionSummary) => openSession(row.sessionId)">
         <el-table-column label="Session ID / 标签" min-width="226">
           <template #default="{ row }: { row: SessionSummary }">
             <div class="sid-cell">
-              <span class="mono sid-text" :title="row.sessionId">{{ row.sessionId }}</span>
+              <button type="button" class="row-link mono sid-text" :title="row.sessionId">{{ row.sessionId }}</button>
               <span class="sid-user">{{ userName(row.userId) }}<template v-if="row.clientApp"> · {{ row.clientApp }}</template></span>
               <div v-if="Object.keys(row.customHeaders || {}).length" class="tag-row">
                 <span v-for="(val, key) in row.customHeaders" :key="key" class="tag-mini mono">
@@ -283,7 +279,7 @@ function sessionSpan(s: SessionSummary): string {
         <el-table-column label="轮次 / 状态" width="112">
           <template #default="{ row }: { row: SessionSummary }">
             <div class="badges">
-              <StatusBadge kind="info" :label="`${row.turns} 步`" />
+              <StatusBadge kind="info" :label="`${row.turns} 轮`" />
               <StatusBadge v-if="row.errors > 0" kind="err" :label="`${row.errors} 失败`" />
               <StatusBadge v-if="row.fallbackCount > 0" kind="warn" :icon="PhArrowsLeftRight" :label="`${row.fallbackCount} 降级`" />
             </div>
@@ -322,10 +318,9 @@ function sessionSpan(s: SessionSummary): string {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="148" align="right" header-align="right" fixed="right">
+        <el-table-column label="操作" width="90" align="right" header-align="right" fixed="right">
           <template #default="{ row }: { row: SessionSummary }">
             <div class="table-ops" @click.stop>
-              <button type="button" class="op-btn" @click="openSession(row.sessionId)">回溯</button>
               <button type="button" class="op-btn" @click="openLogsForSession(row.sessionId)">Trace</button>
             </div>
           </template>

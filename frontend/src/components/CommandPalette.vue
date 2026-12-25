@@ -8,6 +8,7 @@ import {
   PhShieldWarning,
   PhSun,
   PhMoon,
+  PhSidebarSimple,
   PhDesktop,
 } from '@phosphor-icons/vue'
 import { NAV_GROUPS } from '../constants/navigation'
@@ -17,6 +18,7 @@ import { setTheme, themePreference } from '../theme'
 /** 全局命令面板（⌘K / Ctrl+K）：跳转页面、快速新建、按 Trace ID 打开。 */
 interface Command { id: string; label: string; group: string; icon: Component; keywords: string; run: () => void; hint?: string }
 
+const emit = defineEmits<{ toggleSidebar: [] }>()
 const open = defineModel<boolean>({ default: false })
 const router = useRouter()
 const query = ref('')
@@ -41,14 +43,15 @@ const navCommands: Command[] = NAV_GROUPS.flatMap((group) =>
 
 const base: Command[] = [
   ...navCommands,
-  { id: 'new-channel', label: '新增渠道', group: '新建', icon: PhPlus, keywords: 'new channel 新建 渠道', run: go('/channels', { action: 'new' }) },
-  { id: 'new-key', label: '新建密钥', group: '新建', icon: PhPlus, keywords: 'new key 新建 密钥', run: go('/keys', { action: 'new' }) },
-  { id: 'new-user', label: '新增用户', group: '新建', icon: PhPlus, keywords: 'new user 新建 用户', run: go('/users', { action: 'new' }) },
-  { id: 'new-breaker-rule', label: '新增熔断规则', group: '新建', icon: PhPlus, keywords: 'new breaker rule 新建 熔断 规则', run: go('/breaker', { action: 'new' }) },
-  { id: 'new-model', label: '新增模型', group: '新建', icon: PhPlus, keywords: 'new price model alias 新建 价格 模型 别名', run: go('/models', { action: 'new' }) },
+  { id: 'new-channel', label: '新建渠道', group: '新建', icon: PhPlus, keywords: 'new channel 新建 渠道', run: go('/channels', { action: 'new' }) },
+  { id: 'new-key', label: '新建 API Key', group: '新建', icon: PhPlus, keywords: 'new key 新建 密钥', run: go('/keys', { action: 'new' }) },
+  { id: 'new-user', label: '新建用户', group: '新建', icon: PhPlus, keywords: 'new user 新建 用户', run: go('/users', { action: 'new' }) },
+  { id: 'new-breaker-rule', label: '新建熔断规则', group: '新建', icon: PhPlus, keywords: 'new breaker rule 新建 熔断 规则', run: go('/breaker', { action: 'new' }) },
+  { id: 'new-model', label: '新建模型', group: '新建', icon: PhPlus, keywords: 'new price model alias 新建 价格 模型 别名', run: go('/models', { action: 'new' }) },
   { id: 'errors', label: '近 24 小时失败请求（非 200）', group: '常用查询', icon: PhFunnel, keywords: 'error 失败 报错', run: go('/logs', { status: 'error' }) },
   { id: 'limited', label: '被限流的请求', group: '常用查询', icon: PhFunnel, keywords: '429 限流 rate', run: go('/logs', { status: '429', range: '7d' }) },
   { id: 'broken', label: '查看当前熔断中的渠道', group: '常用查询', icon: PhShieldWarning, keywords: 'breaker 熔断 渠道', run: go('/channels', { state: 'broken' }) },
+  { id: 'sidebar', label: '收起或展开侧边栏', group: '外观', icon: PhSidebarSimple, keywords: 'sidebar 侧边栏 折叠 收起 展开', run: () => emit('toggleSidebar') },
   { id: 'theme-light', label: '切换浅色模式', group: '外观', icon: PhSun, keywords: 'theme light 浅色 亮色 主题 外观', run: () => setTheme('light') },
   { id: 'theme-dark', label: '切换深色模式', group: '外观', icon: PhMoon, keywords: 'theme dark 深色 暗黑 主题 外观', run: () => setTheme('dark') },
   { id: 'theme-system', label: '跟随系统外观', group: '外观', icon: PhDesktop, keywords: 'theme system auto 系统 自动 主题 外观', run: () => setTheme('system') },
@@ -121,10 +124,10 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
   <Teleport to="body">
     <transition name="palette">
       <div v-if="open" class="palette-overlay" @mousedown.self="open = false">
-        <div class="palette" role="dialog" aria-modal="true" aria-label="命令面板" @keydown.esc="open = false" @keydown.tab.prevent>
+        <div class="palette" role="dialog" aria-modal="true" aria-label="搜索" @keydown.esc="open = false" @keydown.tab.prevent>
           <div class="search">
             <PhMagnifyingGlass :size="18" />
-            <input ref="input" v-model="query" placeholder="搜索页面、操作，或粘贴 Trace ID" aria-label="命令"
+            <input ref="input" v-model="query" placeholder="搜索页面、操作，或粘贴 Trace ID" aria-label="搜索页面、操作或 Trace ID"
               role="combobox" aria-expanded="true" aria-controls="palette-list" :aria-activedescendant="commands[active] && `cmd-${commands[active].id}`"
               @keydown="onInputKey" />
             <kbd>Esc</kbd>
@@ -142,11 +145,11 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
                 <span v-else-if="c.hint" class="hint mono">{{ c.hint }}</span>
               </li>
             </template>
-            <li v-if="!commands.length" class="empty">没有匹配的命令</li>
+            <li v-if="!commands.length" class="empty">没有匹配的结果</li>
           </ul>
           <footer>
-            <span><kbd>↑</kbd><kbd>↓</kbd>导航</span><span><kbd>↵</kbd>执行</span><span><kbd>Esc</kbd>关闭</span>
-            <span class="tip">粘贴 UUID 自动识别为 Trace ID</span>
+            <span><kbd>↑</kbd><kbd>↓</kbd>选择</span><span><kbd>↵</kbd>打开</span><span><kbd>Esc</kbd>关闭</span>
+            <span class="tip">粘贴 Trace ID 可直接打开</span>
           </footer>
         </div>
       </div>

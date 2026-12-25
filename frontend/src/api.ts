@@ -567,7 +567,7 @@ export async function playgroundChatStream(
 
   const reader = res.body?.getReader()
   if (!reader) {
-    callbacks.onError?.(fallbackErrorPayload(502, '浏览器未返回可读响应流'))
+    callbacks.onError?.(fallbackErrorPayload(502, '没有收到回复，请重试'))
     return
   }
 
@@ -679,7 +679,7 @@ export async function playgroundChatStream(
     dispatch()
     flushPendingChunks()
     if (!terminalReceived && !signal?.aborted) {
-      callbacks.onError?.(fallbackErrorPayload(502, '流式连接意外结束，未收到完整结束事件'))
+      callbacks.onError?.(fallbackErrorPayload(502, '连接中断，回复不完整，请重试'))
     }
   } finally {
     try {
@@ -839,7 +839,7 @@ export type AdminScope = 'read' | 'keys' | 'routing' | 'admin'
 
 export const ADMIN_SCOPE_LABEL: Record<AdminScope, string> = {
   read: '只读',
-  keys: '密钥管理',
+  keys: 'API Key 管理',
   routing: '路由运维',
   admin: '全权限',
 }

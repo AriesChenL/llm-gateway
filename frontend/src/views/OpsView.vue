@@ -29,7 +29,7 @@ type OpsTab = 'audit' | 'backup'
 
 const activeTab = ref<OpsTab>('audit')
 
-// ---------- 操作审计日志 ----------
+// ---------- 操作记录 ----------
 const RESOURCE_OPTIONS = [
   { value: '', label: '全部资源' },
   { value: 'channel', label: '渠道' },
@@ -212,18 +212,17 @@ async function applyImport() {
 
     <div class="underline-tabs" role="tablist">
       <button type="button" role="tab" class="underline-tab" :aria-selected="activeTab === 'audit'" :class="{ active: activeTab === 'audit' }" @click="activeTab = 'audit'">
-        操作审计日志
+        操作记录
       </button>
       <button type="button" role="tab" class="underline-tab" :aria-selected="activeTab === 'backup'" :class="{ active: activeTab === 'backup' }" @click="activeTab = 'backup'">
-        配置快照导入导出
+        配置导入导出
       </button>
     </div>
 
-    <!-- Tab 1：管理操作审计日志 -->
+    <!-- Tab 1：管理操作记录 -->
     <section v-if="activeTab === 'audit'" class="panel">
       <div class="panel-toolbar">
         <div class="toolbar-title">
-          <h2>后台变更审计日志</h2>
           <span class="toolbar-count num">共 {{ auditPage.total }} 条</span>
         </div>
         <div class="toolbar-right">
@@ -249,14 +248,14 @@ async function applyImport() {
       <EmptyState
         v-else-if="!auditPage.items.length"
         title="暂无审计记录"
-        description="后续在后台对渠道、模型定价、用户余额、API Key、熔断策略或告警通道的每次写操作都会自动记录于此。"
+        description="之后在后台做的每次修改都会记录在这里。"
       />
 
       <template v-else>
-        <el-table :data="auditPage.items" border :fit="true">
+        <el-table :data="auditPage.items" border :fit="true" class="clickable" @row-click="(row: AuditLogView) => (detailItem = row)">
           <el-table-column label="时间" width="182">
             <template #default="{ row }: { row: AuditLogView }">
-              <span class="num muted-sm">{{ fmtTime(row.createdAt) }}</span>
+              <button type="button" class="row-link num" :aria-label="`查看 ${fmtTime(row.createdAt)} 的改动`">{{ fmtTime(row.createdAt) }}</button>
             </template>
           </el-table-column>
           <el-table-column label="资源" width="112">
@@ -283,11 +282,6 @@ async function applyImport() {
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="124" align="right" header-align="right" fixed="right">
-            <template #default="{ row }: { row: AuditLogView }">
-              <button type="button" class="op-btn primary" @click="detailItem = row">对比快照</button>
-            </template>
-          </el-table-column>
         </el-table>
 
         <AppPagination
@@ -307,10 +301,10 @@ async function applyImport() {
         <div class="card-head">
           <div>
             <h2>导出配置</h2>
-            <p class="card-desc">导出模型目录与定价、降级链、熔断配置与规则、渠道路由结构、告警通道结构与 Trace 留存策略。</p>
+            <p class="card-desc">导出模型和价格、降级路径、熔断策略、渠道、告警通道和 Trace 保留设置。</p>
           </div>
           <div class="card-actions">
-            <el-button :loading="exporting" @click="previewCurrentSnapshot"><PhEye :size="14" />在线预览</el-button>
+            <el-button :loading="exporting" @click="previewCurrentSnapshot"><PhEye :size="14" />预览</el-button>
             <el-button :loading="exporting" @click="downloadSnapshot"><PhDownloadSimple :size="14" />下载 JSON</el-button>
           </div>
         </div>
@@ -382,7 +376,7 @@ async function applyImport() {
       append-to-body
       :model-value="detailItem != null"
       size="680px"
-      title="审计记录变更详情"
+      title="改动详情"
       @close="detailItem = null"
     >
       <template v-if="detailItem">
@@ -399,11 +393,11 @@ async function applyImport() {
 
         <div class="diff-grid">
           <div class="diff-col">
-            <h4>变更前（Before）</h4>
+            <h4>改动前</h4>
             <pre class="json-box mono">{{ formatJson(detailItem.beforeState) }}</pre>
           </div>
           <div class="diff-col">
-            <h4>变更后（After）</h4>
+            <h4>改动后</h4>
             <pre class="json-box mono">{{ formatJson(detailItem.afterState) }}</pre>
           </div>
         </div>

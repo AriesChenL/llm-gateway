@@ -254,15 +254,18 @@ function normalizeTriggersPayload(t: FallbackTriggers): FallbackTriggers {
   }
 }
 
+const formError = ref('')
+watch([steps, defaultTriggers, enabled, selectedModelName], () => { formError.value = '' }, { deep: true })
+
 async function save() {
   if (!selectedModelName.value) {
-    toast.error('请先选择对外模型')
+    formError.value = '请先选择模型'
     return
   }
   const policy = buildPayload()
   const err = validateFallbackPolicyDraft(policy, props.models)
   if (err) {
-    toast.error(err)
+    formError.value = err
     return
   }
 
@@ -308,7 +311,7 @@ async function clearPolicy() {
     append-to-body
     v-model="visible"
     :before-close="beforeClose"
-    :title="lockedModel ? `编排降级路径 · ${selectedModelName}` : '配置自定义降级路径'"
+    :title="lockedModel ? `编辑降级路径 · ${selectedModelName}` : '新建降级路径'"
     width="min(780px, calc(100vw - 32px))"
     class="fallback-dialog"
   >
@@ -320,6 +323,7 @@ async function clearPolicy() {
           <el-select
             v-else
             :model-value="selectedModelName"
+            aria-label="要设置降级的模型"
             filterable
             placeholder="选择要配置的对外模型…"
             class="mono-input model-select"
@@ -341,7 +345,7 @@ async function clearPolicy() {
 
         <label class="fb-enable-toggle">
           <span>启用自定义路径</span>
-          <el-switch v-model="enabled" />
+          <el-switch v-model="enabled" aria-label="启用降级路径" />
         </label>
       </div>
 
@@ -400,6 +404,7 @@ async function clearPolicy() {
                 <label class="field-lbl">目标模型</label>
                 <el-select
                   :model-value="step.model"
+                  aria-label="这一步使用的模型"
                   filterable
                   placeholder="选择对外模型…"
                   class="mono-input"
@@ -419,6 +424,7 @@ async function clearPolicy() {
                 <label class="field-lbl">指定渠道</label>
                 <el-select
                   v-model="step.channelId"
+                  aria-label="这一步使用的渠道"
                   filterable
                   placeholder="选择已部署该模型的渠道…"
                   style="width: 100%"
@@ -450,8 +456,8 @@ async function clearPolicy() {
 
             <div class="step-foot">
               <label class="inline-switch">
-                <el-switch v-model="step.ignoreBreaker" size="small" />
-                <span>忽略熔断强制尝试</span>
+                <el-switch v-model="step.ignoreBreaker" aria-label="熔断时也尝试" size="small" />
+                <span>熔断时也尝试</span>
               </label>
 
               <button
@@ -461,7 +467,7 @@ async function clearPolicy() {
                 @click="step.overrideTriggers = !step.overrideTriggers"
               >
                 <PhSlidersHorizontal :size="13" />
-                {{ step.overrideTriggers ? '已覆写单步触发条件' : '继承默认触发条件（点击覆写）' }}
+                {{ step.overrideTriggers ? '已单独设置触发条件' : '使用默认触发条件 · 单独设置' }}
               </button>
             </div>
 
@@ -495,11 +501,11 @@ async function clearPolicy() {
 
               <div class="content-switches compact">
                 <label class="inline-switch">
-                  <el-switch v-model="step.triggers.onEmptyResponse" size="small" />
+                  <el-switch v-model="step.triggers.onEmptyResponse" aria-label="空响应时降级" size="small" />
                   <span>空响应时降级</span>
                 </label>
                 <label class="inline-switch">
-                  <el-switch v-model="step.triggers.onRefusal" size="small" />
+                  <el-switch v-model="step.triggers.onRefusal" aria-label="拒答时降级" size="small" />
                   <span>拒答 / 安全拦截时降级</span>
                 </label>
               </div>
@@ -518,6 +524,7 @@ async function clearPolicy() {
                 </div>
                 <el-select
                   v-model="step.triggers.refusalKeywords"
+                  aria-label="拒答关键词"
                   multiple
                   filterable
                   allow-create
@@ -577,14 +584,14 @@ async function clearPolicy() {
               <div class="switch-card">
                 <div class="switch-card-head">
                   <span class="switch-card-title">空响应时降级</span>
-                  <el-switch v-model="defaultTriggers.onEmptyResponse" />
+                  <el-switch v-model="defaultTriggers.onEmptyResponse" aria-label="空响应时降级" />
                 </div>
                 <p class="switch-card-desc">上游返回 HTTP 200 但无任何非空正文且无工具调用时，自动切换至下一步。</p>
               </div>
               <div class="switch-card">
                 <div class="switch-card-head">
                   <span class="switch-card-title">拒答 / 安全拦截时降级</span>
-                  <el-switch v-model="defaultTriggers.onRefusal" />
+                  <el-switch v-model="defaultTriggers.onRefusal" aria-label="拒答时降级" />
                 </div>
                 <p class="switch-card-desc">自动识别 <span class="mono">content_filter</span>、<span class="mono">refusal</span>、<span class="mono">SAFETY</span> 等协议级安全拦截标志。</p>
               </div>
@@ -604,6 +611,7 @@ async function clearPolicy() {
               </div>
               <el-select
                 v-model="defaultTriggers.refusalKeywords"
+                aria-label="拒答关键词"
                 multiple
                 filterable
                 allow-create
@@ -617,7 +625,7 @@ async function clearPolicy() {
             <div v-if="defaultTriggers.onEmptyResponse || defaultTriggers.onRefusal" class="stream-note">
               <PhInfo :size="13" />
               <span>
-                流式（SSE）模式下，仅在非最后一步开启极短的首段内容门控缓冲：未配置关键词时收到首个正文即刻实时输出；配置关键词时最多校验前 256 字符后立刻放行。最后一步直接透传不拦截。
+                设置关键词后，流式回复会稍晚开始显示。
               </span>
             </div>
 
@@ -625,8 +633,8 @@ async function clearPolicy() {
 
             <div class="switch-card">
               <div class="switch-card-head">
-                <span class="switch-card-title">降级时自动清洗不兼容思考签名与专有参数（推荐）</span>
-                <el-switch v-model="sanitizeOnFallback" />
+                <span class="switch-card-title">去掉不兼容的参数（推荐）</span>
+                <el-switch v-model="sanitizeOnFallback" aria-label="去掉不兼容的参数" />
               </div>
               <p class="switch-card-desc">
                 主路首次请求仍 100% 原样透传；仅在切渠道或跨模型降级时自动剥离 Anthropic 思考签名/<span class="mono">redacted_thinking</span>、Responses <span class="mono">previous_response_id</span>/<span class="mono">encrypted_content</span>、Gemini <span class="mono">thought_signature</span>、跨模型不兼容推理参数及超长 <span class="mono">tool_call_id</span>，防止降级触发 400。
@@ -638,15 +646,16 @@ async function clearPolicy() {
     </div>
 
     <template #footer>
+      <p v-if="formError" class="foot-error" role="alert">{{ formError }}</p>
       <div class="dialog-footer">
         <div>
           <el-button v-if="hasExistingPolicy" text type="danger" :disabled="saving" @click="clearPolicy">
-            清空并恢复默认路由
+            恢复默认
           </el-button>
         </div>
         <div class="footer-right">
           <el-button @click="visible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="save">保存降级路径</el-button>
+          <el-button type="primary" :loading="saving" @click="save">保存</el-button>
         </div>
       </div>
     </template>
@@ -654,6 +663,12 @@ async function clearPolicy() {
 </template>
 
 <style scoped>
+.foot-error {
+  margin: 0 0 12px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--err-text);
+}
 .fb-body {
   display: flex;
   flex-direction: column;

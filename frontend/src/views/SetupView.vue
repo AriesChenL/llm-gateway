@@ -96,7 +96,7 @@ async function fetchModels() {
       ? res.models
       : res.models.filter((m) => matchOfficialModel(m, official.value)?.popular).slice(0, 10)
     if (!res.models.length) toast.warning('上游没有返回模型列表，请直接输入模型名')
-    else toast.success(`拉取到 ${res.models.length} 个模型，已勾选 ${selected.value.length} 个`)
+    else toast.success(`获取到 ${res.models.length} 个模型，已勾选 ${selected.value.length} 个`)
   } finally {
     fetching.value = false
   }
@@ -132,7 +132,9 @@ async function finish() {
       <h2>三步接好第一个上游</h2>
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="1. 选择厂商">
-          <SegmentedControl :model-value="templateId" :options="templateOptions" aria-label="厂商" @update:model-value="pickTemplate($event as ChannelTemplateId)" />
+          <el-select :model-value="templateId" aria-label="厂商" @update:model-value="pickTemplate($event as ChannelTemplateId)">
+            <el-option v-for="o in templateOptions" :key="o.value" :value="o.value" :label="o.label" />
+          </el-select>
         </el-form-item>
         <el-form-item v-if="template.allowedProtocols.length > 1" label="接口协议">
           <el-select v-model="protocol" aria-label="接口协议">
@@ -147,7 +149,7 @@ async function finish() {
         </el-form-item>
         <el-form-item label="3. 要使用的模型">
           <div class="models">
-            <el-button :loading="fetching" :disabled="!ready" @click="fetchModels"><PhDownloadSimple :size="14" />拉取模型列表</el-button>
+            <el-button :loading="fetching" :disabled="!ready" @click="fetchModels"><PhDownloadSimple :size="14" />获取模型列表</el-button>
             <el-select v-model="selected" multiple filterable allow-create default-first-option :reserve-keyword="false" placeholder="从列表选择，或直接输入模型名后回车" aria-label="要使用的模型">
               <el-option v-for="m in upstreamModels" :key="m" :value="m" :label="m" />
             </el-select>

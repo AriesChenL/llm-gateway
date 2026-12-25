@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
-import { PhBell, PhInfo, PhPaperPlaneTilt, PhPlus, PhShieldCheck } from '@phosphor-icons/vue'
+import { PhBell, PhPlus, PhShieldCheck } from '@phosphor-icons/vue'
 import {
   api,
   fmtAgo,
@@ -115,7 +115,7 @@ const rules: FormRules = {
 const providerLabel = (p: AlertProvider) => PROVIDERS.find((x) => x.value === p)?.label ?? p
 const eventLabel = (c: AlertEventCode) => EVENT_OPTIONS.find((x) => x.code === c)?.label ?? c
 
-const { loading, loadError, load } = useLoad(async () => {
+const { loading, loadError, loaded, load } = useLoad(async () => {
   rows.value = await api<AlertWebhook[]>('GET', '/alerts/webhooks')
 }, () => rows.value.length > 0)
 
@@ -221,28 +221,23 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
 <template>
   <section class="panel">
     <Teleport to="#page-actions" defer>
-      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新增告警通道</el-button>
+      <el-button v-if="rows.length || !loaded" type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新建告警通道</el-button>
     </Teleport>
 
     <div class="panel-toolbar">
       <div class="toolbar-title">
-        <h2>Webhook 告警通道</h2>
         <span class="toolbar-count num">共 {{ rows.length }} 个 · 启用 {{ enabledCount }} 个</span>
       </div>
-    </div>
-
-    <div class="info-strip">
-      <PhInfo :size="14" />所有告警通过虚拟线程异步投递，绝不阻塞模型转发；内置按「通道 × 事件 × 目标」冷却去重，防止上游抖动期间群消息刷屏。
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="6" :rows="3" />
     <LoadError v-else-if="loadError" what="告警通道" :message="loadError" :loading="loading" @retry="load" />
     <EmptyState
       v-else-if="!rows.length"
-      title="还没有配置告警通知"
-      description="绑定一个飞书、企业微信、Slack、Discord 或自定义 Webhook，渠道熔断、慢响应降权、Key 预算告警与余额不足将第一时间通知到群。"
+      title="还没有告警通道"
+      description="支持飞书、企业微信、Slack、Discord 和自定义 Webhook。渠道熔断、变慢、预算或余额不足时发消息到群里。"
     >
-      <el-button type="primary" @click="openCreate"><PhBell :size="14" />新增告警通道</el-button>
+      <el-button type="primary" @click="openCreate"><PhBell :size="14" />新建告警通道</el-button>
     </EmptyState>
 
     <el-table v-else :data="rows" border :fit="true" :row-class-name="rowClass">
@@ -305,8 +300,8 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
       <el-table-column label="操作" width="206" align="right" header-align="right" fixed="right">
         <template #default="{ row }: { row: AlertWebhook }">
           <div class="table-ops">
-            <button type="button" class="op-btn primary" :disabled="testingId === row.id" @click="sendTest(row)">
-              {{ testingId === row.id ? '发送中…' : '发测试' }}
+            <button type="button" class="op-btn" :disabled="testingId === row.id" @click="sendTest(row)">
+              {{ testingId === row.id ? '发送中…' : '发送测试' }}
             </button>
             <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
             <button type="button" class="op-btn danger" @click="remove(row)">删除</button>
@@ -315,7 +310,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
       </el-table-column>
     </el-table>
 
-    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '新增告警通道' : '编辑告警通道'" width="590px">
+    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '新建告警通道' : '编辑告警通道'" width="590px">
       <el-form id="alert-form" ref="formRef" :model="form" :rules="rules" label-width="112px" @submit.prevent="save">
         <el-form-item label="通道名称" prop="name">
           <el-input v-model="form.name" placeholder="例如：运维飞书值班群 / Slack #ai-ops" />
@@ -326,15 +321,15 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
           </el-select>
         </el-form-item>
         <el-form-item label="Webhook 地址" prop="url">
-          <el-input v-model="form.url" class="mono-input" :placeholder="currentProvider.placeholder" />
+          <el-input v-model="form.url" class="mono-input" inputmode="url" autocapitalize="off" spellcheck="false" :placeholder="currentProvider.placeholder" />
         </el-form-item>
         <el-form-item label="签名密钥">
-          <el-input v-model="form.secret" type="password" show-password
+          <el-input v-model="form.secret" type="password" show-password autocomplete="new-password"
             :disabled="form.clearSecret"
-            :placeholder="editingHasSecret ? '已保存加密密钥，留空保持不变' : '可选，留空表示不启用签名'" />
+            :placeholder="editingHasSecret ? '留空保持不变' : '可选'" />
           <div class="secret-foot">
             <span class="form-hint">{{ currentProvider.secretHint }}</span>
-            <el-checkbox v-if="editingHasSecret" v-model="form.clearSecret" size="small">清空已有密钥</el-checkbox>
+            <el-checkbox v-if="editingHasSecret" v-model="form.clearSecret" size="small">清除已保存的签名密钥</el-checkbox>
           </div>
         </el-form-item>
         <el-form-item label="订阅事件" prop="events">
@@ -353,17 +348,17 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
         </el-form-item>
         <el-form-item label="防刷屏冷却">
           <DurationInput v-model="form.cooldownSeconds" aria-label="冷却时长" />
-          <span class="switch-text">同一目标同事件在冷却期内不重复发送</span>
+          <span class="switch-text">同一问题在冷却时间内只通知一次</span>
         </el-form-item>
         <el-form-item label="状态">
           <el-switch v-model="form.enabled" />
-          <span class="switch-text">{{ form.enabled ? '已启用，实时接收告警推送' : '已停用' }}</span>
+          <span class="switch-text">{{ form.enabled ? '已启用' : '已停用' }}</span>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
         <el-button type="primary" :loading="saving" native-type="submit" form="alert-form">
-          <PhPaperPlaneTilt v-if="!saving" :size="14" />保存通道
+          保存
         </el-button>
       </template>
     </el-dialog>

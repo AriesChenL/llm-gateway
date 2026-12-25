@@ -12,6 +12,7 @@ import {
   fmtPercent,
 } from '../utils/format'
 import { useLookups } from '../lookups'
+import { useClientSort } from '../composables/useClientSort'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import ChartPanel, { type Series } from '../components/ChartPanel.vue'
@@ -62,7 +63,12 @@ const topModels = ref<Breakdown[]>([])
 const topUsers = ref<Breakdown[]>([])
 const topClients = ref<Breakdown[]>([])
 const table = ref<ChannelModelRow[]>([])
-const { page, pageSize, total: tableTotal, pagedRows: pagedTable, resetPage, pageSizes } = useClientPagination(table)
+const { sorted, onSortChange } = useClientSort(table, {
+  channel: (r) => channelName(r.channelId ?? 0), model: (r) => r.model, requests: (r) => r.requests,
+  ttft: (r) => r.avgTtftMs, p95: (r) => r.p95DurationMs,
+  cost: (r) => Number(r.cost), cacheHit: (r) => r.cacheHitRate,
+})
+const { page, pageSize, total: tableTotal, pagedRows: pagedTable, resetPage, pageSizes } = useClientPagination(sorted)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('stats-detail')
 watch(rangeKey, (key) => {
   resetPage()
@@ -181,8 +187,8 @@ const costSeries = computed<Series[]>(() => [{
 }])
 
 const latencySeries = computed<Series[]>(() => [
-  { name: 'p50', type: 'line', data: buckets.value.map((b) => round(overallByBucket.value.get(b)?.p50DurationMs)) },
-  { name: 'p95', type: 'line', hollow: true, data: buckets.value.map((b) => round(overallByBucket.value.get(b)?.p95DurationMs)) },
+  { name: 'P50', type: 'line', data: buckets.value.map((b) => round(overallByBucket.value.get(b)?.p50DurationMs)) },
+  { name: 'P95', type: 'line', hollow: true, data: buckets.value.map((b) => round(overallByBucket.value.get(b)?.p95DurationMs)) },
 ])
 
 const cacheSeries = computed<Series[]>(() => [{
@@ -265,7 +271,7 @@ function openRow(row: ChannelModelRow) {
             {{ kpi.requestsDelta >= 0 ? '+' : '' }}{{ (kpi.requestsDelta * 100).toFixed(1) }}%
           </span>
         </div>
-        <div class="kpi-foot num">{{ range.label }} · {{ kpi ? fmtInt(kpi.tokens) : '-' }} tokens</div>
+        <div class="kpi-foot num">{{ range.label }} · {{ kpi ? fmtInt(kpi.tokens) : '-' }} Token</div>
       </div>
 
       <div class="kpi surface-card">
@@ -275,10 +281,10 @@ function openRow(row: ChannelModelRow) {
         </div>
         <div class="kpi-body">
           <span class="kpi-hero" :class="{ bad: kpi && kpi.errorRate > 0.05 }">{{ kpi ? fmtPercent(kpi.errorRate) : '-' }}</span>
-          <StatusBadge v-if="kpi && kpi.errors" kind="err" :label="`${fmtInt(kpi.errors)} 次异常`" />
-          <StatusBadge v-else-if="kpi" kind="ok" label="零异常" />
+          <StatusBadge v-if="kpi && kpi.errors" kind="err" :label="`${fmtInt(kpi.errors)} 次失败`" />
+          <StatusBadge v-else-if="kpi" kind="ok" label="没有失败" />
         </div>
-        <div class="kpi-foot">非 200 状态请求占比</div>
+        <div class="kpi-foot">没有成功的请求占比</div>
       </div>
 
       <div class="kpi surface-card">
@@ -294,7 +300,7 @@ function openRow(row: ChannelModelRow) {
             :label="kpi.cacheHitRate >= CACHE_HIT_RATE_BASELINE ? '高效' : '偏低'"
           />
         </div>
-        <div class="kpi-foot">缓存读 / 全部输入 token</div>
+        <div class="kpi-foot">缓存读 / 全部输入</div>
       </div>
 
       <div class="kpi surface-card">
@@ -321,11 +327,11 @@ function openRow(row: ChannelModelRow) {
     </div>
 
     <div class="charts">
-      <ChartPanel title="请求量" hint="按模型堆叠 · 点击查看 Trace" :categories="labels" :series="requestSeries" :empty="empty" :loading="loading"
+      <ChartPanel title="请求量" hint="按模型堆叠" :categories="labels" :series="requestSeries" :empty="empty" :loading="loading"
         @select="drillRequests" />
-      <ChartPanel title="费用趋势" hint="美元（USD）· 点击查看 Trace" :categories="labels" :series="costSeries" area
+      <ChartPanel title="费用趋势" hint="美元" :categories="labels" :series="costSeries" area
         :value-format="usdAxis" :empty="empty" :loading="loading" @select="drillBucket" />
-      <ChartPanel title="总耗时" hint="p50 / p95（ms）" :categories="labels" :series="latencySeries" :value-format="ms"
+      <ChartPanel title="总耗时" hint="P50 / P95" :categories="labels" :series="latencySeries" :value-format="ms"
         :empty="empty" :loading="loading" @select="drillBucket" />
       <ChartPanel title="缓存命中率" :hint="`缓存读 / 全部输入 · ${CACHE_HIT_RATE_BASELINE * 100}% 基线`" :categories="labels"
         :series="cacheSeries" area :baseline="CACHE_HIT_RATE_BASELINE * 100" :value-format="percent" :empty="empty" :loading="loading" @select="drillBucket" />
@@ -367,28 +373,28 @@ function openRow(row: ChannelModelRow) {
           <h3>渠道 × 模型明细</h3>
           <span v-if="table.length" class="toolbar-count num">共 {{ table.length }} 组组合</span>
         </div>
-        <span class="toolbar-hint">点击任意行筛选该渠道与模型的请求 Trace</span>
+        <span class="toolbar-hint">点击一行查看对应的 Trace</span>
       </div>
       <TableSkeleton v-if="loading && !table.length" :cols="8" :rows="4" />
       <EmptyState v-else-if="!table.length" title="这段时间还没有请求" description="调用一次网关后，这里会按渠道和模型汇总请求量、耗时、缓存和费用。" />
       <el-table v-else :data="pagedTable" border :fit="true" class="clickable"
         :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
-        @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick" @row-click="openRow">
-        <el-table-column column-key="channel" label="渠道" :width="colWidth('channel')" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.channelId == null ? '（未路由）' : channelName(row.channelId) }}</span></template>
+        @sort-change="onSortChange" @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick" @row-click="openRow">
+        <el-table-column column-key="channel" prop="channel" sortable="custom" label="渠道" :width="colWidth('channel')" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }"><button type="button" class="row-link primary-cell cell-ellipsis">{{ row.channelId == null ? '没有选到渠道' : channelName(row.channelId) }}</button></template>
         </el-table-column>
-        <el-table-column column-key="model" label="模型" :width="colWidth('model')" min-width="170" show-overflow-tooltip>
+        <el-table-column column-key="model" prop="model" sortable="custom" label="模型" :width="colWidth('model')" min-width="170" show-overflow-tooltip>
           <template #default="{ row }"><span class="mono mono-cell cell-ellipsis">{{ row.model }}</span></template>
         </el-table-column>
-        <el-table-column column-key="requests" label="请求 / 错误" :width="colWidth('requests')" min-width="108" align="right" header-align="right">
+        <el-table-column column-key="requests" prop="requests" sortable="custom" label="请求 / 错误" :width="colWidth('requests')" min-width="108" align="right" header-align="right">
           <template #default="{ row }">
             <span class="num nowrap">{{ fmtInt(row.requests) }} / <span :class="row.errors ? 'bad' : 'muted'">{{ row.errors }}</span></span>
           </template>
         </el-table-column>
-        <el-table-column column-key="ttft" label="平均首字" :width="colWidth('ttft')" min-width="98" align="right" header-align="right">
+        <el-table-column column-key="ttft" prop="ttft" sortable="custom" label="平均首字" :width="colWidth('ttft')" min-width="98" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtMs(row.avgTtftMs) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="p95" label="P95 耗时" :width="colWidth('p95')" min-width="100" align="right" header-align="right">
+        <el-table-column column-key="p95" prop="p95" sortable="custom" label="P95 耗时" :width="colWidth('p95')" min-width="100" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtMs(row.p95DurationMs) }}</span></template>
         </el-table-column>
         <el-table-column column-key="ioTokens" label="输入 / 输出" :width="colWidth('ioTokens')" min-width="126" align="right" header-align="right">
@@ -397,7 +403,7 @@ function openRow(row: ChannelModelRow) {
         <el-table-column column-key="cacheTokens" label="缓存读 / 写" :width="colWidth('cacheTokens')" min-width="126" align="right" header-align="right">
           <template #default="{ row }"><div class="num-col num"><span>{{ fmtInt(row.cacheReadTokens) }}</span><small>写 {{ fmtInt(row.cacheWriteTokens) }}</small></div></template>
         </el-table-column>
-        <el-table-column column-key="cacheHit" label="缓存命中率" :width="colWidth('cacheHit')" min-width="134" align="right" header-align="right">
+        <el-table-column column-key="cacheHit" prop="cacheHit" sortable="custom" label="缓存命中率" :width="colWidth('cacheHit')" min-width="134" align="right" header-align="right">
           <template #default="{ row }">
             <div class="hit">
               <span class="num">{{ fmtPercent(row.cacheHitRate) }}</span>
@@ -405,7 +411,7 @@ function openRow(row: ChannelModelRow) {
             </div>
           </template>
         </el-table-column>
-        <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="124" align="right" header-align="right">
+        <el-table-column column-key="cost" prop="cost" sortable="custom" label="费用" :width="colWidth('cost')" min-width="124" align="right" header-align="right">
           <template #default="{ row }"><Money :value="row.cost" /></template>
         </el-table-column>
       </el-table>

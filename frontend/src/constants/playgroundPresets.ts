@@ -71,8 +71,8 @@ export const QUICK_PROMPTS: readonly QuickPromptPreset[] = [
   },
   {
     id: 'reasoning',
-    title: '测试思考过程与 TTFT',
-    desc: '发送逻辑推理题，观察首字延迟 TTFT、思考过程折叠卡与流式输出节奏',
+    title: '测试思考过程',
+    desc: '发一道推理题，看首字耗时和思考过程',
     icon: PhBrain,
     fillSystem: false,
     prompt: '有三个箱子分别装着苹果、橘子和混合水果，但三个箱子上的标签全贴错了。你只能从一个箱子里拿出一个水果看一眼，如何一次确定三个箱子的真实内容？请先推理再给出结论。',

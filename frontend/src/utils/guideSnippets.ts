@@ -472,7 +472,7 @@ export function buildClientSnippet(app: ClientApp, params: SnippetParams): Gener
       tips: [
         'ANTHROPIC_BASE_URL 填写网关根地址（不要带 /v1），客户端会自动请求 POST /v1/messages。',
         '网关 /v1/messages 同时兼容 x-api-key 与 Authorization: Bearer，ANTHROPIC_API_KEY 与 ANTHROPIC_AUTH_TOKEN 均可生效。',
-        '如需调用非 Claude 上游模型，网关会自动经统一 IR 透明转译至目标渠道。',
+        '也可以调用非 Claude 模型，格式会自动转换。',
       ],
     }
   }
@@ -516,7 +516,7 @@ export function buildClientSnippet(app: ClientApp, params: SnippetParams): Gener
     ].join('\n'),
     tips: [
       'OpenAI 兼容客户端的 Base URL 均需带 /v1，自动请求 /v1/chat/completions 与 /v1/models。',
-      '网关已实现 GET /v1/models（Bearer 鉴权），Cherry Studio 可直接一键拉取已启用渠道的模型列表。',
+      '网关已实现 GET /v1/models（Bearer 鉴权），Cherry Studio 可以直接获取模型列表。',
       'Cursor 校验自定义地址时会发送真实探测请求，请确保用户余额 > 0 且模型已定价。',
     ],
   }

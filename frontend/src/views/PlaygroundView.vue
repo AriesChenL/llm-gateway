@@ -124,10 +124,10 @@ const activeParamsSummary = computed(() => {
   const parts: string[] = [
     getIngressProtocolLabel(ingressProtocol.value),
     currentChannelName.value,
-    stream.value ? 'Stream' : '非流式',
+    stream.value ? '流式' : '非流式',
   ]
   if (ingressProtocol.value === 'anthropic') {
-    parts.push(enablePromptCaching.value ? '缓存断点: 开' : '缓存断点: 关')
+    parts.push(enablePromptCaching.value ? '缓存断点开' : '缓存断点关')
   }
   if (temperature.value !== null) parts.push(`Temp ${temperature.value}`)
   if (maxTokens.value !== null) parts.push(`Max ${maxTokens.value}`)
@@ -680,11 +680,11 @@ function goChannels() {
     <Teleport to="#page-actions" defer>
       <el-button v-if="isWide" @click="inspectorOpen = !inspectorOpen">
         <PhSidebarSimple :size="15" />
-        {{ inspectorOpen ? '收起观测' : '展开观测' }}
+        {{ inspectorOpen ? '收起详情' : '显示详情' }}
       </el-button>
       <el-button v-else @click="drawerOpen = true">
         <PhSidebarSimple :size="15" />
-        本轮观测
+        本轮详情
         <span v-if="focusedTurn" class="turn-pill num">#{{ focusedTurn.index }}</span>
       </el-button>
       <el-button @click="startNewSession">
@@ -727,7 +727,7 @@ function goChannels() {
               <el-option :value="AUTO_CHANNEL" label="自动路由">
                 <div class="opt-row">
                   <span class="opt-main">自动路由</span>
-                  <span class="opt-sub">亲和 + 熔断容灾</span>
+                  <span class="opt-sub">按优先级，出错自动切换</span>
                 </div>
               </el-option>
               <el-option
@@ -748,9 +748,9 @@ function goChannels() {
               </el-option>
             </el-select>
 
-            <label class="stream-toggle" title="启用 SSE 流式响应以观测首字耗时 TTFT 与逐帧输出">
-              <el-switch v-model="stream" size="small" />
-              <span>Stream</span>
+            <label class="stream-toggle" title="边生成边显示">
+              <el-switch v-model="stream" aria-label="流式输出" size="small" />
+              <span>流式</span>
             </label>
 
             <div class="config-right">
@@ -774,7 +774,7 @@ function goChannels() {
                 <div class="field-head">
                   <label class="field-label">System Prompt</label>
                   <button type="button" class="link-btn" @click="applyLongCacheTemplate">
-                    <PhFlask :size="12" />填入长上下文缓存测试模板（&gt; 1,200 tokens）
+                    <PhFlask :size="12" />填入缓存测试用的长文本
                   </button>
                 </div>
                 <el-input
@@ -782,7 +782,7 @@ function goChannels() {
                   type="textarea"
                   :rows="3"
                   resize="vertical"
-                  placeholder="可选：填写系统指令；建议填入 > 1,024 tokens 长前缀以实测 Prompt Caching 命中"
+                  placeholder="可选。填入较长的内容可以测试缓存命中"
                 />
               </div>
 
@@ -838,7 +838,7 @@ function goChannels() {
 
                 <div class="param-item">
                   <div class="field-head">
-                    <label class="field-label">Prompt Caching 断点</label>
+                    <label class="field-label">缓存断点</label>
                   </div>
                   <el-tooltip
                     :disabled="ingressProtocol === 'anthropic'"
@@ -887,8 +887,8 @@ function goChannels() {
               <div class="empty-badge" aria-hidden="true">
                 <PhFlask :size="26" weight="duotone" />
               </div>
-              <h2>开始调试模型与 Prompt Caching</h2>
-              <p>选择任意目录模型与标准入口协议发起多轮对话，实时观察首字耗时、渠道路由、思考过程、缓存读写命中率及原始请求/响应明细。</p>
+              <h2>发一条消息试试</h2>
+              <p>右侧会显示走了哪个渠道、耗时、用量、费用和原始请求。</p>
 
               <div class="prompt-cards">
                 <button
@@ -993,6 +993,7 @@ function goChannels() {
       append-to-body
       destroy-on-close
       class="rtl"
+      title="本轮详情"
       size="min(540px, calc(100vw - 24px))"
       :with-header="false"
     >

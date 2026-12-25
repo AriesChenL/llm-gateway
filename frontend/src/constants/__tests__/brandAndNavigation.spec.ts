@@ -32,8 +32,8 @@ describe('brand constants & page title formatting', () => {
 })
 
 describe('navigation single source of truth', () => {
-  it('defines 3 groups and 16 unique routes with consistent icons', () => {
-    expect(NAV_GROUPS.map((g) => g.label)).toEqual(['观测', '路由', '访问'])
+  it('defines 4 groups and 16 unique routes with consistent icons', () => {
+    expect(NAV_GROUPS.map((g) => g.label)).toEqual(['观测', '路由', '访问', '工具'])
     expect(NAV_ITEMS).toHaveLength(16)
     expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(16)
     expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(16)

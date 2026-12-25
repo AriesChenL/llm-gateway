@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  PhBookOpenText,
   PhList,
   PhMagnifyingGlass,
   PhMoon,
@@ -14,6 +13,7 @@ import {
 import { ADMIN_SCOPE_LABEL, adminToken } from './api'
 import { APP_NAME, APP_SUBTITLE } from './constants/brand'
 import { NAV_GROUPS } from './constants/navigation'
+import { clearToasts } from './notify'
 import { gateway, identity, loadIdentity, refreshHealth } from './health'
 import { isDark, toggleTheme } from './theme'
 import { useSlidingIndicator } from './composables/useSlidingIndicator'
@@ -62,6 +62,14 @@ watch(() => route.path, () => {
   // 菜单比屏幕高时，保证当前页的菜单项看得见
   nextTick(() => navRef.value?.querySelector('.nav-item.active')?.scrollIntoView?.({ block: 'nearest' }))
 }, { immediate: true })
+
+/** 切换页面后告诉读屏软件到了哪里 */
+const announcement = ref('')
+router.afterEach((to, from) => {
+  if (to.path === from.path) return
+  clearToasts()
+  announcement.value = String(to.meta.title ?? '')
+})
 
 function toggleSidebar() {
   if (isMobile.value) {
@@ -270,34 +278,15 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
               <kbd>{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
             </button>
 
-            <el-tooltip
-              :content="gateway.brokenChannels ? `有 ${gateway.brokenChannels} 个渠道熔断中，点击查看` : '渠道健康状态正常'"
-              placement="bottom"
-              :show-after="200"
+            <button
+              v-if="gateway.brokenChannels"
+              type="button"
+              class="broken-btn"
+              @click="router.push({ path: '/channels', query: { state: 'broken' } })"
             >
-              <button
-                type="button"
-                class="topbar-icon-btn"
-                :class="{ active: route.path === '/channels', 'has-alert': gateway.brokenChannels > 0 }"
-                aria-label="渠道熔断健康状态"
-                @click="router.push('/channels')"
-              >
-                <PhShieldWarning :size="18" :weight="route.path === '/channels' || gateway.brokenChannels > 0 ? 'fill' : 'regular'" />
-                <span v-if="gateway.brokenChannels > 0" class="alert-dot" aria-hidden="true" />
-              </button>
-            </el-tooltip>
-
-            <el-tooltip content="接入指南" placement="bottom" :show-after="200">
-              <button
-                type="button"
-                class="topbar-icon-btn"
-                :class="{ active: route.path === '/guide' }"
-                aria-label="接入指南"
-                @click="router.push('/guide')"
-              >
-                <PhBookOpenText :size="18" :weight="route.path === '/guide' ? 'fill' : 'regular'" />
-              </button>
-            </el-tooltip>
+              <PhShieldWarning :size="16" weight="fill" />
+              <span class="num">{{ gateway.brokenChannels }} 个渠道熔断</span>
+            </button>
           </div>
         </header>
 
@@ -316,7 +305,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
         </main>
       </div>
 
-      <CommandPalette v-model="paletteOpen" />
+      <CommandPalette v-model="paletteOpen" @toggle-sidebar="toggleSidebar" />
+      <div class="sr-only" role="status">{{ announcement }}</div>
     </div>
   </RouterView>
 </template>
@@ -823,6 +813,23 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.broken-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--err-bg);
+  color: var(--err-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 /* 深色模式平滑滑动开关（带按压微拉伸与轻阻尼回弹） */

@@ -76,7 +76,7 @@ describe('api client & playground streaming', () => {
     await expect(api('GET', '/channels')).rejects.toThrow('网关暂时不可用（502）')
     fetchMock.mockResolvedValueOnce(new Response(
       JSON.stringify({ error: 'insufficient_scope', message: 'token lacks required scope: keys' }), { status: 403 }))
-    await expect(api('POST', '/users', {})).rejects.toThrow('需要「密钥管理」')
+    await expect(api('POST', '/users', {})).rejects.toThrow('需要「API Key 管理」')
   })
 
   it('shows save failures once and leaves read failures to the page', async () => {

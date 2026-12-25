@@ -41,7 +41,7 @@ const { loading, loadError, load } = useLoad(async () => {
 
 const daysError = computed(() =>
   form.value.limitPreview && form.value.limitLogs && form.value.previewDays > form.value.logDays
-    ? '快照的保留天数不能大于完整日志的保留天数' : '')
+    ? '请求内容的保留天数不能大于完整记录' : '')
 
 watch(() => props.modelValue, (open) => {
   if (open) load()
@@ -63,7 +63,7 @@ async function save() {
   try {
     syncForm(await api<TraceRetentionView>('PUT', '/logs/retention', payload))
     mark()
-    toast.success('Trace 留存策略已保存')
+    toast.success('保留设置已保存')
   } finally {
     saving.value = false
   }
@@ -72,8 +72,8 @@ async function save() {
 async function runNow() {
   const payload = buildPayload()
   const effects = [
-    payload.previewRetentionDays != null && `清空 ${payload.previewRetentionDays} 天前的请求快照`,
-    payload.logRetentionDays != null && `删除 ${payload.logRetentionDays} 天前的完整日志`,
+    payload.previewRetentionDays != null && `清空 ${payload.previewRetentionDays} 天前的请求内容`,
+    payload.logRetentionDays != null && `删除 ${payload.logRetentionDays} 天前的完整记录`,
   ].filter(Boolean).join('，')
   await confirmDanger('立即清理过期 Trace？', `会先保存当前设置，然后${effects}。清理后无法恢复。`, '保存并清理')
   running.value = true
@@ -82,7 +82,7 @@ async function runNow() {
     const res = await api<TraceRetentionView>('POST', '/logs/retention/run', {})
     syncForm(res)
     mark()
-    toast.success(`清理完成：清空快照 ${fmtInt(res.lastPreviewsCleared)} 条，删除过期日志 ${fmtInt(res.lastLogsDeleted)} 条`)
+    toast.success(`清理完成：清空请求内容 ${fmtInt(res.lastPreviewsCleared)} 条，删除记录 ${fmtInt(res.lastLogsDeleted)} 条`)
     emit('cleaned')
   } finally {
     running.value = false
@@ -94,12 +94,12 @@ async function runNow() {
   <el-dialog
     append-to-body
     :model-value="modelValue"
-    title="Trace 日志留存与自动清理"
+    title="Trace 保留设置"
     :before-close="beforeClose"
     width="560px"
     @close="emit('update:modelValue', false)"
   >
-    <LoadError v-if="loadError" what="留存设置" :message="loadError" :loading="loading" @retry="load" />
+    <LoadError v-if="loadError" what="保留设置" :message="loadError" :loading="loading" @retry="load" />
     <div v-else v-loading="loading" class="retention-body">
       <div v-if="view" class="stat-cards">
         <div class="stat-card">
@@ -107,7 +107,7 @@ async function runNow() {
           <b class="num">{{ fmtInt(view.totalLogs) }} 条</b>
         </div>
         <div class="stat-card">
-          <span class="stat-lbl">含请求体快照</span>
+          <span class="stat-lbl">含请求内容</span>
           <b class="num">{{ fmtInt(view.logsWithPreview) }} 条</b>
         </div>
         <div class="stat-card">
@@ -125,7 +125,7 @@ async function runNow() {
           <span class="switch-text">{{ form.autoCleanupEnabled ? '每小时检查一次' : '已关闭，只能手动清理' }}</span>
         </el-form-item>
 
-        <el-form-item label="一级 · 请求快照">
+        <el-form-item label="请求内容">
           <div class="tier-row">
             <el-switch v-model="form.limitPreview" aria-label="限制请求快照保留时间" />
             <template v-if="form.limitPreview">
@@ -136,10 +136,10 @@ async function runNow() {
             <span v-else class="switch-text">永久保留</span>
           </div>
           <div v-if="daysError" class="form-hint err" role="alert">{{ daysError }}</div>
-          <div v-else class="form-hint">到期后只清空请求和响应正文，用量和费用记录保留。</div>
+          <div v-else class="form-hint">到期后删除请求内容，保留用量和费用。</div>
         </el-form-item>
 
-        <el-form-item label="二级 · 完整日志">
+        <el-form-item label="完整记录">
           <div class="tier-row">
             <el-switch v-model="form.limitLogs" aria-label="限制完整日志保留时间" />
             <template v-if="form.limitLogs">
@@ -149,14 +149,14 @@ async function runNow() {
             </template>
             <span v-else class="switch-text">永久保留</span>
           </div>
-          <div class="form-hint">到期后整条 Trace 会被删除，统计里也查不到。</div>
+          <div class="form-hint">到期后删除整条记录，统计里也查不到。</div>
         </el-form-item>
       </el-form>
 
       <div v-if="view?.lastCleanupAt" class="last-run">
         <PhClockCounterClockwise :size="14" />
         <span>
-          上次清理：{{ fmtTime(view.lastCleanupAt) }} · 清空快照 <b class="num">{{ fmtInt(view.lastPreviewsCleared) }}</b> 条 · 删除过期日志 <b class="num">{{ fmtInt(view.lastLogsDeleted) }}</b> 条
+          上次清理：{{ fmtTime(view.lastCleanupAt) }} · 清空请求内容 <b class="num">{{ fmtInt(view.lastPreviewsCleared) }}</b> 条 · 删除记录 <b class="num">{{ fmtInt(view.lastLogsDeleted) }}</b> 条
         </span>
       </div>
     </div>

@@ -83,8 +83,8 @@ const PRICE_FIELDS = [
 const MULTIPLIER_SHORTCUTS = [0.25, 0.5, 0.75] as const
 
 const LENGTH_TIER_MODE_OPTIONS = [
-  { value: 'whole', label: '全量按档' },
-  { value: 'progressive', label: '超额累进' },
+  { value: 'whole', label: '整次按所在档计价' },
+  { value: 'progressive', label: '分段计价' },
 ] as const
 
 const TIME_WINDOW_MODE_OPTIONS = [
@@ -610,7 +610,7 @@ defineExpose({ load, validate, getPayload })
     <div class="editor-topbar">
       <div class="topbar-left">
         <span class="topbar-title">定价规则</span>
-        <span class="unit-pill mono">USD / 1M Token</span>
+        <span class="unit-pill mono">美元 / 百万 Token</span>
       </div>
       <el-dropdown trigger="click" @command="applyPreset">
         <el-button size="small" class="preset-btn">
@@ -635,9 +635,9 @@ defineExpose({ load, validate, getPayload })
     <div v-if="!lengthTierEnabled" class="price-box">
       <div v-for="f in PRICE_FIELDS" :key="f.key" class="base-field" :class="{ 'has-error': showValidation && baseErrors[f.key] }">
         <label class="field-label">{{ f.label }}</label>
-        <el-input v-model="base[f.key]" class="mono-input" inputmode="decimal" placeholder="0">
+        <el-input v-model="base[f.key]" :aria-label="f.label" class="mono-input" inputmode="decimal" placeholder="0">
           <template #prefix>$</template>
-          <template #suffix>/1M</template>
+          <template #suffix>/百万</template>
         </el-input>
         <div v-if="showValidation && baseErrors[f.key]" class="inline-err">{{ baseErrors[f.key] }}</div>
       </div>
@@ -653,7 +653,7 @@ defineExpose({ load, validate, getPayload })
             <span class="enh-desc">按总 Prompt Token 长度自动分档（第 1 档同步为基础单价）</span>
           </div>
         </div>
-        <el-switch v-model="lengthTierEnabled" @change="onToggleLengthTiers(lengthTierEnabled)" />
+        <el-switch v-model="lengthTierEnabled" aria-label="按输入长度分档定价" @change="onToggleLengthTiers(lengthTierEnabled)" />
       </div>
 
       <SmoothCollapse :open="lengthTierEnabled">
@@ -669,8 +669,8 @@ defineExpose({ load, validate, getPayload })
               <el-tooltip placement="top" :show-after="120" max-width="320">
               <template #content>
                 <div class="tip-lines">
-                  <div><b>全量按档（默认）</b>：按总 Prompt Token（输入+缓存读+缓存写）命中档位，整次请求全部 Token 按该档计费（Gemini / Claude 常见规则）。</div>
-                  <div><b>超额累进</b>：输入侧按缓存读→缓存写→普通输入顺序分档切分累进计费，输出按命中的最高档计费。</div>
+                  <div><b>整次按所在档计价（默认）</b>：输入总量落在哪一档，整次请求都按那一档计费。Gemini 和 Claude 常用。</div>
+                  <div><b>分段计价</b>：输入按档分段计费，超出部分才用下一档的价格；输出按到达的最高档计费。</div>
                 </div>
               </template>
               <span class="info-trigger"><PhInfo :size="14" /></span>
@@ -755,7 +755,7 @@ defineExpose({ load, validate, getPayload })
             <span class="enh-desc">按时区、时段（支持跨午夜）与星期设置折扣或覆写单价</span>
           </div>
         </div>
-        <el-switch v-model="timeWindowEnabled" @change="onToggleTimeWindows(timeWindowEnabled)" />
+        <el-switch v-model="timeWindowEnabled" aria-label="分时段定价" @change="onToggleTimeWindows(timeWindowEnabled)" />
       </div>
 
       <SmoothCollapse :open="timeWindowEnabled">
@@ -765,6 +765,7 @@ defineExpose({ load, validate, getPayload })
             <span class="tz-label"><PhClock :size="13" />基准时区</span>
             <el-select
               v-model="timeZone"
+              aria-label="时区"
               size="small"
               filterable
               allow-create
@@ -793,9 +794,9 @@ defineExpose({ load, validate, getPayload })
                 placeholder="规则名（如 谷时优惠）"
               />
               <div class="win-time-range">
-                <el-input v-model="w.startTime" size="small" class="mono-input time-input" maxlength="5" placeholder="16:30" />
+                <el-input v-model="w.startTime" aria-label="开始时间" size="small" class="mono-input time-input" maxlength="5" placeholder="16:30" />
                 <span class="time-arrow">→</span>
-                <el-input v-model="w.endTime" size="small" class="mono-input time-input" maxlength="5" placeholder="00:30" />
+                <el-input v-model="w.endTime" aria-label="结束时间" size="small" class="mono-input time-input" maxlength="5" placeholder="00:30" />
                 <span v-if="isCrossMidnight(w.startTime, w.endTime)" class="midnight-pill mono">
                   次日 {{ w.endTime }} · 跨午夜
                 </span>
@@ -835,7 +836,7 @@ defineExpose({ load, validate, getPayload })
 
               <template v-if="w.mode === 'multiplier'">
                 <div class="mult-controls">
-                  <el-input v-model="w.multiplier" size="small" class="mono-input mult-input" inputmode="decimal" placeholder="0.5">
+                  <el-input v-model="w.multiplier" aria-label="价格倍数" size="small" class="mono-input mult-input" inputmode="decimal" placeholder="0.5">
                     <template #suffix>×</template>
                   </el-input>
                   <div class="quick-pills">
@@ -891,7 +892,7 @@ defineExpose({ load, validate, getPayload })
           <PhCaretRight :size="13" weight="bold" class="sim-caret collapse-caret" :class="{ 'is-open': simulatorOpen }" />
           <PhCalculator :size="14" class="sim-icon" />
           <span class="sim-title">计费试算</span>
-          <span class="sim-sub">实时验证当前规则单次费用（与后端计费引擎同口径）</span>
+          <span class="sim-sub">填入用量，看一次请求花多少钱</span>
         </span>
         <span class="sim-mini-total mono">{{ formatUsdCost(simResult.totalUsd) }}</span>
       </button>
@@ -907,7 +908,7 @@ defineExpose({ load, validate, getPayload })
                 <button type="button" class="mini-chip mono" :class="{ active: simInputTokens === '250000' }" @click="simInputTokens = '250000'">250K</button>
               </div>
             </div>
-            <el-input v-model="simInputTokens" size="small" class="mono-input" inputmode="numeric" placeholder="50000" />
+            <el-input v-model="simInputTokens" aria-label="输入 Token" size="small" class="mono-input" inputmode="numeric" placeholder="50000" />
           </div>
 
           <div class="sim-col">
@@ -918,7 +919,7 @@ defineExpose({ load, validate, getPayload })
                 <button type="button" class="mini-chip mono" :class="{ active: simCacheReadTokens === '100000' }" @click="simCacheReadTokens = '100000'">100K</button>
               </div>
             </div>
-            <el-input v-model="simCacheReadTokens" size="small" class="mono-input" inputmode="numeric" placeholder="0" />
+            <el-input v-model="simCacheReadTokens" aria-label="缓存读 Token" size="small" class="mono-input" inputmode="numeric" placeholder="0" />
           </div>
 
           <div class="sim-col">
@@ -929,7 +930,7 @@ defineExpose({ load, validate, getPayload })
                 <button type="button" class="mini-chip mono" :class="{ active: simOutputTokens === '10000' }" @click="simOutputTokens = '10000'">10K</button>
               </div>
             </div>
-            <el-input v-model="simOutputTokens" size="small" class="mono-input" inputmode="numeric" placeholder="2000" />
+            <el-input v-model="simOutputTokens" aria-label="输出 Token" size="small" class="mono-input" inputmode="numeric" placeholder="2000" />
           </div>
 
           <div class="sim-col">
@@ -947,11 +948,11 @@ defineExpose({ load, validate, getPayload })
         <div class="sim-extra-row">
           <div class="extra-inline">
             <span class="extra-lbl">缓存写</span>
-            <el-input v-model="simCacheWriteTokens" size="small" class="mono-input extra-input" inputmode="numeric" placeholder="0" />
+            <el-input v-model="simCacheWriteTokens" aria-label="缓存写 Token" size="small" class="mono-input extra-input" inputmode="numeric" placeholder="0" />
           </div>
           <div class="extra-inline">
             <span class="extra-lbl">渠道倍率</span>
-            <el-input v-model="simChannelMultiplier" size="small" class="mono-input extra-input" inputmode="decimal" placeholder="1">
+            <el-input v-model="simChannelMultiplier" aria-label="渠道倍率" size="small" class="mono-input extra-input" inputmode="decimal" placeholder="1">
               <template #suffix>×</template>
             </el-input>
           </div>
@@ -990,29 +991,29 @@ defineExpose({ load, validate, getPayload })
           <div class="sim-breakdown-grid mono">
             <div class="bk-item">
               <span class="bk-k">输入</span>
-              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.inputPrice) }}/1M</span>
+              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.inputPrice) }} / 百万</span>
               <span class="bk-v">{{ formatUsdCost(simResult.itemCosts.input) }}</span>
             </div>
             <div class="bk-item">
               <span class="bk-k">缓存读</span>
-              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.cacheReadPrice) }}/1M</span>
+              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.cacheReadPrice) }} / 百万</span>
               <span class="bk-v">{{ formatUsdCost(simResult.itemCosts.cacheRead) }}</span>
             </div>
             <div class="bk-item">
               <span class="bk-k">缓存写</span>
-              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.cacheWritePrice) }}/1M</span>
+              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.cacheWritePrice) }} / 百万</span>
               <span class="bk-v">{{ formatUsdCost(simResult.itemCosts.cacheWrite) }}</span>
             </div>
             <div class="bk-item">
               <span class="bk-k">输出</span>
-              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.outputPrice) }}/1M</span>
+              <span class="bk-rate">{{ formatUsdPrice(simResult.effectivePrices.outputPrice) }} / 百万</span>
               <span class="bk-v">{{ formatUsdCost(simResult.itemCosts.output) }}</span>
             </div>
           </div>
 
           <!-- 超额累进拆算明细 -->
           <div v-if="simResult.lengthTierMode === 'progressive' && simResult.progressiveSlices.length > 0" class="prog-detail">
-            <div class="prog-detail-title">超额累进 Prompt 分段明细（顺序：缓存读 → 缓存写 → 普通输入）</div>
+            <div class="prog-detail-title">输入分段明细（顺序：缓存读 → 缓存写 → 普通输入）</div>
             <div v-for="s in simResult.progressiveSlices" :key="s.tierIndex" class="prog-slice-row mono">
               <span class="slice-tag">{{ s.tierLabel }} ({{ s.rangeLabel }})</span>
               <span class="slice-tokens">
