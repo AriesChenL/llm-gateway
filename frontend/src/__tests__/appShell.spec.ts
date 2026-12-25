@@ -57,6 +57,7 @@ describe('App.vue shell layout & route transitions', () => {
         plugins: [router],
         stubs: {
           'el-tooltip': { template: '<span><slot /></span>' },
+          CosmosBackdrop: true, // jsdom 没有 canvas
           'el-form': { template: '<form><slot /></form>' },
           'el-input': { template: '<input />' },
           'el-button': { template: '<button><slot /></button>' },

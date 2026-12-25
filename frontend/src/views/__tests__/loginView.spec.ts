@@ -16,6 +16,7 @@ async function loginAt(url: string, status: number, body: unknown) {
     global: {
       plugins: [router],
       stubs: {
+        CosmosBackdrop: true, // jsdom 没有 canvas
         'el-form': { template: '<form><slot /></form>' },
         'el-input': { props: ['modelValue'], emits: ['update:modelValue'], methods: { select() {} }, template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
         'el-button': { template: '<button><slot /></button>' },
