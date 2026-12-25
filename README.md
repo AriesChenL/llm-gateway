@@ -400,3 +400,9 @@ cd cli && npm run typecheck && npm run test:run && npm run build
 - [ ] **Azure OpenAI / AWS Bedrock 渠道模板**：两家都提供兼容接口，用真实账号验证后补上模板与说明
 
 暂不做：网关侧响应缓存（Agent 场景很难命中）、单渠道多 Key 轮询（会打散 Prompt Cache，可以建多个同优先级渠道代替）、支付与兑换码。
+
+---
+
+## 📄 许可证
+
+Copyright 2026 AriesChenL。基于 [Apache License 2.0](LICENSE) 开源，可以自由使用、修改和商用。
