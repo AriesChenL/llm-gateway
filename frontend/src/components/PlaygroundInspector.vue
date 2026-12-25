@@ -417,7 +417,7 @@ function openTrace() {
         <div class="step-label">
           <span class="step-title num">
             <template v-if="turn && totalTurns > 0">第 {{ turnIndex + 1 }} / {{ totalTurns }} 轮</template>
-            <template v-else>单轮观测检查器</template>
+            <template v-else>本轮详情</template>
           </span>
           <span v-if="turn" class="step-time num">{{ fmtShortTime(turn.createdAt) }}</span>
         </div>
@@ -430,8 +430,8 @@ function openTrace() {
         <el-button v-if="turn?.traceStored && turn.traceId" size="small" @click="openTrace">
           <PhArrowSquareOut :size="13" />查 Trace
         </el-button>
-        <el-tooltip :content="mode === 'drawer' ? '关闭检查器' : '收起右侧观测'">
-          <el-button circle size="small" text aria-label="关闭检查器" @click="emit('close')">
+        <el-tooltip :content="mode === 'drawer' ? '关闭' : '收起详情'">
+          <el-button circle size="small" text aria-label="关闭" @click="emit('close')">
             <PhX v-if="mode === 'drawer'" :size="15" />
             <PhSidebarSimple v-else :size="15" />
           </el-button>
@@ -441,8 +441,8 @@ function openTrace() {
 
     <div v-if="!turn" class="insp-empty">
       <span class="empty-icon" aria-hidden="true"><PhFlask :size="22" /></span>
-      <h3>等待第一轮请求</h3>
-      <p>发送任意消息后，这里将实时呈现本轮 Prompt Caching 命中比例、Token 与费用拆分、路由渠道尝试记录，以及完整的入口请求与响应 JSON / SSE 帧。</p>
+      <h3>还没有请求</h3>
+      <p>发送消息后，这里显示缓存命中、用量、费用、走了哪个渠道，以及原始请求和响应。</p>
     </div>
 
     <div v-else class="insp-body">
@@ -451,7 +451,7 @@ function openTrace() {
         <div class="cache-head">
           <div class="cache-rate-group">
             <div class="cache-eyebrow">
-              <span>Prompt Caching 命中率</span>
+              <span>缓存命中率</span>
               <StatusBadge :kind="cacheStatusTag.kind" :label="cacheStatusTag.label" />
             </div>
             <div class="cache-rate-row">
@@ -695,7 +695,7 @@ function openTrace() {
             </div>
 
             <div v-else-if="isSseTabVisible && sseStoredEvents.length > 100" class="sse-filter-bar">
-              <el-switch v-model="keyFramesOnly" size="small" />
+              <el-switch v-model="keyFramesOnly" aria-label="只看关键帧" size="small" />
               <span>仅看含 usage / 首尾关键帧</span>
               <span class="muted num">
                 显示 {{ fmtInt(visibleSseEvents.length) }} / {{ fmtInt(sseTotalCount) }} 帧

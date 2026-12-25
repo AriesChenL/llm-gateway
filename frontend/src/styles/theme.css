@@ -974,16 +974,27 @@ textarea:focus-visible {
   border-color: var(--border-strong);
 }
 
-.op-btn.primary {
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
-  color: var(--primary-ink);
-  box-shadow: none;
+/* 只给读屏软件的内容 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.op-btn.primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  border-color: var(--primary-hover);
+/* 单元格里可以点开详情的文字：外观和普通文字一样，键盘和读屏软件也能打开 */
+.row-link {
+  display: inline-block;
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
 }
 
 .op-btn.danger {

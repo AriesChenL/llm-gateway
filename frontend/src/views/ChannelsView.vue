@@ -3,8 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PhFlask, PhPlus, PhInfo, PhArrowRight, PhArrowClockwise, PhShieldWarning, PhCheckCircle, PhXCircle, PhWarning, PhGlobe,
-  PhDotsThree, PhMagnifyingGlass, PhTrash,
-} from '@phosphor-icons/vue'
+  PhMagnifyingGlass, } from '@phosphor-icons/vue'
 import { api, fmtInt, type Channel } from '../api'
 import { formatProxyHostPort } from '../constants/channelTemplates'
 import { getProtocolBadgeLabel, protocolBadgeStyle } from '../constants/protocols'
@@ -18,6 +17,7 @@ import { useLoad } from '../composables/useLoad'
 import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import AppPagination from '../components/AppPagination.vue'
 import ChannelFormDialog from '../components/ChannelFormDialog.vue'
 
@@ -35,10 +35,20 @@ const rows = ref<Channel[]>([])
 const health = ref<Record<number, Health>>({})
 const search = ref('')
 
+/** 状态筛选写在地址栏里，顶栏和搜索面板可以直接跳到异常渠道 */
+const stateFilter = computed(() => (route.query.state === 'broken' ? 'broken' : 'all'))
+const brokenCount = computed(() => rows.value.filter(isBroken).length)
+const STATE_OPTIONS = computed(() => [
+  { value: 'all', label: `全部（${rows.value.length}）` },
+  { value: 'broken', label: `异常（${brokenCount.value}）` },
+])
+const setStateFilter = (v: string) => router.replace({ query: v === 'broken' ? { state: 'broken' } : {} })
+
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return rows.value
-  return rows.value.filter((c) =>
+  const inState = stateFilter.value === 'broken' ? rows.value.filter(isBroken) : rows.value
+  if (!q) return inState
+  return inState.filter((c) =>
     c.name.toLowerCase().includes(q)
     || c.protocol.toLowerCase().includes(q)
     || c.baseUrl.toLowerCase().includes(q)
@@ -48,9 +58,9 @@ const filtered = computed(() => {
 
 const { page, pageSize, total, pagedRows, resetPage, pageSizes } = useClientPagination(filtered)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('channels')
-watch(search, resetPage)
+watch([search, stateFilter], resetPage)
 
-const { loading, loadError, load } = useLoad(async () => {
+const { loading, loadError, loaded, load } = useLoad(async () => {
   const [channels, statuses] = await Promise.all([
     api<Channel[]>('GET', '/channels'),
     api<Health[]>('GET', '/channels/health'),
@@ -101,16 +111,10 @@ async function toggle(c: Channel, enabled: boolean) {
 
 async function remove(c: Channel) {
   await confirmDanger(`删除渠道「${c.name}」？`,
-    '删除后该渠道将立即从路由池中移除，不再承接任何模型流量；历史 Trace 与统计账单仍会保留。', '删除')
+    '删除后立即停止使用，历史 Trace 和统计仍会保留。', '删除')
   await api('DELETE', `/channels/${c.id}`)
   toast.success(`渠道「${c.name}」已删除`)
   await Promise.all([load(), refreshLookups(), refreshHealth()])
-}
-
-function onMoreCommand(c: Channel, cmd: string) {
-  if (cmd === 'test') openTest(c)
-  else if (cmd === 'restore') resetBreaker(c)
-  else if (cmd === 'delete') remove(c)
 }
 
 // ---------- 新增 / 编辑 ----------
@@ -165,7 +169,9 @@ async function resetAfterTest() {
   testing.value = null
 }
 
-const isBroken = (c: Channel) => Boolean(health.value[c.id] && (health.value[c.id].state !== 'CLOSED' || health.value[c.id].degraded))
+function isBroken(c: Channel) {
+  return Boolean(health.value[c.id] && (health.value[c.id].state !== 'CLOSED' || health.value[c.id].degraded))
+}
 const rowClass = ({ row }: { row: Channel }) => (row.enabled ? '' : 'is-off')
 const ratioTone = (ratio: number) => (ratio < 1 ? 'discount' : ratio > 1 ? 'markup' : 'standard')
 const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.toFixed(4)).toString() : '1')
@@ -174,15 +180,15 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
 <template>
   <section class="panel">
     <Teleport to="#page-actions" defer>
-      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新增渠道</el-button>
+      <el-button v-if="rows.length || !loaded" type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新建渠道</el-button>
     </Teleport>
 
     <div class="panel-toolbar">
       <div class="toolbar-title">
-        <h2>渠道列表</h2>
         <span class="toolbar-count num">共 {{ rows.length }} 个渠道</span>
       </div>
       <div class="toolbar-right">
+        <SegmentedControl :model-value="stateFilter" :options="STATE_OPTIONS" aria-label="按状态筛选" @update:model-value="setStateFilter" />
         <el-input v-model="search" placeholder="搜索渠道名、协议或模型…" clearable class="w-search">
           <template #prefix><PhMagnifyingGlass :size="14" /></template>
         </el-input>
@@ -190,16 +196,16 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
     </div>
 
     <div class="info-strip">
-      <PhInfo :size="14" />同优先级内，同一会话固定路由至同一渠道以最大化上游缓存命中；不同会话按权重分配，上游异常时自动切换备用渠道。
+      <PhInfo :size="14" />先用优先级高的渠道，优先级相同时按权重分配。同一会话固定走一个渠道，出错时自动切换。
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="8" :rows="4" />
     <LoadError v-else-if="loadError" what="渠道" :message="loadError" :loading="loading" @retry="load" />
     <EmptyState v-else-if="!rows.length" title="还没有渠道" description="渠道是一个上游账号。添加后，在「模型」里登记的对外模型就能路由到它。">
-      <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新增渠道</el-button>
+      <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新建渠道</el-button>
     </EmptyState>
-    <EmptyState v-else-if="!filtered.length" title="没有匹配的渠道" description="调整搜索关键词后再试。">
-      <el-button @click="search = ''">清空搜索</el-button>
+    <EmptyState v-else-if="!filtered.length" :title="stateFilter === 'broken' && !search.trim() ? '没有异常的渠道' : '没有匹配的渠道'" description="可以查看全部渠道，或换个关键词。">
+      <el-button @click="search = ''; setStateFilter('all')">查看全部渠道</el-button>
     </EmptyState>
     <el-table v-else :data="pagedRows" border :fit="true" :row-class-name="rowClass"
       :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
@@ -209,11 +215,11 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
           <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name}`" @change="(v: string | number | boolean) => toggle(row, Boolean(v))" />
         </template>
       </el-table-column>
-      <el-table-column column-key="name" label="名称 / 地址" :width="colWidth('name')" min-width="212">
+      <el-table-column column-key="name" label="名称 / 地址" :width="colWidth('name')" min-width="198">
         <template #default="{ row }">
           <div class="url-cell">
             <span class="primary-cell cell-ellipsis" :title="row.name">{{ row.name }}</span>
-            <span class="mono url cell-ellipsis" :title="row.baseUrl">#{{ row.id }} · {{ row.baseUrl }}</span>
+            <span class="mono url cell-ellipsis" :title="row.baseUrl">{{ row.baseUrl.replace(/^https?:\/\//, '') }}</span>
             <span v-if="row.proxyUrl" class="proxy-tag mono" :title="`转发代理：${row.proxyUrl}`">
               <PhGlobe :size="12" class="proxy-tag-icon" />
               <span class="proxy-tag-text">代理 {{ formatProxyHostPort(row.proxyUrl) }}</span>
@@ -221,26 +227,26 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="health" label="健康状态" :width="colWidth('health')" min-width="118">
+      <el-table-column column-key="health" label="健康状态" :width="colWidth('health')" min-width="132">
         <template #default="{ row }">
           <template v-if="health[row.id]">
-            <el-popover v-if="health[row.id].state !== 'CLOSED'" placement="bottom-end" :width="280" trigger="hover">
+            <el-popover v-if="health[row.id].state !== 'CLOSED'" placement="bottom-end" :width="280" trigger="click">
               <template #reference>
-                <span><StatusBadge :kind="STATE[health[row.id].state].kind" :label="STATE[health[row.id].state].label"
-                  :icon="STATE[health[row.id].state].icon" /></span>
+                <button type="button" class="badge-btn"><StatusBadge :kind="STATE[health[row.id].state].kind" :label="STATE[health[row.id].state].label"
+                  :icon="STATE[health[row.id].state].icon" /></button>
               </template>
               <div class="breaker-pop">
-                <p class="t"><PhShieldWarning :size="14" />熔断已触发 · 暂停路由</p>
+                <p class="t"><PhShieldWarning :size="14" />已暂停使用</p>
                 <p>原因：{{ health[row.id].reason ?? '错误率过高' }}</p>
-                <p v-if="eta(health[row.id].openUntil)">预计恢复：<b class="num">{{ eta(health[row.id].openUntil) }}</b> 自动进入试探</p>
+                <p v-if="eta(health[row.id].openUntil)"><b class="num">{{ eta(health[row.id].openUntil) }}</b>自动重试</p>
               </div>
             </el-popover>
-            <el-popover v-else-if="health[row.id].degraded" placement="bottom-end" :width="280" trigger="hover">
+            <el-popover v-else-if="health[row.id].degraded" placement="bottom-end" :width="280" trigger="click">
               <template #reference>
-                <span><StatusBadge kind="warn" label="响应偏慢" :icon="PhWarning" /></span>
+                <button type="button" class="badge-btn"><StatusBadge kind="warn" label="响应偏慢" :icon="PhWarning" /></button>
               </template>
               <div class="breaker-pop">
-                <p class="t"><PhWarning :size="14" />软降级降权中 · 优先走健康渠道</p>
+                <p class="t"><PhWarning :size="14" />响应偏慢，优先用其他渠道</p>
                 <p v-if="health[row.id].p90TtftMs != null">近期 P90 首字耗时：<b class="num">{{ fmtInt(health[row.id].p90TtftMs!) }} ms</b></p>
                 <p v-if="eta(health[row.id].degradedUntil)">预计恢复：<b class="num">{{ eta(health[row.id].degradedUntil!) }}</b></p>
               </div>
@@ -276,23 +282,9 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
         <template #default="{ row }">
           <div class="table-ops">
             <button v-if="isBroken(row)" type="button" class="op-btn warn" @click="resetBreaker(row)">恢复</button>
-            <button v-else type="button" class="op-btn primary" @click="openTest(row)">测试</button>
+            <button v-else type="button" class="op-btn" @click="openTest(row)">测试</button>
             <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
-            <el-dropdown trigger="click" placement="bottom-end" @command="(cmd: string) => onMoreCommand(row, cmd)">
-              <button type="button" class="op-btn icon-only" aria-label="更多操作">
-                <PhDotsThree :size="16" weight="bold" />
-              </button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item v-if="isBroken(row)" command="test">
-                    <PhFlask :size="14" />测连通性
-                  </el-dropdown-item>
-                  <el-dropdown-item command="delete" class="is-danger">
-                    <PhTrash :size="14" />删除渠道
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
+            <button type="button" class="op-btn danger" @click="remove(row)">删除</button>
           </div>
         </template>
       </el-table-column>
@@ -313,16 +305,16 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
     />
 
     <el-dialog append-to-body :model-value="testing != null" width="540px" @close="testing = null">
-      <template #header>
+      <template #header="{ titleId }">
         <div class="test-title">
-          <span class="el-dialog__title">测试渠道「{{ testing?.name }}」</span>
+          <span :id="titleId" class="el-dialog__title">测试渠道「{{ testing?.name }}」</span>
           <StatusBadge v-if="testingHealth && testingHealth.state !== 'CLOSED'"
             :kind="STATE[testingHealth.state].kind" :label="STATE[testingHealth.state].label" :icon="STATE[testingHealth.state].icon" />
         </div>
       </template>
-      <p class="desc">使用该渠道当前配置向上游发送一条 ping 请求，验证 Key 与网络连通性。测试不计费、不记入 Trace，也不影响熔断统计。</p>
+      <p class="desc">向上游发一条很短的消息，检查地址和 Key 是否可用。不计费，也不记入 Trace。</p>
       <div class="test-bar">
-        <el-select v-model="testModel" class="mono-input" style="flex: 1">
+        <el-select v-model="testModel" aria-label="测试用的模型" class="mono-input" style="flex: 1">
           <el-option v-for="m in Object.keys(testing?.deployments ?? {})" :key="m" :value="m" :label="m" />
         </el-select>
         <el-button type="primary" :loading="testRunning" @click="runTest">
@@ -338,7 +330,7 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
         <pre class="mono">{{ testResult.message || '（空响应）' }}</pre>
       </div>
       <div v-if="testResult?.ok && testingHealth && testingHealth.state !== 'CLOSED'" class="restore-bar">
-        <span><PhWarning :size="15" />该渠道目前仍在熔断状态，测试已通过可立即恢复路由</span>
+        <span><PhWarning :size="15" />渠道还在暂停使用，测试已通过，可以现在恢复</span>
         <button type="button" class="op-btn warn" @click="resetAfterTest">现在恢复</button>
       </div>
       <template #footer><el-button @click="testing = null">关闭</el-button></template>
@@ -347,6 +339,7 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
 </template>
 
 <style scoped>
+.badge-btn { border: 0; padding: 0; background: none; cursor: pointer; border-radius: var(--r-sm); }
 .w-search { width: 240px; }
 .primary-cell {
   font-size: 14px;

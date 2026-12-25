@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRouter } from 'vue-router'
 import { computed, onMounted, ref } from 'vue'
 import {
   PhArrowRight,
@@ -89,6 +90,7 @@ const filteredModels = computed(() => {
   })
 })
 
+const router = useRouter()
 const { loading, loadError, loaded, load } = useLoad(async () => {
   const [mList, cList] = await Promise.all([
     api<Model[]>('GET', '/models'),
@@ -155,7 +157,7 @@ function channelLabel(channelId: number | null): string {
   <div class="fallbacks-page">
     <Teleport to="#page-actions" defer>
       <el-button type="primary" :disabled="!models.length" @click="openCreate">
-        <PhPlus :size="15" weight="bold" />配置降级路径
+        <PhPlus :size="15" weight="bold" />新建降级路径
       </el-button>
     </Teleport>
 
@@ -167,26 +169,25 @@ function channelLabel(channelId: number | null): string {
         <span class="kpi-sub num">共配置 {{ kpi.configuredCount }} / {{ kpi.total }} 个模型</span>
       </div>
       <div class="panel kpi-card">
-        <span class="kpi-label">跨模型容灾路径</span>
+        <span class="kpi-label">会换模型的路径</span>
         <div class="kpi-value num">{{ loaded ? kpi.crossModelCount : '-' }}</div>
-        <span class="kpi-sub">包含非主模型节点，突破同模型限制</span>
+        <span class="kpi-sub">失败后会换用别的模型</span>
       </div>
       <div class="panel kpi-card">
-        <span class="kpi-label">空响应 / 拒答兜底</span>
+        <span class="kpi-label">空响应或拒答时降级</span>
         <div class="kpi-value num">{{ loaded ? kpi.contentGuardedCount : '-' }}</div>
-        <span class="kpi-sub">响应为空或触发安全拒答时自动切下一步</span>
+        <span class="kpi-sub">回复为空或被拒答时，换下一步</span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">默认同模型重试</span>
         <div class="kpi-value num">{{ loaded ? kpi.defaultCount : '-' }}</div>
-        <span class="kpi-sub">沿用同模型多渠道亲和重试与旧降级链</span>
+        <span class="kpi-sub">失败时换用同一模型的其他渠道</span>
       </div>
     </div>
 
     <section class="panel">
       <div class="panel-toolbar">
         <div class="toolbar-title">
-          <h2>自定义降级路径</h2>
           <span class="toolbar-count num">共 {{ filteredModels.length }} 个模型</span>
         </div>
         <div class="toolbar-right">
@@ -205,7 +206,7 @@ function channelLabel(channelId: number | null): string {
       <div class="info-strip">
         <PhInfo :size="14" />
         <span>
-          自定义降级路径绑定在对外模型上：支持混排「指定渠道 + 模型」和「模型自动选渠道」，支持跨模型切换、按步忽略熔断，以及按错误类型、空响应或拒答条件触发降级。
+          按顺序尝试每一步，成功就停。每一步可以指定渠道，也可以自动选。
         </span>
       </div>
 
@@ -213,9 +214,11 @@ function channelLabel(channelId: number | null): string {
       <LoadError v-else-if="loadError" what="降级路径" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState
         v-else-if="!models.length"
-        title="模型目录为空"
-        description="请先在「模型」页添加对外模型并绑定渠道，再来编排自定义降级路径。"
-      />
+        title="还没有模型"
+        description="先添加渠道和模型，再设置降级路径。"
+      >
+        <el-button type="primary" @click="router.push('/models')">去新建模型</el-button>
+      </EmptyState>
       <EmptyState
         v-else-if="!filteredModels.length"
         title="没有匹配的模型"
@@ -232,17 +235,17 @@ function channelLabel(channelId: number | null): string {
               <StatusBadge
                 v-if="hasActiveFallbackPolicy(m.fallbackPolicy)"
                 kind="ok"
-                label="自定义路径已启用"
+                label="已启用"
               />
               <StatusBadge
                 v-else-if="m.fallbackPolicy"
                 kind="warn"
-                label="已停用（回退默认）"
+                label="已停用"
               />
               <StatusBadge
                 v-else
                 kind="neutral"
-                label="默认同模型重试"
+                label="默认"
               />
               <span v-if="m.fallbackPolicy && hasCrossModelStep(m.fallbackPolicy, m.name)" class="micro-pill accent">
                 跨模型
@@ -255,10 +258,11 @@ function channelLabel(channelId: number | null): string {
                 :model-value="m.fallbackPolicy.enabled"
                 :loading="togglingModel === m.name"
                 size="small"
+                :aria-label="`启用 ${m.name} 的降级路径`"
                 @change="toggleEnabled(m, Boolean($event))"
               />
               <button type="button" class="op-btn" @click="openEdit(m.name)">
-                {{ m.fallbackPolicy ? '编排路径' : '配置路径' }}
+                {{ m.fallbackPolicy ? '编辑' : '设置' }}
               </button>
               <button v-if="m.fallbackPolicy" type="button" class="op-btn danger" @click="resetToDefault(m)">
                 恢复默认
@@ -275,11 +279,11 @@ function channelLabel(channelId: number | null): string {
                 <span class="step-ch">{{ channelLabel(step.channelId) }}</span>
                 <span class="step-sep">·</span>
                 <span class="step-model mono">{{ step.model }}</span>
-                <span v-if="step.ignoreBreaker" class="step-flag" title="忽略熔断强制尝试">
-                  <PhShieldCheck :size="12" />强试
+                <span v-if="step.ignoreBreaker" class="step-flag" title="渠道熔断时也尝试">
+                  <PhShieldCheck :size="12" />熔断时也尝试
                 </span>
                 <span v-if="step.triggers" class="step-flag custom-trig" title="该步已覆写独立触发条件">
-                  独立条件
+                  单独设置了条件
                 </span>
               </div>
             </template>
@@ -287,10 +291,10 @@ function channelLabel(channelId: number | null): string {
 
           <div v-else class="default-summary">
             <span>
-              先按优先级与会话亲和尝试 <span class="mono">{{ m.name }}</span> 的全部可用渠道（{{ m.deployments.filter((d) => d.enabled).length }} 条）
+              按优先级尝试 <span class="mono">{{ m.name }}</span> 的 {{ m.deployments.filter((d) => d.enabled).length }} 个可用渠道
             </span>
             <span v-if="m.fallbackModels?.length" class="legacy-chain">
-              ，失败后按旧降级链切换：<span class="mono">{{ m.fallbackModels.join(' → ') }}</span>
+              ，都失败后换用：<span class="mono">{{ m.fallbackModels.join(' → ') }}</span>
             </span>
           </div>
 
@@ -307,9 +311,9 @@ function channelLabel(channelId: number | null): string {
             <span
               v-if="m.fallbackPolicy.sanitizeOnFallback !== false"
               class="trig-pill"
-              title="切渠道或跨模型降级时自动清洗思考签名与不兼容专有参数"
+              title="换模型或渠道时，自动去掉对方不支持的内容"
             >
-              自动兼容清洗
+              去掉不兼容参数
             </span>
           </div>
         </div>

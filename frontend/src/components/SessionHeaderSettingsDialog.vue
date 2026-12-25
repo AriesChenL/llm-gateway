@@ -67,7 +67,7 @@ async function save() {
       sessionAffinityEnabled: form.value.sessionAffinityEnabled,
     }
     const updated = await api<TraceHeaderSettings>('PUT', '/sessions/settings', payload)
-    toast.success('自定义 Header 与会话归类策略已保存，立即生效')
+    toast.success('会话识别设置已保存，立即生效')
     visible.value = false
     emit('saved', updated)
   } finally {
@@ -81,14 +81,14 @@ async function save() {
     append-to-body
     v-model="visible"
     :before-close="beforeClose"
-    title="自定义 Header 与 Session 归类配置"
+    title="会话识别设置"
     width="min(680px, calc(100vw - 32px))"
   >
     <div class="sh-body">
       <div class="info-strip">
         <PhInfo :size="14" />
         <span>
-          调用方在请求头中传入 Session ID 与自定义标签后，网关将自动归类同一 ReAct Agent 会话的每次调用并在响应头回显 <code class="mono">x-session-id</code>；敏感鉴权头（如 Authorization / Cookie）永不采集且绝不透传给上游。
+          请求头带上 Session ID 后，同一会话的调用会归在一起，响应头会返回 <code class="mono">x-session-id</code>；不会记录 Authorization、Cookie 等登录信息。
         </span>
       </div>
 
@@ -147,9 +147,9 @@ async function save() {
 
         <el-form-item label="Session 亲和路由">
           <div class="affinity-row">
-            <el-switch v-model="form.sessionAffinityEnabled" />
+            <el-switch v-model="form.sessionAffinityEnabled" aria-label="同一会话走同一渠道" />
             <span class="affinity-text">
-              {{ form.sessionAffinityEnabled ? '携带 Session ID 时优先按 Session 固定路由渠道，最大化多轮 Prompt Cache 命中' : '关闭，始终按消息内容前缀计算渠道亲和' }}
+              {{ form.sessionAffinityEnabled ? '同一会话固定走同一渠道，更容易命中缓存' : '关闭后按消息内容决定走哪个渠道' }}
             </span>
           </div>
         </el-form-item>
@@ -173,7 +173,7 @@ async function save() {
 
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" native-type="submit" form="session-header-form">保存配置</el-button>
+      <el-button type="primary" :loading="saving" native-type="submit" form="session-header-form">保存</el-button>
     </template>
   </el-dialog>
 </template>

@@ -3,12 +3,12 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
-  PhPlus, PhArrowRight, PhWarning, PhUsers, PhWallet, PhKey, PhMagnifyingGlass, PhArrowClockwise, PhDotsThree, PhListMagnifyingGlass,
-} from '@phosphor-icons/vue'
+  PhPlus, PhArrowRight, PhWarning, PhUsers, PhWallet, PhKey, PhMagnifyingGlass, PhArrowClockwise, } from '@phosphor-icons/vue'
 import { api, fmtInt, fmtTime } from '../api'
 import { toast } from '../notify'
 import { parseUsdAmount } from '../utils/format'
 import { useLookups } from '../lookups'
+import { useClientSort } from '../composables/useClientSort'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -106,7 +106,10 @@ const filtered = computed(() => {
   })
 })
 
-const { page, pageSize, total: filteredTotal, pagedRows, resetPage, pageSizes } = useClientPagination(filtered)
+const { sorted, onSortChange } = useClientSort(filtered, {
+  name: (u) => u.name, balance: (u) => Number(u.balance), keys: keyCount, createdAt: (u) => u.createdAt,
+})
+const { page, pageSize, total: filteredTotal, pagedRows, resetPage, pageSizes } = useClientPagination(sorted)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('users')
 watch([search, statusFilter], resetPage)
 
@@ -193,17 +196,13 @@ async function confirmTopUp() {
 const openKeys = (u: User) => router.push({ path: '/keys', query: { userId: String(u.id) } })
 const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: String(u.id), range: '7d' } })
 
-function onMoreCommand(u: User, cmd: string) {
-  if (cmd === 'trace') openTraces(u)
-  else if (cmd === 'keys') openKeys(u)
-}
 </script>
 
 <template>
   <div class="users">
     <Teleport to="#page-actions" defer>
       <el-button :loading="loading" @click="load"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
-      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新增用户</el-button>
+      <el-button v-if="rows.length || !loaded" type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新建用户</el-button>
     </Teleport>
 
     <!-- 统一 KPI 4 卡行：柔彩圆角图标徽章 + 32px / 400 轻盈大数字 -->
@@ -246,7 +245,7 @@ function onMoreCommand(u: User, cmd: string) {
 
       <div class="kpi surface-card">
         <div class="kpi-head">
-          <span class="kpi-title">已发放密钥</span>
+          <span class="kpi-title">API Key 数</span>
           <span class="kpi-icon tone-amber" aria-hidden="true"><PhKey :size="18" /></span>
         </div>
         <div class="kpi-body">
@@ -259,34 +258,33 @@ function onMoreCommand(u: User, cmd: string) {
     <section class="panel">
       <div class="panel-toolbar">
         <div class="toolbar-title">
-          <h2>用户列表</h2>
           <span class="toolbar-count num">显示 {{ filtered.length }} / {{ rows.length }} 位用户</span>
         </div>
         <div class="toolbar-right">
-          <el-input v-model="search" placeholder="搜索用户名或 #ID…" clearable class="w-search">
-            <template #prefix><PhMagnifyingGlass :size="14" /></template>
-          </el-input>
           <SegmentedControl
             v-model="statusFilter"
             :options="statusFilterOptions"
             class="toolbar-seg"
             aria-label="用户余额状态筛选"
           />
+          <el-input v-model="search" placeholder="搜索用户名或 #ID…" clearable class="w-search">
+            <template #prefix><PhMagnifyingGlass :size="14" /></template>
+          </el-input>
         </div>
       </div>
 
       <TableSkeleton v-if="loading && !rows.length" :cols="6" :rows="5" />
       <LoadError v-else-if="loadError" what="用户" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState v-else-if="!rows.length" title="还没有用户" description="先建一个用户并充值，再给它发 API Key。">
-        <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新增用户</el-button>
+        <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新建用户</el-button>
       </EmptyState>
       <EmptyState v-else-if="!filtered.length" title="没有匹配的用户" description="调整搜索关键词或切换余额状态筛选后再试。">
         <el-button @click="search = ''; statusFilter = 'all'">重置筛选</el-button>
       </EmptyState>
       <el-table v-else :data="pagedRows" border :fit="true" row-key="id" :row-class-name="rowClass"
         :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
-        @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-        <el-table-column column-key="user" label="用户" :width="colWidth('user')" min-width="224">
+        @sort-change="onSortChange" @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
+        <el-table-column column-key="user" prop="name" sortable="custom" label="用户" :width="colWidth('user')" min-width="224">
           <template #default="{ row }">
             <div class="user-cell">
               <span class="avatar" :class="avatarTone(row.id)" aria-hidden="true">{{ initials(row.name) }}</span>
@@ -304,12 +302,12 @@ function onMoreCommand(u: User, cmd: string) {
             <StatusBadge v-else kind="ok" label="正常" />
           </template>
         </el-table-column>
-        <el-table-column column-key="balance" label="账户余额（USD）" :width="colWidth('balance')" min-width="160" align="right" header-align="right">
+        <el-table-column column-key="balance" prop="balance" sortable="custom" label="账户余额（USD）" :width="colWidth('balance')" min-width="160" align="right" header-align="right">
           <template #default="{ row }">
             <Money :value="row.balance" :class="{ neg: balanceState(row) === 'overdue', low: balanceState(row) === 'low' }" />
           </template>
         </el-table-column>
-        <el-table-column column-key="keys" label="API Key" :width="colWidth('keys')" min-width="104" align="right" header-align="right">
+        <el-table-column column-key="keys" prop="keys" sortable="custom" label="API Key" :width="colWidth('keys')" min-width="104" align="right" header-align="right">
           <template #default="{ row }">
             <button type="button" class="key-pill" :class="{ empty: keyCount(row) === 0 }" @click="openKeys(row)">
               <PhKey :size="12" />
@@ -317,29 +315,15 @@ function onMoreCommand(u: User, cmd: string) {
             </button>
           </template>
         </el-table-column>
-        <el-table-column column-key="createdAt" label="创建时间" :width="colWidth('createdAt')" min-width="180" align="right" header-align="right">
+        <el-table-column column-key="createdAt" prop="createdAt" sortable="custom" label="创建时间" :width="colWidth('createdAt')" min-width="180" align="right" header-align="right">
           <template #default="{ row }"><span class="num time-cell nowrap">{{ fmtTime(row.createdAt) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="actions" label="操作" width="184" align="right" header-align="right" fixed="right" :resizable="false">
+        <el-table-column column-key="actions" label="操作" width="194" align="right" header-align="right" fixed="right" :resizable="false">
           <template #default="{ row }">
             <div class="table-ops">
-              <button type="button" class="op-btn primary" @click="openTopUp(row)">充值</button>
+              <button type="button" class="op-btn" @click="openTopUp(row)">充值</button>
               <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
-              <el-dropdown trigger="click" placement="bottom-end" @command="(cmd: string) => onMoreCommand(row, cmd)">
-                <button type="button" class="op-btn icon-only" aria-label="更多操作">
-                  <PhDotsThree :size="16" weight="bold" />
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="trace">
-                      <PhListMagnifyingGlass :size="14" />查看 Trace
-                    </el-dropdown-item>
-                    <el-dropdown-item command="keys">
-                      <PhKey :size="14" />管理 API Key
-                    </el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
+              <button type="button" class="op-btn" @click="openTraces(row)">Trace</button>
             </div>
           </template>
         </el-table-column>
@@ -353,7 +337,7 @@ function onMoreCommand(u: User, cmd: string) {
       />
     </section>
 
-    <el-dialog append-to-body v-model="userDialog" :before-close="beforeClose" :title="editingId == null ? '新增用户' : '编辑用户'" width="440px">
+    <el-dialog append-to-body v-model="userDialog" :before-close="beforeClose" :title="editingId == null ? '新建用户' : '编辑用户'" width="440px">
       <el-form id="user-form" ref="formRef" :model="userForm" :rules="rules" label-width="80px" @submit.prevent="saveUser">
         <el-form-item label="名称" prop="name"><el-input v-model="userForm.name" /></el-form-item>
       </el-form>

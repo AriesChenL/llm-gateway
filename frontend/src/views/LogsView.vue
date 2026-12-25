@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQuery } from 'vue-router'
 import { PhX, PhMagnifyingGlass, PhArrowsLeftRight, PhArrowClockwise, PhBroom } from '@phosphor-icons/vue'
 import { api, fmtInt, fmtShortTime, fmtTime } from '../api'
-import { toast } from '../notify'
+import { scrollBehavior } from '../utils/motion'
 import { useLookups } from '../lookups'
 import { fallbackReasonLabel } from '../utils/fallback'
 import { useResizableColumns } from '../composables/useResizableColumns'
@@ -40,11 +40,11 @@ const RANGES = [
 ]
 const STATUSES = [
   { value: 'ok', label: '成功' },
-  { value: 'error', label: '全部失败' },
+  { value: 'error', label: '失败' },
   { value: '429', label: '429 限流' },
   { value: '402', label: '402 余额不足' },
   { value: '503', label: '503 无可用渠道' },
-  { value: '502', label: '502 上游全部失败' },
+  { value: '502', label: '502 上游失败' },
 ]
 
 const route = useRoute()
@@ -118,12 +118,11 @@ function apiParams() {
   return q
 }
 
+const traceIdError = ref('')
 const { loading, loadError, load } = useLoad(async (scrollTop = false) => {
   const traceId = filter.traceId.trim()
-  if (traceId && !UUID.test(traceId)) {
-    toast.error('Trace ID 格式不对，应该是响应头 x-trace-id 里的那串 UUID')
-    return
-  }
+  traceIdError.value = traceId && !UUID.test(traceId) ? '请粘贴完整的 Trace ID（响应头 x-trace-id 的值）' : ''
+  if (traceIdError.value) return
   const res = await api<LogPage>('GET', `/logs?${apiParams()}`)
   if (res.total > 0 && res.items.length === 0 && page.value > 1) {
     page.value = Math.max(1, Math.ceil(res.total / pageSize.value))
@@ -136,7 +135,7 @@ const { loading, loadError, load } = useLoad(async (scrollTop = false) => {
     total.value = res.total
   }
   if (traceId && rows.value.length === 1) selected.value = 0
-  if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (scrollTop) window.scrollTo({ top: 0, behavior: scrollBehavior() })
 }, () => rows.value.length > 0)
 
 function apply() {
@@ -231,10 +230,10 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
   <section class="panel logs">
     <Teleport to="#page-actions" defer>
       <el-button v-if="activeCount" link type="primary" @click="clearFilters"><PhX :size="14" />清空筛选（{{ activeCount }}）</el-button>
-      <el-button @click="retentionDialog = true"><PhBroom :size="15" />留存与清理</el-button>
+      <el-button @click="retentionDialog = true"><PhBroom :size="15" />保留设置</el-button>
       <el-button :loading="loading" @click="load()"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
       <el-tooltip content="每 10 秒自动刷新第 1 页（翻页或打开详情时暂停）">
-        <button type="button" class="live" :class="{ on: live }" @click="live = !live">
+        <button type="button" class="live" :class="{ on: live }" :aria-pressed="live" @click="live = !live">
           <span class="pulse" />{{ live ? '实时追踪中' : '实时追踪' }}
         </button>
       </el-tooltip>
@@ -242,35 +241,34 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 
     <div class="panel-toolbar">
       <div class="toolbar-title">
-        <h2>请求明细</h2>
         <span class="toolbar-count num">共 {{ fmtInt(total) }} 条</span>
       </div>
       <div class="toolbar-right filters-wrap">
-        <el-input v-model="filter.traceId" placeholder="Trace ID（x-trace-id）" clearable class="trace-input"
+        <el-input v-model="filter.traceId" placeholder="Trace ID，回车查询" clearable class="trace-input" :aria-invalid="!!traceIdError"
           :class="{ 'filter-active': filter.traceId }" @keyup.enter="apply" @clear="apply">
           <template #prefix><PhMagnifyingGlass :size="14" /></template>
         </el-input>
         <el-input v-model="filter.sessionId" placeholder="Session ID" clearable class="w-md mono-input"
           :class="{ 'filter-active': filter.sessionId }" @keyup.enter="apply" @clear="apply" />
-        <el-select v-model="filter.range" class="w-range" :class="{ 'filter-active': filter.range !== '24h' }"
+        <el-select v-model="filter.range" aria-label="时间范围" class="w-range" :class="{ 'filter-active': filter.range !== '24h' }"
           @change="filter.range !== 'custom' && apply()">
           <el-option v-for="r in RANGES" :key="r.key" :value="r.key" :label="r.label" />
         </el-select>
         <el-date-picker v-if="filter.range === 'custom'" v-model="filter.custom" type="datetimerange" format="MM-DD HH:mm"
           start-placeholder="开始" end-placeholder="结束" class="w-custom filter-active" @change="apply" />
-        <el-select v-model="filter.model" placeholder="模型" clearable filterable class="w-md" :class="{ 'filter-active': filter.model }" @change="apply">
+        <el-select v-model="filter.model" placeholder="模型" aria-label="按模型筛选" clearable filterable class="w-md" :class="{ 'filter-active': filter.model }" @change="apply">
           <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
         </el-select>
-        <el-select v-model="filter.userId" placeholder="用户" clearable filterable class="w-sm" :class="{ 'filter-active': filter.userId }" @change="apply">
+        <el-select v-model="filter.userId" placeholder="用户" aria-label="按用户筛选" clearable filterable class="w-sm" :class="{ 'filter-active': filter.userId }" @change="apply">
           <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
         </el-select>
-        <el-select v-model="filter.apiKeyId" placeholder="API Key" clearable filterable class="w-sm" :class="{ 'filter-active': filter.apiKeyId }" @change="apply">
+        <el-select v-model="filter.apiKeyId" placeholder="API Key" aria-label="按 API Key 筛选" clearable filterable class="w-sm" :class="{ 'filter-active': filter.apiKeyId }" @change="apply">
           <el-option v-for="k in keyOptions" :key="k.id" :value="String(k.id)" :label="k.name || k.keyPrefix + '…'" />
         </el-select>
-        <el-select v-model="filter.channelId" placeholder="渠道" clearable filterable class="w-sm" :class="{ 'filter-active': filter.channelId }" @change="apply">
+        <el-select v-model="filter.channelId" placeholder="渠道" aria-label="按渠道筛选" clearable filterable class="w-sm" :class="{ 'filter-active': filter.channelId }" @change="apply">
           <el-option v-for="c in lookups.channels" :key="c.id" :value="String(c.id)" :label="c.name" />
         </el-select>
-        <el-select v-model="filter.status" placeholder="全部状态" clearable class="w-sm" :class="{ 'filter-active': filter.status }" @change="apply">
+        <el-select v-model="filter.status" placeholder="全部状态" aria-label="按状态筛选" clearable class="w-sm" :class="{ 'filter-active': filter.status }" @change="apply">
           <el-option v-for="st in STATUSES" :key="st.value" :value="st.value" :label="st.label" />
         </el-select>
         <button v-if="filter.prefixHash.trim()" type="button" class="prefix-chip mono" title="点击清除前缀指纹筛选"
@@ -286,6 +284,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
       </div>
     </div>
 
+    <p v-if="traceIdError" class="filter-error" role="alert">{{ traceIdError }}</p>
     <TableSkeleton v-if="loading && !rows.length" :cols="8" :rows="8" />
     <LoadError v-else-if="loadError" what="Trace " :message="loadError" :loading="loading" @retry="load()" />
     <EmptyState v-else-if="!rows.length" :title="filter.traceId.trim() ? '没有找到这个 Trace ID 的记录' : '没有找到匹配的请求 Trace'"
@@ -302,7 +301,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
       @dblclick="onHeaderDblClick"
       @row-click="(_row: Log, _c: unknown, e: Event) => { selected = rows.indexOf(_row); (e.target as HTMLElement).blur?.() }">
       <el-table-column column-key="createdAt" label="时间" :width="colWidth('createdAt')" min-width="150">
-        <template #default="{ row }"><el-tooltip :content="fmtTime(row.createdAt)"><span class="num time-cell nowrap">{{ fmtShortTime(row.createdAt) }}</span></el-tooltip></template>
+        <template #default="{ row }"><el-tooltip :content="fmtTime(row.createdAt)"><button type="button" class="row-link num nowrap" :aria-label="`查看 ${fmtShortTime(row.createdAt)} 的 Trace`">{{ fmtShortTime(row.createdAt) }}</button></el-tooltip></template>
       </el-table-column>
       <el-table-column column-key="userKey" label="用户 / Key" :width="colWidth('userKey')" min-width="140">
         <template #default="{ row }">
@@ -368,6 +367,12 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 </template>
 
 <style scoped>
+.filter-error {
+  margin: 0;
+  padding: 10px 20px 0;
+  font-size: 13px;
+  color: var(--err-text);
+}
 .filters-wrap {
   gap: 8px;
 }

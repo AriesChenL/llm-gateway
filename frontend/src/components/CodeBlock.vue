@@ -245,7 +245,7 @@ async function onCopy() {
         <span
           v-if="autoPlainMode"
           class="plain-tag"
-          title="内容超过安全高亮阈值，已自动切换纯文本渲染以保持流畅"
+          title="内容较长，不显示高亮"
         >纯文本</span>
       </div>
       <button type="button" class="copy-btn" :class="{ copied }" @click="onCopy">

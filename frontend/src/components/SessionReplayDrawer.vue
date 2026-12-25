@@ -151,7 +151,7 @@ function openInLogs() {
         <div class="top-main">
           <div class="title-line">
             <h2 class="mono session-title" :title="sessionId">{{ sessionId }}</h2>
-            <StatusBadge v-if="summary" kind="info" :label="`${summary.turns} 轮调用`" />
+            <StatusBadge v-if="summary" kind="info" :label="`${summary.turns} 轮`" />
             <StatusBadge v-if="summary && summary.errors > 0" kind="err" :label="`${summary.errors} 次失败`" />
             <StatusBadge v-if="summary && summary.fallbackCount > 0" kind="warn" :icon="PhArrowsLeftRight" :label="`${summary.fallbackCount} 次降级`" />
           </div>
@@ -162,9 +162,9 @@ function openInLogs() {
           </p>
         </div>
         <div class="top-ops">
-          <el-button size="small" @click="copyText(sessionId, '已复制 Session ID')"><PhCopy :size="13" />复制</el-button>
-          <el-button size="small" @click="copyText(shareLink, '已复制回溯链接')"><PhLink :size="13" />链接</el-button>
-          <el-button size="small" @click="openInLogs"><PhArrowSquareOut :size="13" />Trace 列表</el-button>
+          <el-button size="small" @click="copyText(sessionId, '已复制 Session ID')"><PhCopy :size="13" />复制 ID</el-button>
+          <el-button size="small" @click="copyText(shareLink, '已复制链接')"><PhLink :size="13" />复制链接</el-button>
+          <el-button size="small" @click="openInLogs"><PhArrowSquareOut :size="13" />查看 Trace</el-button>
           <el-button circle size="small" text aria-label="关闭" @click="emit('close')"><PhX :size="16" /></el-button>
         </div>
       </header>
@@ -184,7 +184,7 @@ function openInLogs() {
             <small v-if="summary.clientApp">{{ summary.clientApp }}</small>
           </div>
           <div class="metric">
-            <span>累计 Token（入 / 缓读 / 出）</span>
+            <span>累计 Token（输入 / 缓存读 / 输出）</span>
             <strong class="num mono">{{ fmtInt(summary.inputTokens) }} / {{ fmtInt(summary.cacheReadTokens) }} / {{ fmtInt(summary.outputTokens) }}</strong>
             <small class="num">缓存命中 {{ summary.cacheHitRate == null ? '-' : fmtPercent(summary.cacheHitRate) }}</small>
           </div>
@@ -204,10 +204,10 @@ function openInLogs() {
 
         <div class="timeline-bar">
           <span class="timeline-title">
-            ReAct 对话回溯时间轴（按调用先后正序，共 {{ turns.length }} 步<template v-if="detail?.truncated">，仅展示前 500 步</template>）
+            共 {{ turns.length }} 轮<template v-if="detail?.truncated">，只显示前 500 轮</template>
           </span>
           <div class="timeline-ops">
-            <button type="button" class="mini-link" @click="toggleAllRequests(true)">全部展开请求快照</button>
+            <button type="button" class="mini-link" @click="toggleAllRequests(true)">全部展开</button>
             <button type="button" class="mini-link" @click="toggleAllRequests(false)">全部折叠</button>
           </div>
         </div>
@@ -217,7 +217,7 @@ function openInLogs() {
           <li v-for="(turn, idx) in turns" :key="turn.traceId" class="turn-card" :class="{ failed: turn.statusCode !== 200 }">
             <div class="turn-head">
               <div class="turn-id">
-                <span class="step-badge num">Step {{ idx + 1 }}</span>
+                <span class="step-badge num">第 {{ idx + 1 }} 轮</span>
                 <StatusBadge
                   :kind="turn.statusCode == null ? 'err' : statusKind(turn.statusCode)"
                   :label="turn.statusCode ?? '中断'"
@@ -243,7 +243,7 @@ function openInLogs() {
             <!-- 单步扩展标签 & 用量 -->
             <div class="turn-sub">
               <span class="num mono token-mini">
-                入 {{ fmtInt(turn.inputTokens) }} · 缓读 {{ fmtInt(turn.cacheReadTokens) }} · 出 {{ fmtInt(turn.outputTokens) }}
+                入 {{ fmtInt(turn.inputTokens) }} · 缓存读 {{ fmtInt(turn.cacheReadTokens) }} · 出 {{ fmtInt(turn.outputTokens) }}
                 <template v-if="turn.messageCount != null"> · {{ turn.messageCount }} 条消息</template>
               </span>
               <div v-if="turn.customHeaders && Object.keys(turn.customHeaders).length" class="turn-tags">
@@ -311,12 +311,12 @@ function openInLogs() {
               </div>
             </template>
 
-            <!-- 可折叠的发往上游请求快照 -->
+            <!-- 可折叠的发给上游的请求 -->
             <div v-if="turn.requestPreview" class="req-toggle-wrap">
               <button type="button" class="turn-collapse-btn" :aria-expanded="expandedReqIds.has(turn.traceId)" @click="toggleReqPreview(turn.traceId)">
                 <PhCaretRight :size="12" :class="{ rotated: expandedReqIds.has(turn.traceId) }" />
                 <PhCode :size="13" />
-                <span>发往上游请求快照（{{ fmtInt(turn.requestPreview.length) }} 字符）</span>
+                <span>发给上游的请求（{{ fmtInt(turn.requestPreview.length) }} 字符）</span>
               </button>
               <div v-if="expandedReqIds.has(turn.traceId)" class="req-code">
                 <CodeBlock :code="formatJsonPretty(turn.requestPreview)" />

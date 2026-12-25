@@ -194,16 +194,16 @@ const activeDisplaySnippet = computed(() =>
     : buildClientSnippet(activeClientApp.value, displaySnippetParams.value),
 )
 
-const SDK_LANG_OPTIONS: readonly { id: SdkLang; label: string }[] = [
-  { id: 'curl', label: 'curl' },
-  { id: 'python', label: 'Python' },
-  { id: 'node', label: 'Node.js' },
+const SDK_LANG_OPTIONS: readonly { value: SdkLang; label: string }[] = [
+  { value: 'curl', label: 'curl' },
+  { value: 'python', label: 'Python' },
+  { value: 'node', label: 'Node.js' },
 ]
 
-const CLIENT_APP_OPTIONS: readonly { id: ClientApp; label: string }[] = [
-  { id: 'claude_code', label: 'Claude Code' },
-  { id: 'codex_cli', label: 'Codex CLI' },
-  { id: 'cursor_cherry', label: 'Cursor & Cherry Studio' },
+const CLIENT_APP_OPTIONS: readonly { value: ClientApp; label: string }[] = [
+  { value: 'claude_code', label: 'Claude Code' },
+  { value: 'codex_cli', label: 'Codex CLI' },
+  { value: 'cursor_cherry', label: 'Cursor & Cherry Studio' },
 ]
 
 interface StatusGuideRow {
@@ -303,7 +303,7 @@ function goTrace() {
         <PhArrowCounterClockwise :size="14" />恢复默认
       </el-button>
       <el-button @click="router.push('/keys?action=new')">
-        <PhPlus :size="14" />新建密钥
+        <PhPlus :size="14" />新建 API Key
       </el-button>
     </Teleport>
 
@@ -321,7 +321,7 @@ function goTrace() {
               content="开发模式下 Vite（5173）仅代理 /admin，未代理 /v1；已自动指向本地 8080 网关，可随时改为线上域名"
               placement="top"
             >
-              <span class="micro-pill">本地开发 :8080</span>
+              <span class="micro-pill">本地地址</span>
             </el-tooltip>
           </div>
           <el-input
@@ -349,7 +349,7 @@ function goTrace() {
         <div class="cfg-field">
           <div class="cfg-label">
             <label for="guide-model">示例模型（Model）</label>
-            <span class="micro-pill">{{ catalogModels.length ? `目录 ${catalogModels.length} 个` : '示例回退' }}</span>
+            <span class="micro-pill">{{ catalogModels.length ? `目录 ${catalogModels.length} 个` : '示例模型' }}</span>
           </div>
           <el-select
             id="guide-model"
@@ -378,7 +378,7 @@ function goTrace() {
         <div class="cfg-field">
           <div class="cfg-label">
             <label for="guide-api-key">预览 API Key</label>
-            <span class="micro-pill">仅内存预览 · 不落盘</span>
+            <span class="micro-pill">不会保存</span>
           </div>
           <el-input
             id="guide-api-key"
@@ -394,7 +394,7 @@ function goTrace() {
               <button
                 type="button"
                 class="input-icon-btn"
-                :aria-label="showKey ? '隐藏明文密钥' : '显示明文密钥'"
+                :aria-label="showKey ? '隐藏 API Key' : '显示 API Key'"
                 @click="showKey = !showKey"
               >
                 <PhEyeSlash v-if="showKey" :size="14" />
@@ -407,7 +407,7 @@ function goTrace() {
 
       <div class="config-foot">
         <PhInfo :size="14" />
-        <span>修改上方参数，下方全部代码与客户端配置实时同步；网关支持 {{ SUPPORTED_UPSTREAM_SUMMARY }} 等上游协议透明互转。</span>
+        <span>改上面的内容，下方代码会一起变。支持的上游：{{ SUPPORTED_UPSTREAM_SUMMARY }}。</span>
       </div>
     </section>
 
@@ -485,36 +485,13 @@ function goTrace() {
             aria-label="接入方式"
           />
 
-          <div class="pill-tabs" role="tablist" :aria-label="workspaceMode === 'sdk' ? '编程语言' : '客户端'">
-            <template v-if="workspaceMode === 'sdk'">
-              <button
-                v-for="item in SDK_LANG_OPTIONS"
-                :key="item.id"
-                type="button"
-                role="tab"
-                :aria-selected="activeSdkLang === item.id"
-                class="pill-tab"
-                :class="{ active: activeSdkLang === item.id }"
-                @click="activeSdkLang = item.id"
-              >
-                {{ item.label }}
-              </button>
-            </template>
-            <template v-else>
-              <button
-                v-for="item in CLIENT_APP_OPTIONS"
-                :key="item.id"
-                type="button"
-                role="tab"
-                :aria-selected="activeClientApp === item.id"
-                class="pill-tab"
-                :class="{ active: activeClientApp === item.id }"
-                @click="activeClientApp = item.id"
-              >
-                {{ item.label }}
-              </button>
-            </template>
-          </div>
+          <SegmentedControl
+            v-if="workspaceMode === 'sdk'"
+            v-model="activeSdkLang"
+            :options="SDK_LANG_OPTIONS"
+            aria-label="编程语言"
+          />
+          <SegmentedControl v-else v-model="activeClientApp" :options="CLIENT_APP_OPTIONS" aria-label="客户端" />
         </div>
 
         <div v-if="workspaceMode === 'sdk'" class="protocol-subbar underline-tabs has-sliding-bar" role="tablist" aria-label="入口协议">
@@ -573,7 +550,7 @@ function goTrace() {
           </div>
           <p class="side-desc">
             <code class="mono inline-code">POST</code> 转发入口的所有响应均携带全小写
-            <code class="mono inline-code">x-trace-id</code> 头；其中 401 鉴权失败与 400/413 请求体校验失败不落库 Trace。
+            <code class="mono inline-code">x-trace-id</code> 头；其中 401 鉴权失败与 400/413 请求体校验失败不会留下 Trace。
           </p>
           <div class="trace-form">
             <el-input
@@ -587,14 +564,13 @@ function goTrace() {
             <el-button type="primary" :disabled="!traceInput.trim()" @click="goTrace">查 Trace</el-button>
           </div>
           <p class="side-foot">
-            任意页面按 <kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd> 直接粘贴 UUID 也可跳转至该条 Trace。
+            任意页面按 <kbd>{{ isMac ? '⌘' : 'Ctrl' }} K</kbd> 粘贴 Trace ID 也可以直接打开。
           </p>
         </section>
 
         <section class="panel side-card">
           <div class="side-head">
             <h3 class="section-title">常见状态码速查</h3>
-            <span class="micro-pill">真实网关契约</span>
           </div>
           <ul class="status-list">
             <li v-for="row in STATUS_GUIDE_ROWS" :key="row.code" class="guide-status-row">
@@ -619,7 +595,7 @@ function goTrace() {
           </ul>
           <div class="error-format-note">
             <span>
-              <code class="mono inline-code">400</code>（非 JSON 或缺 model）/<code class="mono inline-code">413</code>（体超 30MB）由网关直接拦截；上游 401/403/429/5xx 自动容灾切渠道。
+              <code class="mono inline-code">400</code>（非 JSON 或缺 model）/<code class="mono inline-code">413</code>（体超 30MB）由网关直接拦截；上游 401/403/429/5xx 自动切换渠道。
               错体格式：OpenAI 为 <code class="mono inline-code">{{ OPENAI_ERR_SHAPE }}</code>，Anthropic 顶层多 <code class="mono inline-code">{{ ANTHROPIC_ERR_KEY }}</code>。
             </span>
           </div>
@@ -940,47 +916,6 @@ function goTrace() {
 .workspace-toolbar {
   justify-content: space-between;
   gap: 10px;
-}
-
-.pill-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.pill-tab {
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 400;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 140ms var(--ease-standard),
-              border-color 140ms var(--ease-standard),
-              color 140ms var(--ease-standard),
-              transform var(--dur-instant) var(--ease-standard);
-}
-
-.pill-tab:hover {
-  color: var(--text-primary);
-  background: var(--surface-recessed);
-}
-
-.pill-tab:active {
-  transform: scale(0.97);
-}
-
-.pill-tab.active {
-  color: var(--primary-ink);
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
-  font-weight: 500;
 }
 
 .protocol-subbar {

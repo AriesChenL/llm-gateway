@@ -165,7 +165,7 @@ function openSessionReplay() {
             <dt>Session ID</dt>
             <dd class="mono session-val">{{ log.sessionId }}</dd>
             <div class="pin-row">
-              <button v-if="!back" type="button" class="pin" @click="openSessionReplay"><PhArrowSquareOut :size="12" />回溯完整会话</button>
+              <button v-if="!back" type="button" class="pin" @click="openSessionReplay"><PhArrowSquareOut :size="12" />查看完整会话</button>
               <button type="button" class="pin" @click="emit('filter', 'sessionId', log.sessionId)"><PhFunnel :size="12" />加为筛选</button>
             </div>
           </div>
@@ -182,7 +182,7 @@ function openSessionReplay() {
           <div>
             <dt>最终状态</dt>
             <dd class="num">{{ log.statusCode == null ? '-' : 'HTTP ' + log.statusCode }}
-              <span v-if="failover && log.statusCode === 200" class="sub">已自动容灾</span></dd>
+              <span v-if="failover && log.statusCode === 200" class="sub">已自动切换渠道</span></dd>
             <button v-if="log.statusCode != null" type="button" class="pin" @click="emit('filter', 'status', String(log.statusCode))"><PhFunnel :size="12" />加为筛选</button>
           </div>
         </dl>
@@ -197,7 +197,7 @@ function openSessionReplay() {
 
         <section v-if="hasPrefixDiagnostics" class="drawer-sec">
           <div class="section-head">
-            <h3 class="section-title">缓存前缀诊断</h3>
+            <h3 class="section-title">缓存诊断</h3>
             <span v-if="cacheHitSummary" class="cache-pill num" :class="{ hit: cacheHitSummary.hit }">
               {{ cacheHitSummary.label }}
             </span>
@@ -205,7 +205,7 @@ function openSessionReplay() {
           <dl class="prefix-grid">
             <div class="prefix-cell">
               <dt>
-                <el-tooltip content="tools + system + 首条消息的 12 位 SHA-256 指纹；同一会话多轮请求应保持一致">
+                <el-tooltip content="同一会话的指纹应保持不变，变了就用不上缓存">
                   <span>前缀指纹</span>
                 </el-tooltip>
               </dt>
@@ -223,7 +223,7 @@ function openSessionReplay() {
             </div>
             <div class="prefix-cell">
               <dt>
-                <el-tooltip content="System 提示词指纹；若每轮变化说明存在动态时间或随机文本破坏缓存">
+                <el-tooltip content="每轮都变，说明 System 里有时间等动态内容，用不上缓存">
                   <span>System 指纹</span>
                 </el-tooltip>
               </dt>
@@ -246,7 +246,7 @@ function openSessionReplay() {
           <div v-if="formattedPreview" class="preview-box">
             <button type="button" class="preview-toggle" :aria-expanded="previewOpen" @click="previewOpen = !previewOpen">
               <PhCode :size="14" />
-              <span class="preview-label">发往上游的请求快照</span>
+              <span class="preview-label">发给上游的请求</span>
               <span class="preview-meta num">{{ fmtInt(formattedPreview.chars) }} 字符</span>
               <span v-if="formattedPreview.truncated" class="trunc-tag">已截断</span>
               <span class="preview-arrow">
@@ -273,7 +273,7 @@ function openSessionReplay() {
           <div class="preview-box">
             <button type="button" class="preview-toggle" :aria-expanded="responseOpen" @click="responseOpen = !responseOpen">
               <PhCode :size="14" />
-              <span class="preview-label">模型响应与 Tool Call 预览</span>
+              <span class="preview-label">模型回复</span>
               <span v-if="parsedResponse.toolCalls.length" class="trunc-tag">{{ parsedResponse.toolCalls.length }} 个工具调用</span>
               <span class="preview-arrow">
                 <PhCaretUp v-if="responseOpen" :size="13" />
@@ -305,7 +305,7 @@ function openSessionReplay() {
 
         <section class="drawer-sec">
           <div class="section-head">
-            <h3 class="section-title">渠道尝试时间轴</h3>
+            <h3 class="section-title">渠道尝试记录</h3>
             <span class="hint num">总跨度 {{ fmtMs(log.durationMs) }} · 按顺序执行</span>
           </div>
           <p v-if="!timeline.length" class="none">这个请求没有发往任何上游（鉴权、限流、余额或没有可用渠道时会这样）</p>

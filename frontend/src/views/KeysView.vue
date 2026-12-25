@@ -3,18 +3,19 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
-  PhArrowRight, PhCopy, PhPlus, PhMagnifyingGlass, PhCheckCircle, PhShieldWarning, PhDotsThree, PhProhibit, PhCheck,
-} from '@phosphor-icons/vue'
+  PhArrowRight, PhCopy, PhPlus, PhMagnifyingGlass, PhCheckCircle, PhShieldWarning, } from '@phosphor-icons/vue'
 import { api, copyText, fmtAgo, fmtInt, fmtTime, fmtUsd, type BudgetPeriod } from '../api'
 import { toast, confirmAction } from '../notify'
 import { useLookups } from '../lookups'
+import { useClientSort } from '../composables/useClientSort'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
-import StatusBadge from '../components/StatusBadge.vue'
+import StatusBadge, { type BadgeKind } from '../components/StatusBadge.vue'
 import Money from '../components/Money.vue'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import { useLoad } from '../composables/useLoad'
 import LoadError from '../components/LoadError.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
@@ -35,10 +36,14 @@ interface KeyRow {
   periodCost: number | null
 }
 
+/** 预算按 UTC 零点重置，显示成浏览器所在时区的时间 */
+const resetClock = new Date(Date.UTC(2026, 0, 5)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+const resetWeekday = new Date(Date.UTC(2026, 0, 5)).toLocaleDateString('zh-CN', { weekday: 'short' })
+
 const BUDGET_PERIODS: readonly { value: BudgetPeriod; label: string; short: string }[] = [
-  { value: 'daily', label: '每日（UTC 零点重置）', short: '今日' },
-  { value: 'weekly', label: '每周（周一零点重置）', short: '本周' },
-  { value: 'monthly', label: '每月（1 号零点重置）', short: '本月' },
+  { value: 'daily', label: `每日（${resetClock} 重置）`, short: '今日' },
+  { value: 'weekly', label: `每周（${resetWeekday} ${resetClock} 重置）`, short: '本周' },
+  { value: 'monthly', label: `每月（UTC 1 号零点，本地 ${resetClock} 重置）`, short: '本月' },
   { value: 'total', label: '累计总预算（不重置）', short: '累计' },
 ]
 
@@ -67,7 +72,10 @@ const { lookups, ensure, refresh, userName } = useLookups()
 const rows = ref<KeyRow[]>([])
 const search = ref('')
 const userId = ref(typeof route.query.userId === 'string' ? route.query.userId : '')
-const { page, pageSize, total, pagedRows, resetPage, pageSizes } = useClientPagination(rows)
+const { sorted, onSortChange } = useClientSort(rows, {
+  name: (k) => k.name, userName: (k) => k.userName, lastUsedAt: (k) => k.lastUsedAt, cost24h: (k) => Number(k.cost24h),
+})
+const { page, pageSize, total, pagedRows, resetPage, pageSizes } = useClientPagination(sorted)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('keys')
 
 const dialog = ref(false)
@@ -90,7 +98,7 @@ const form = ref({
 })
 const created = ref<{ key: string; userId: string; name: string; rpmLimit: number | null } | null>(null)
 function copyCreatedKey() {
-  if (created.value) copyText(created.value.key, '已复制密钥')
+  if (created.value) copyText(created.value.key, '已复制')
 }
 const quickTab = ref<QuickKeySnippetId>('curl')
 const QUICK_TABS: readonly { id: QuickKeySnippetId; label: string }[] = [
@@ -117,7 +125,7 @@ function openGuideFromCreated() {
 }
 
 const rules: FormRules = {
-  userId: [{ required: true, message: '请选择这个密钥属于哪个用户', trigger: 'change' }],
+  userId: [{ required: true, message: '请选择属于哪个用户', trigger: 'change' }],
   rpmLimit: [{ validator: (_: unknown, v: number, cb: (e?: Error) => void) =>
     (!form.value.limited || (Number.isInteger(v) && v > 0) ? cb() : cb(new Error('请输入大于 0 的整数，或关闭限流开关设为「不限」'))), trigger: 'blur' }],
   tpmLimit: [{ validator: (_: unknown, v: number, cb: (e?: Error) => void) =>
@@ -126,7 +134,7 @@ const rules: FormRules = {
     (!form.value.budgetEnabled || (Number.isFinite(v) && v > 0) ? cb() : cb(new Error('请输入大于 0 的美元金额'))), trigger: 'blur' }],
 }
 
-const { loading, loadError, load } = useLoad(async () => {
+const { loading, loadError, loaded, load } = useLoad(async () => {
   const q = new URLSearchParams()
   if (userId.value) q.set('userId', userId.value)
   if (search.value.trim()) q.set('q', search.value.trim())
@@ -224,9 +232,9 @@ async function save() {
 }
 
 async function disable(k: KeyRow) {
-  await confirmAction(`停用密钥 ${k.keyPrefix}…？`, '停用后使用这个密钥的请求会立即被拒绝；之后可以在这里重新启用。', '停用')
+  await confirmAction(`停用API Key ${k.keyPrefix}…？`, '停用后，使用它的请求会立即被拒绝。之后可以重新启用。', '停用')
   await api('DELETE', `/keys/${k.id}`)
-  toast.success(`密钥 ${k.keyPrefix}… 已停用`)
+  toast.success(`API Key ${k.keyPrefix}… 已停用`)
   await load()
 }
 
@@ -242,13 +250,8 @@ async function enable(k: KeyRow) {
     expiresAt: k.expiresAt,
     enabled: true,
   })
-  toast.success(`密钥 ${k.keyPrefix}… 已重新启用`)
+  toast.success(`API Key ${k.keyPrefix}… 已重新启用`)
   await load()
-}
-
-function onMoreCommand(k: KeyRow, cmd: string) {
-  if (cmd === 'disable') disable(k)
-  else if (cmd === 'enable') enable(k)
 }
 
 const viewTraces = (k: KeyRow) => router.push({ path: '/logs', query: { apiKeyId: String(k.id), range: '7d' } })
@@ -268,6 +271,15 @@ watch(() => route.query.action, (action) => {
   }
 })
 
+function keyStatus(k: KeyRow): { kind: BadgeKind; label: string } {
+  if (!k.enabled) return { kind: 'neutral', label: '已停用' }
+  if (isExpired(k)) return { kind: 'err', label: '已过期' }
+  if (k.budgetUsd != null && budgetRatio(k) >= 100) {
+    return k.budgetFallbackModel ? { kind: 'warn', label: '预算用完，已降级' } : { kind: 'err', label: '预算已用完' }
+  }
+  return { kind: 'ok', label: '正常' }
+}
+
 const enabledCount = computed(() => rows.value.filter((k) => k.enabled).length)
 const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 </script>
@@ -275,49 +287,53 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 <template>
   <section class="panel">
     <Teleport to="#page-actions" defer>
-      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新建密钥</el-button>
+      <el-button v-if="rows.length || !loaded" type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新建 API Key</el-button>
     </Teleport>
 
     <div class="panel-toolbar">
       <div class="toolbar-title">
-        <h2>密钥列表</h2>
         <span class="toolbar-count num">共 {{ rows.length }} 个 · 启用 {{ enabledCount }} 个</span>
       </div>
       <div class="toolbar-right">
-        <el-input v-model="search" placeholder="搜索备注、Key 前缀或用户…" clearable class="w-search">
-          <template #prefix><PhMagnifyingGlass :size="14" /></template>
-        </el-input>
         <el-select v-model="userId" placeholder="全部用户" aria-label="按用户筛选" clearable filterable class="w-user" :class="{ 'filter-active': userId }" @change="onUserChange">
           <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
         </el-select>
+        <el-input v-model="search" placeholder="搜索备注、开头几位或用户…" clearable class="w-search">
+          <template #prefix><PhMagnifyingGlass :size="14" /></template>
+        </el-input>
       </div>
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="7" :rows="4" />
-    <LoadError v-else-if="loadError" what="密钥" :message="loadError" :loading="loading" @retry="load" />
-    <EmptyState v-else-if="!rows.length && (search.trim() || userId)" title="没有匹配的密钥" description="换个关键词，或重置筛选后再试。">
+    <LoadError v-else-if="loadError" what="API Key " :message="loadError" :loading="loading" @retry="load" />
+    <EmptyState v-else-if="!rows.length && (search.trim() || userId)" title="没有匹配的 API Key" description="换个关键词，或重置筛选后再试。">
       <el-button @click="search = ''; userId = ''; onUserChange()">重置筛选</el-button>
     </EmptyState>
-    <EmptyState v-else-if="!rows.length" title="还没有密钥" description="给用户发一个 API Key，调用方用它访问网关；可以单独设置每分钟上限。">
-      <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新建密钥</el-button>
+    <EmptyState v-else-if="!rows.length" title="还没有 API Key" description="调用方用它访问网关，可以单独设置上限。">
+      <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新建 API Key</el-button>
     </EmptyState>
     <el-table v-else :data="pagedRows" border :fit="true" :row-class-name="rowClass"
       :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
-      @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-      <el-table-column column-key="prefix" label="密钥" :width="colWidth('prefix')" min-width="180">
+      @sort-change="onSortChange" @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
+      <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="74">
         <template #default="{ row }">
-          <span class="prefix mono" :title="row.keySuffix ? `${row.keyPrefix}••••••••${row.keySuffix}` : `${row.keyPrefix}••••••••（系统仅保存哈希，不存储明文）`">
+          <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name || row.keyPrefix}`" @change="row.enabled ? disable(row) : enable(row)" />
+        </template>
+      </el-table-column>
+      <el-table-column column-key="prefix" label="API Key" :width="colWidth('prefix')" min-width="180">
+        <template #default="{ row }">
+          <span class="prefix mono" :title="row.keySuffix ? `${row.keyPrefix}••••••••${row.keySuffix}` : `${row.keyPrefix}••••••••（只在创建时显示完整内容）`">
             <span>{{ row.keyPrefix }}</span><span class="mask">••••••••</span><span v-if="row.keySuffix">{{ row.keySuffix }}</span>
           </span>
         </template>
       </el-table-column>
-      <el-table-column column-key="name" label="备注" :width="colWidth('name')" min-width="120" show-overflow-tooltip>
+      <el-table-column column-key="name" prop="name" sortable="custom" label="备注" :width="colWidth('name')" min-width="120" show-overflow-tooltip>
         <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.name || '-' }}</span></template>
       </el-table-column>
-      <el-table-column column-key="userName" prop="userName" label="所属用户" :width="colWidth('userName')" min-width="104" show-overflow-tooltip>
+      <el-table-column column-key="userName" prop="userName" sortable="custom" label="用户" :width="colWidth('userName')" min-width="104" show-overflow-tooltip>
         <template #default="{ row }"><span class="cell-ellipsis">{{ row.userName }}</span></template>
       </el-table-column>
-      <el-table-column column-key="rpmLimit" label="限流 / 预算 / 白名单" :width="colWidth('rpmLimit')" min-width="196">
+      <el-table-column column-key="rpmLimit" label="限流 / 预算 / 白名单" :width="colWidth('rpmLimit')" min-width="180">
         <template #default="{ row }">
           <div class="gov-cell">
             <div class="gov-tags">
@@ -344,41 +360,25 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="98">
         <template #default="{ row }">
           <el-tooltip v-if="row.expiresAt" :content="`过期时间：${fmtTime(row.expiresAt)}`">
-            <StatusBadge :kind="!row.enabled ? 'neutral' : isExpired(row) ? 'err' : 'ok'"
-              :label="!row.enabled ? '已停用' : isExpired(row) ? '已过期' : '启用'" />
+            <StatusBadge v-bind="keyStatus(row)" />
           </el-tooltip>
-          <StatusBadge v-else :kind="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '启用' : '已停用'" />
+          <StatusBadge v-else v-bind="keyStatus(row)" />
         </template>
       </el-table-column>
-      <el-table-column column-key="lastUsedAt" label="最近使用" :width="colWidth('lastUsedAt')" min-width="108">
+      <el-table-column column-key="lastUsedAt" prop="lastUsedAt" sortable="custom" label="最近使用" :width="colWidth('lastUsedAt')" min-width="108">
         <template #default="{ row }">
           <el-tooltip v-if="row.lastUsedAt" :content="fmtTime(row.lastUsedAt)"><span class="time-cell nowrap">{{ fmtAgo(row.lastUsedAt) }}</span></el-tooltip>
           <span v-else class="muted nowrap">从未使用</span>
         </template>
       </el-table-column>
-      <el-table-column column-key="usage24h" label="近 24 小时" :width="colWidth('usage24h')" min-width="128" align="right" header-align="right">
+      <el-table-column column-key="usage24h" prop="cost24h" sortable="custom" label="近 24 小时" :width="colWidth('usage24h')" min-width="128" align="right" header-align="right">
         <template #default="{ row }"><div class="num-col num"><Money :value="row.cost24h" /><small>{{ fmtInt(row.requests24h) }} 次</small></div></template>
       </el-table-column>
-      <el-table-column column-key="actions" label="操作" width="192" align="right" header-align="right" fixed="right" :resizable="false">
+      <el-table-column column-key="actions" label="操作" width="147" align="right" header-align="right" fixed="right" :resizable="false">
         <template #default="{ row }">
           <div class="table-ops">
-            <button type="button" class="op-btn primary" @click="viewTraces(row)">Trace</button>
+            <button type="button" class="op-btn" @click="viewTraces(row)">Trace</button>
             <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
-            <el-dropdown trigger="click" placement="bottom-end" @command="(cmd: string) => onMoreCommand(row, cmd)">
-              <button type="button" class="op-btn icon-only" aria-label="更多操作">
-                <PhDotsThree :size="16" weight="bold" />
-              </button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item v-if="row.enabled" command="disable" class="is-danger">
-                    <PhProhibit :size="14" />停用密钥
-                  </el-dropdown-item>
-                  <el-dropdown-item v-else command="enable">
-                    <PhCheck :size="14" />重新启用
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
           </div>
         </template>
       </el-table-column>
@@ -391,7 +391,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       :loading="loading"
     />
 
-    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '新建密钥' : '编辑密钥'" width="540px">
+    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '新建 API Key' : '编辑 API Key'" width="540px">
       <el-form id="key-form" ref="formRef" :model="form" :rules="rules" label-width="104px" @submit.prevent="save">
         <el-form-item label="用户" prop="userId">
           <el-select v-model="form.userId" filterable :disabled="editingId != null" placeholder="选择用户" style="width: 100%">
@@ -402,43 +402,43 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
           <el-input v-model="form.name" placeholder="可选，比如 Claude Code / CI 专用" />
         </el-form-item>
         <el-form-item label="RPM 限流" prop="rpmLimit">
-          <el-switch v-model="form.limited" />
+          <el-switch v-model="form.limited" aria-label="限制每分钟请求数" />
           <template v-if="form.limited">
-            <el-input-number v-model="form.rpmLimit" :min="1" :step="10" style="margin-left: 10px" />
+            <el-input-number v-model="form.rpmLimit" aria-label="每分钟请求数上限" :min="1" :step="10" style="margin-left: 10px" />
             <span class="switch-text">次 / 分钟</span>
           </template>
           <span v-else class="switch-text">不限</span>
         </el-form-item>
         <el-form-item label="TPM 限流" prop="tpmLimit">
-          <el-switch v-model="form.tpmLimited" />
+          <el-switch v-model="form.tpmLimited" aria-label="限制每分钟 Token 数" />
           <template v-if="form.tpmLimited">
-            <el-input-number v-model="form.tpmLimit" :min="100" :step="10000" style="margin-left: 10px" />
-            <span class="switch-text">Tokens / 分钟</span>
+            <el-input-number v-model="form.tpmLimit" aria-label="每分钟 Token 上限" :min="100" :step="10000" style="margin-left: 10px" />
+            <span class="switch-text">Token / 分钟</span>
           </template>
           <span v-else class="switch-text">不限</span>
         </el-form-item>
         <el-form-item label="周期预算">
           <el-switch v-model="form.budgetEnabled" />
-          <span class="switch-text">{{ form.budgetEnabled ? '免费模型与 /v1/models 始终豁免拦截' : '不限（仅受所属用户余额限制）' }}</span>
+          <span class="switch-text">{{ form.budgetEnabled ? '超出后仍可调用免费模型' : '不限（仅受所属用户余额限制）' }}</span>
         </el-form-item>
         <template v-if="form.budgetEnabled">
           <el-form-item label="预算上限" prop="budgetUsd">
             <div class="budget-inputs">
-              <el-input-number v-model="form.budgetUsd" :min="0.01" :precision="2" :step="5" />
+              <el-input-number v-model="form.budgetUsd" aria-label="预算金额" :min="0.01" :precision="2" :step="5" />
               <span class="unit">USD</span>
-              <el-select v-model="form.budgetPeriod" style="flex: 1">
+              <el-select v-model="form.budgetPeriod" aria-label="预算周期" style="flex: 1">
                 <el-option v-for="p in BUDGET_PERIODS" :key="p.value" :value="p.value" :label="p.label" />
               </el-select>
             </div>
           </el-form-item>
           <el-form-item label="超限降级模型">
-            <el-select v-model="form.budgetFallbackModel" filterable clearable placeholder="留空则超限返回 402；选择模型则自动降级" style="width: 100%">
+            <el-select v-model="form.budgetFallbackModel" filterable clearable placeholder="留空则拒绝请求；选择后改用这个模型" style="width: 100%">
               <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
             </el-select>
           </el-form-item>
         </template>
         <el-form-item label="模型白名单">
-          <el-select v-model="form.allowedModels" multiple filterable clearable placeholder="留空表示允许全部模型；选择后仅放行所选模型" style="width: 100%">
+          <el-select v-model="form.allowedModels" multiple filterable clearable placeholder="留空表示可用全部模型" style="width: 100%">
             <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
           </el-select>
         </el-form-item>
@@ -460,15 +460,15 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       :close-on-press-escape="false"
       @close="created = null"
     >
-      <template #header><span class="el-dialog__title created-title"><PhCheckCircle :size="18" />密钥已创建</span></template>
+      <template #header="{ titleId }"><span :id="titleId" class="el-dialog__title created-title"><PhCheckCircle :size="18" />API Key 已创建</span></template>
       <template v-if="created">
         <div class="warn-box">
           <PhShieldWarning :size="16" />
-          <span><b>请立即复制并妥善保存：</b>此明文密钥仅在此刻展示一次，关闭窗口后系统只保留前缀，将无法再次查看完整密钥。</span>
+          <span><b>请现在复制保存。</b>完整内容只显示这一次，关闭后不能再查看。</span>
         </div>
         <div class="new-key">
           <code class="mono">{{ created.key }}</code>
-          <el-button type="primary" size="small" @click="copyCreatedKey"><PhCopy :size="13" />复制密钥</el-button>
+          <el-button type="primary" size="small" @click="copyCreatedKey"><PhCopy :size="13" />复制</el-button>
         </div>
         <p class="meta">
           用户：<b>{{ userName(+created.userId) }}</b><i>·</i>备注：<b>{{ created.name || '-' }}</b><i>·</i>上限：<b class="num">{{ created.rpmLimit == null ? '不限' : created.rpmLimit + ' / 分' }}</b>
@@ -477,30 +477,17 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
         <div v-if="quickSnippet" class="quick-snippet">
           <div class="quick-head">
             <div class="quick-title">
-              <span>即用接入片段</span>
-              <span class="quick-badge">已填入新密钥</span>
+              <span>接入代码</span>
+              <span class="quick-badge">已填入新 Key</span>
             </div>
-            <div class="quick-tabs" role="tablist" aria-label="快捷代码片段">
-              <button
-                v-for="tab in QUICK_TABS"
-                :key="tab.id"
-                type="button"
-                role="tab"
-                :aria-selected="quickTab === tab.id"
-                class="quick-tab"
-                :class="{ active: quickTab === tab.id }"
-                @click="quickTab = tab.id"
-              >
-                {{ tab.label }}
-              </button>
-            </div>
+            <SegmentedControl v-model="quickTab" :options="QUICK_TABS.map((t) => ({ value: t.id, label: t.label }))" size="sm" aria-label="接入方式" />
           </div>
           <CodeBlock
             compact
             :code="quickSnippet.code"
             :lang="quickSnippet.lang"
             :filename="quickSnippet.filename"
-            copied-toast="已复制接入片段（含新密钥）"
+            copied-toast="已复制接入代码"
           />
         </div>
       </template>

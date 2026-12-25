@@ -2,16 +2,19 @@ import { ElMessageBox, ElNotification } from 'element-plus'
 
 const showing = new Map<string, { close: () => void }>()
 
-/** 操作反馈：右上角提示，成功 3 秒、失败 6 秒自动消失，都可以手动关闭；同一句话只留一条。 */
+/** 操作反馈：成功 3 秒后消失，失败一直留着直到手动关闭或切换页面；同一句话只留一条。 */
 function show(type: 'success' | 'error' | 'warning', message: string) {
   showing.get(message)?.close()
   showing.set(message, ElNotification({
     message, type, position: 'top-right', offset: 148, // 让出顶栏与页头右上角的操作按钮
     showClose: true,
-    duration: type === 'success' ? 3000 : 6000, customClass: `toast-${type}`,
+    duration: type === 'success' ? 3000 : type === 'warning' ? 6000 : 0, customClass: `toast-${type}`,
     onClose: () => showing.delete(message),
   }))
 }
+
+/** 切换页面后，上一页的提示不再有用 */
+export const clearToasts = () => [...showing.values()].forEach((t) => t.close())
 
 export const toast = {
   success: (message: string) => show('success', message),

@@ -18,6 +18,7 @@ import {
 } from '@phosphor-icons/vue'
 import { api, type Channel, type UpstreamModelsRequest } from '../api'
 import { toast } from '../notify'
+import { scrollBehavior } from '../utils/motion'
 import { useLookups } from '../lookups'
 import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import SegmentedControl from './SegmentedControl.vue'
@@ -527,7 +528,7 @@ function onModelSelectChange() {
 
 function addDeploymentRow() {
   form.value.deployments.push({ model: '', upstreamModel: '' })
-  nextTick(() => deployRowsRef.value?.lastElementChild?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }))
+  nextTick(() => deployRowsRef.value?.lastElementChild?.scrollIntoView?.({ block: 'nearest', behavior: scrollBehavior() }))
 }
 
 function removeDeploymentRow(index: number) {
@@ -546,23 +547,13 @@ function resolvedFormProtocol(): ChannelProtocol {
 
 /** 使用当前表单的协议、Base URL、API Key 与转发代理直接拉取上游真实模型列表并自动去重填入。 */
 async function fetchUpstreamModels() {
+  // 缺什么直接标在对应的输入框下面
+  if (!(await formRef.value?.validateField(['baseUrl', 'apiKey', 'proxyUrl']).catch(() => false))) {
+    nextTick(() => (/^https?:\/\/[^/\s]+/.test(form.value.baseUrl.trim()) ? apiKeyInputRef : baseUrlInputRef).value?.focus())
+    return
+  }
   const baseUrl = form.value.baseUrl.trim()
-  if (!baseUrl || !/^https?:\/\/[^/\s]+/.test(baseUrl)) {
-    toast.error('请先填写有效的 Base URL（以 https:// 或 http:// 开头）')
-    nextTick(() => baseUrlInputRef.value?.focus())
-    return
-  }
   const apiKey = form.value.apiKey.trim()
-  if (!isEdit.value && !apiKey) {
-    toast.error('请先填写上游 API Key 后再拉取模型列表')
-    nextTick(() => apiKeyInputRef.value?.focus())
-    return
-  }
-  const proxyErr = validateProxyUrl(form.value.proxyUrl)
-  if (proxyErr) {
-    toast.error(`转发代理格式错误：${proxyErr}`)
-    return
-  }
 
   fetchingUpstream.value = true
   try {
@@ -621,7 +612,7 @@ async function save() {
     .filter((d) => d.model.length > 0)
 
   if (!nonEmpty.length) {
-    deploymentError.value = '至少添加一个对外模型（可点击上方「一键拉取上游模型并填入」或手动添加）'
+    deploymentError.value = '至少添加一个对外模型（可点击上方「获取模型列表」或手动添加）'
   } else {
     const seen = new Set<string>()
     const dup = nonEmpty.find((d) => {
@@ -688,16 +679,16 @@ async function save() {
     top="5vh"
     class="channel-form-dialog"
   >
-    <template #header>
+    <template #header="{ titleId }">
       <div class="dlg-head">
-        <span class="el-dialog__title">{{ isEdit ? '编辑渠道' : '新增渠道' }}</span>
+        <span :id="titleId" class="el-dialog__title">{{ isEdit ? '编辑渠道' : '新建渠道' }}</span>
         <span
           class="tpl-pill"
           :style="{ '--brand': activeTemplate.brandColor }"
         >
           <i class="tpl-pill-dot" />{{ activeTemplate.label }}
         </span>
-        <span v-if="!isEdit" class="dlg-sub">选模板 → 填 API Key → 一键拉取模型并保存</span>
+        <span v-if="!isEdit" class="dlg-sub">选模板 → 填 API Key → 获取模型列表并保存</span>
       </div>
     </template>
 
@@ -806,7 +797,7 @@ async function save() {
           show-password
           autocomplete="new-password"
           class="mono-input"
-          :placeholder="isEdit ? '留空则保持原有密钥不变' : activeTemplate.apiKeyPlaceholder"
+          :placeholder="isEdit ? '留空保持不变' : activeTemplate.apiKeyPlaceholder"
         >
           <template #prefix><PhLock :size="13" /></template>
         </el-input>
@@ -900,7 +891,7 @@ async function save() {
             <template #prefix><PhGlobe :size="13" /></template>
           </el-input>
           <div class="proxy-meta">
-            <span>支持带认证（<code class="mono">http://user:pass@host:port</code>），对转发请求、通道测试与拉取模型均生效；保存后密码自动脱敏。</span>
+            <span>支持带认证（<code class="mono">http://user:pass@host:port</code>），保存后密码不再显示。</span>
             <el-button
               v-if="form.proxyUrl.trim()"
               link
@@ -926,7 +917,7 @@ async function save() {
               @click="fetchUpstreamModels"
             >
               <PhDownloadSimple v-if="!fetchingUpstream" :size="13" />
-              {{ fetchingUpstream ? '正在拉取上游模型…' : '一键拉取上游模型并填入' }}
+              {{ fetchingUpstream ? '正在获取…' : '获取模型列表' }}
             </el-button>
             <span class="fetch-guide">
               填写 API Key 后点击自动获取该渠道真实可用模型，也可手动添加
@@ -939,7 +930,7 @@ async function save() {
               class="fetch-clear-btn"
               @click="clearAllDeployments"
             >
-              <PhTrash :size="12" />一键清空
+              <PhTrash :size="12" />清空
             </el-button>
           </div>
 
@@ -975,7 +966,7 @@ async function save() {
                   size="small"
                   @click="removeFilteredFetchedModels"
                 >
-                  剔除匹配
+                  移除匹配项
                 </el-button>
               </div>
             </div>
@@ -1081,7 +1072,7 @@ async function save() {
           </button>
           <div v-if="!showAdvanced" class="adv-quick-switch">
             <span class="lbl">启用</span>
-            <el-switch v-model="form.enabled" size="small" @change="onRoutingChange" />
+            <el-switch v-model="form.enabled" aria-label="启用渠道" size="small" @change="onRoutingChange" />
           </div>
         </div>
 
@@ -1091,7 +1082,7 @@ async function save() {
               <label><span class="lbl">优先级</span><el-input-number v-model="form.priority" size="small" @change="onRoutingChange" /></label>
               <label><span class="lbl">权重</span><el-input-number v-model="form.weight" :min="1" size="small" @change="onRoutingChange" /></label>
               <label><span class="lbl">计费倍率</span><el-input-number v-model="form.priceMultiplier" :min="0" :precision="2" :step="0.1" size="small" @change="onRoutingChange" /></label>
-              <label><span class="lbl">启用渠道</span><el-switch v-model="form.enabled" size="small" @change="onRoutingChange" /></label>
+              <label><span class="lbl">启用渠道</span><el-switch v-model="form.enabled" aria-label="启用渠道" size="small" @change="onRoutingChange" /></label>
             </div>
             <div class="adv-tip">数值越大的优先级越先尝试；同优先级内按权重分配不同会话；计费倍率作用于该渠道所有模型（最终费用 = 模型基准价 × 渠道倍率，填 0 表示免费渠道）。</div>
           </div>
@@ -1107,11 +1098,11 @@ async function save() {
             <template v-else-if="isSingleProtocolLocked">已按「{{ activeTemplate.label }}」预填基础参数，协议已锁定为原生协议</template>
             <template v-else>自定义模式下可自由选择协议、代理与模型，保存后立即生效</template>
           </template>
-          <template v-else>更新渠道配置后将自动重置该渠道的熔断统计</template>
+          <template v-else>保存后，这个渠道的错误率重新统计</template>
         </span>
         <div class="foot-btns">
           <el-button @click="visible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" native-type="submit" form="channel-form">保存配置</el-button>
+          <el-button type="primary" :loading="saving" native-type="submit" form="channel-form">保存</el-button>
         </div>
       </div>
     </template>

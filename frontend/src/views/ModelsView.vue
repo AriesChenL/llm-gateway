@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
-import { PhPlus, PhInfo, PhWarning, PhMagnifyingGlass, PhSparkle } from '@phosphor-icons/vue'
+import { PhPlus, PhWarning, PhMagnifyingGlass, PhSparkle } from '@phosphor-icons/vue'
 import { api, type Model, type ModelUpsert, type OfficialModelPrice, type OfficialPricingCatalog } from '../api'
 import { toast, confirmDanger } from '../notify'
 import { useLookups } from '../lookups'
@@ -276,8 +276,8 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
   const parts: string[] = []
   if (w.inputPrice != null) parts.push(`入 ${usd(w.inputPrice)}`)
   if (w.outputPrice != null) parts.push(`出 ${usd(w.outputPrice)}`)
-  if (w.cacheReadPrice != null) parts.push(`缓读 ${usd(w.cacheReadPrice)}`)
-  if (w.cacheWritePrice != null) parts.push(`缓写 ${usd(w.cacheWritePrice)}`)
+  if (w.cacheReadPrice != null) parts.push(`缓存读 ${usd(w.cacheReadPrice)}`)
+  if (w.cacheWritePrice != null) parts.push(`缓存写 ${usd(w.cacheWritePrice)}`)
   return parts.length ? parts.join(' · ') : '沿用基础/阶梯价'
 }
 </script>
@@ -285,13 +285,12 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 <template>
   <section class="panel">
     <Teleport to="#page-actions" defer>
-      <el-button @click="openOfficialDialog"><PhSparkle :size="15" weight="fill" class="official-icon" />一键配置官方价格</el-button>
-      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新增模型</el-button>
+      <el-button @click="openOfficialDialog"><PhSparkle :size="15" weight="fill" class="official-icon" />导入官方价格</el-button>
+      <el-button type="primary" @click="openCreate"><PhPlus :size="15" weight="bold" />新建模型</el-button>
     </Teleport>
 
     <div class="panel-toolbar">
       <div class="toolbar-title">
-        <h2>模型目录</h2>
         <span class="toolbar-count num">共 {{ rows.length }} 个模型</span>
       </div>
       <div class="toolbar-right">
@@ -301,16 +300,12 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
       </div>
     </div>
 
-    <div class="info-strip">
-      <PhInfo :size="14" />调用方统一使用此处定义的模型名或别名；不同上游渠道的差异化命名在「渠道」页分别映射。价格单位为美元 / 百万 Token，支持上下文长度阶梯与分时峰谷定价。
-    </div>
-
     <TableSkeleton v-if="loading && !rows.length" :cols="4" :rows="4" />
     <LoadError v-else-if="loadError" what="模型" :message="loadError" :loading="loading" @retry="load" />
-    <EmptyState v-else-if="!rows.length" title="模型目录是空的" description="先添加一个对外模型（统一名），或直接一键导入主流厂商官方模型价格。">
+    <EmptyState v-else-if="!rows.length" title="模型目录是空的" description="新建一个模型，或直接导入主流厂商的官方价格。">
       <div class="empty-actions">
-        <el-button type="primary" @click="openOfficialDialog"><PhSparkle :size="14" weight="fill" />一键配置官方价格</el-button>
-        <el-button @click="openCreate"><PhPlus :size="14" />手动新增模型</el-button>
+        <el-button type="primary" @click="openOfficialDialog"><PhSparkle :size="14" weight="fill" />导入官方价格</el-button>
+        <el-button @click="openCreate"><PhPlus :size="14" />新建模型</el-button>
       </div>
     </EmptyState>
     <EmptyState v-else-if="!filtered.length" title="没有匹配的模型" description="调整搜索关键词后再试。">
@@ -340,7 +335,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="prices" label="价格（美元 / 1M Token）" :width="colWidth('prices')" min-width="300">
+      <el-table-column column-key="prices" label="价格（美元 / 百万 Token）" :width="colWidth('prices')" min-width="300">
         <template #default="{ row }: { row: CatalogModel }">
           <template v-if="row.inputPrice != null || hasAdvancedPricing(row.pricingRules)">
             <div class="prices">
@@ -353,14 +348,14 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
             <!-- 仅含进阶定价规则时在价格下方呈现紧凑微徽章 + L3 实色悬停明细弹层 -->
             <el-popover
               v-if="hasAdvancedPricing(row.pricingRules)"
-              trigger="hover"
+              trigger="click"
               placement="top-start"
               :width="400"
               :show-after="120"
               popper-class="pricing-rule-popover"
             >
               <template #reference>
-                <div class="rule-badges">
+                <button type="button" class="rule-badges" aria-label="查看定价规则">
                   <span
                     v-for="b in getPricingBadges(row)"
                     :key="b.label"
@@ -369,7 +364,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
                   >
                     {{ b.label }}
                   </span>
-                </div>
+                </button>
               </template>
 
               <div class="pop-content">
@@ -377,12 +372,12 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
                   <div class="pop-sec-head">
                     <span class="pop-sec-title">上下文长度阶梯</span>
                     <span class="pop-pill pop-pill-tier">
-                      {{ row.pricingRules.lengthTierMode === 'progressive' ? '超额累进' : '全量按档' }}
+                      {{ row.pricingRules.lengthTierMode === 'progressive' ? '分段计价' : '整次按所在档计价' }}
                     </span>
                   </div>
                   <div class="pop-tier-table mono">
                     <div class="pop-tier-row pop-tier-head">
-                      <span>Prompt 区间</span><span>输入</span><span>输出</span><span>缓读</span><span>缓写</span>
+                      <span>Prompt 区间</span><span>输入</span><span>输出</span><span>缓存读</span><span>缓存写</span>
                     </div>
                     <div
                       v-for="(t, i) in row.pricingRules.lengthTiers"
@@ -438,7 +433,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
       </el-table-column>
       <el-table-column column-key="deployments" label="提供渠道（渠道名 · 上游名）" :width="colWidth('deployments')" min-width="320">
         <template #default="{ row }">
-          <span v-if="!row.deployments.length" class="muted small">暂无渠道提供，请前往「渠道」页绑定</span>
+          <span v-if="!row.deployments.length" class="muted small">还没有渠道提供</span>
           <div class="chips">
             <span v-for="d in row.deployments" :key="d.channelId" class="chip" :class="{ off: !d.enabled }"
               :title="`${d.channelName} · ${d.upstreamModel}${d.enabled ? '' : '（已停用）'}`">
@@ -470,7 +465,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
       append-to-body
       v-model="dialog"
       :before-close="beforeClose"
-      :title="editing ? '编辑模型' : '新增模型'"
+      :title="editing ? '编辑模型' : '新建模型'"
       :width="dialogWidth"
       class="model-dialog"
     >
@@ -539,7 +534,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" native-type="submit" form="model-form">保存模型</el-button>
+        <el-button type="primary" :loading="saving" native-type="submit" form="model-form">保存</el-button>
       </template>
     </el-dialog>
 
@@ -562,6 +557,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 </template>
 
 <style scoped>
+button.rule-badges { border: 0; padding: 0; background: none; cursor: pointer; }
 .w-search { width: 240px; }
 .official-icon { color: var(--accent); }
 .empty-actions { display: inline-flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
