@@ -1,15 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   PhArrowClockwise,
   PhCheckCircle,
   PhDownloadSimple,
   PhEye,
   PhFileArrowUp,
-  PhInfo,
   PhMagnifyingGlass,
   PhShieldCheck,
-  PhUploadSimple,
   PhWarning,
 } from '@phosphor-icons/vue'
 import {
@@ -23,6 +21,8 @@ import {
 import { confirmDanger, toast } from '../notify'
 import AppPagination from '../components/AppPagination.vue'
 import EmptyState from '../components/EmptyState.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 
 type OpsTab = 'audit' | 'backup'
@@ -47,7 +47,6 @@ const RESOURCE_LABEL: Record<string, string> = Object.fromEntries(
   RESOURCE_OPTIONS.filter((o) => o.value).map((o) => [o.value, o.label]),
 )
 
-const auditLoading = ref(true)
 const auditPage = ref<AuditLogPage>({ items: [], total: 0, page: 1, size: 20 })
 const resourceFilter = ref('')
 const searchQuery = ref('')
@@ -55,24 +54,26 @@ const currentPage = ref(1)
 const pageSize = ref(20)
 const detailItem = ref<AuditLogView | null>(null)
 
-async function loadAudit() {
-  auditLoading.value = true
-  try {
-    const q = new URLSearchParams({
-      page: String(currentPage.value),
-      size: String(pageSize.value),
-    })
-    if (resourceFilter.value) q.set('resourceType', resourceFilter.value)
-    if (searchQuery.value.trim()) q.set('search', searchQuery.value.trim())
-    auditPage.value = await api<AuditLogPage>('GET', `/ops/audit-logs?${q}`)
-  } finally {
-    auditLoading.value = false
-  }
-}
+const { loading: auditLoading, loadError: auditError, load: loadAudit } = useLoad(async () => {
+  const q = new URLSearchParams({
+    page: String(currentPage.value),
+    size: String(pageSize.value),
+  })
+  if (resourceFilter.value) q.set('resourceType', resourceFilter.value)
+  if (searchQuery.value.trim()) q.set('search', searchQuery.value.trim())
+  const res = await api<AuditLogPage>('GET', `/ops/audit-logs?${q}`)
+  return () => { auditPage.value = res }
+}, () => auditPage.value.items.length > 0)
 
-watch(resourceFilter, () => {
+const reloadFirstPage = () => {
   currentPage.value = 1
   void loadAudit()
+}
+watch(resourceFilter, reloadFirstPage)
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(searchQuery, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(reloadFirstPage, 300)
 })
 
 onMounted(() => {
@@ -98,20 +99,22 @@ const applyLoading = ref(false)
 const importResult = ref<ConfigImportResult | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
+function saveSnapshotFile(content: string, name: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/json;charset=utf-8' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${name}-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 async function downloadSnapshot() {
   exporting.value = true
   try {
-    const snap = await api<ConfigSnapshot>('GET', '/ops/config/export')
-    const content = JSON.stringify(snap, null, 2)
+    const content = JSON.stringify(await api<ConfigSnapshot>('GET', '/ops/config/export'), null, 2)
     exportedPreview.value = content
-    const blob = new Blob([content], { type: 'application/json;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `llm-gateway-config-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-    toast.success('已导出脱敏配置快照')
+    saveSnapshotFile(content, 'llm-gateway-config')
+    toast.success('配置快照已下载')
   } finally {
     exporting.value = false
   }
@@ -131,36 +134,34 @@ function triggerFilePick() {
   fileInputRef.value?.click()
 }
 
+async function readFile(file: File | undefined) {
+  if (file) importText.value = await file.text()
+}
+
 async function onFileSelected(ev: Event) {
   const input = ev.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-  importText.value = await file.text()
-  importResult.value = null
+  await readFile(input.files?.[0])
   input.value = ''
 }
 
-function parseSnapshotText(): ConfigSnapshot | null {
+/** 当前输入的快照；内容不对时给出原因，直接显示在输入框下面 */
+const parsed = computed<{ snapshot: ConfigSnapshot | null; error: string }>(() => {
   const raw = importText.value.trim()
-  if (!raw) {
-    toast.error('请先上传或粘贴 JSON 配置快照')
-    return null
-  }
+  if (!raw) return { snapshot: null, error: '' }
   try {
-    const parsed = JSON.parse(raw) as ConfigSnapshot
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.schemaVersion !== 'number') {
-      toast.error('快照格式不正确：缺少 schemaVersion 字段')
-      return null
-    }
-    return parsed
+    const value = JSON.parse(raw) as ConfigSnapshot
+    if (typeof value?.schemaVersion !== 'number') return { snapshot: null, error: '这不是本网关导出的快照：缺少 schemaVersion' }
+    return { snapshot: value, error: '' }
   } catch {
-    toast.error('JSON 解析失败，请检查快照文本格式')
-    return null
+    return { snapshot: null, error: 'JSON 格式不正确，请检查内容是否完整' }
   }
-}
+})
+const checked = computed(() => (importResult.value?.dryRun ? importResult.value : null))
+// 内容或方式改了，之前的检查结果就不算数了
+watch([importText, importMode], () => { importResult.value = null })
 
 async function runDryRun() {
-  const snapshot = parseSnapshotText()
+  const { snapshot } = parsed.value
   if (!snapshot) return
   dryRunLoading.value = true
   try {
@@ -169,28 +170,31 @@ async function runDryRun() {
       dryRun: true,
       snapshot,
     })
-    toast.success('预检完成，请确认下方变更预览')
   } finally {
     dryRunLoading.value = false
   }
 }
 
 async function applyImport() {
-  const snapshot = parseSnapshotText()
-  if (!snapshot) return
+  const { snapshot } = parsed.value
+  const plan = checked.value
+  if (!snapshot || !plan) return
+  const created = plan.modelsCreated + plan.breakerRulesCreated + plan.alertWebhooksCreated
+  const updated = plan.modelsUpdated + plan.breakerRulesUpdated + plan.channelsUpdated + plan.alertWebhooksUpdated
   await confirmDanger(
-    '确认导入配置快照？',
-    `将按「${importMode.value === 'merge' ? '合并更新已有项' : '仅导入新增项'}」模式写入当前环境并广播集群刷新；渠道明文 Key 与 Webhook 签名密钥不会被覆盖。`,
-    '确认导入',
+    '导入这份配置？',
+    `会新增 ${created} 项、更新 ${updated} 项，导入后立即生效。已有的渠道 Key 和 Webhook 签名密钥不会改动。导入前会先下载一份当前配置。`,
+    '导入',
   )
   applyLoading.value = true
   try {
+    saveSnapshotFile(JSON.stringify(await api<ConfigSnapshot>('GET', '/ops/config/export'), null, 2), 'before-import')
     importResult.value = await api<ConfigImportResult>('POST', '/ops/config/import', {
       mode: importMode.value,
       dryRun: false,
       snapshot,
     })
-    toast.success('配置快照导入成功并已写入审计日志')
+    toast.success('配置已导入，之前的配置已下载备份')
     await loadAudit()
   } finally {
     applyLoading.value = false
@@ -202,10 +206,7 @@ async function applyImport() {
   <div class="ops-page">
     <Teleport to="#page-actions" defer>
       <el-button v-if="activeTab === 'audit'" :loading="auditLoading" @click="loadAudit">
-        <PhArrowClockwise :size="15" />刷新日志
-      </el-button>
-      <el-button v-else type="primary" :loading="exporting" @click="downloadSnapshot">
-        <PhDownloadSimple :size="15" />导出脱敏快照
+        <PhArrowClockwise v-if="!auditLoading" :size="15" />刷新
       </el-button>
     </Teleport>
 
@@ -226,7 +227,7 @@ async function applyImport() {
           <span class="toolbar-count num">共 {{ auditPage.total }} 条</span>
         </div>
         <div class="toolbar-right">
-          <el-select v-model="resourceFilter" :empty-values="[null, undefined]" style="width: 140px">
+          <el-select v-model="resourceFilter" aria-label="按资源筛选" :empty-values="[null, undefined]" style="width: 140px">
             <el-option v-for="o in RESOURCE_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
           </el-select>
           <el-input
@@ -234,18 +235,16 @@ async function applyImport() {
             clearable
             placeholder="搜索摘要、目标或动作…"
             style="width: 240px"
-            @keyup.enter="currentPage = 1; loadAudit()"
-            @clear="currentPage = 1; loadAudit()"
           >
             <template #prefix><PhMagnifyingGlass :size="14" /></template>
           </el-input>
-          <el-button @click="currentPage = 1; loadAudit()">查询</el-button>
         </div>
       </div>
 
       <TableSkeleton v-if="auditLoading && !auditPage.items.length" :cols="6" :rows="5" />
+      <LoadError v-else-if="auditError" what="审计记录" :message="auditError" :loading="auditLoading" @retry="loadAudit" />
       <EmptyState v-else-if="!auditPage.items.length && (searchQuery.trim() || resourceFilter)" title="没有匹配的审计记录" description="换个关键词，或重置筛选后再试。">
-        <el-button @click="searchQuery = ''; resourceFilter = ''; currentPage = 1; loadAudit()">重置筛选</el-button>
+        <el-button @click="searchQuery = ''; resourceFilter = ''">重置筛选</el-button>
       </EmptyState>
       <EmptyState
         v-else-if="!auditPage.items.length"
@@ -307,16 +306,16 @@ async function applyImport() {
       <section class="panel backup-card">
         <div class="card-head">
           <div>
-            <h2>导出脱敏配置快照</h2>
+            <h2>导出配置</h2>
             <p class="card-desc">导出模型目录与定价、降级链、熔断配置与规则、渠道路由结构、告警通道结构与 Trace 留存策略。</p>
           </div>
           <div class="card-actions">
             <el-button :loading="exporting" @click="previewCurrentSnapshot"><PhEye :size="14" />在线预览</el-button>
-            <el-button type="primary" :loading="exporting" @click="downloadSnapshot"><PhDownloadSimple :size="14" />下载 JSON</el-button>
+            <el-button :loading="exporting" @click="downloadSnapshot"><PhDownloadSimple :size="14" />下载 JSON</el-button>
           </div>
         </div>
         <div class="info-strip">
-          <PhShieldCheck :size="14" />安全保障：导出文件不含上游 API Key、代理密码、Webhook 完整地址与签名密钥；也不含用户、余额与 API Key，不能代替数据库备份。
+          <PhShieldCheck :size="14" />不包含上游 API Key、代理密码、Webhook 地址与密钥，也不包含用户、余额和 API Key，不能代替数据库备份。
         </div>
         <pre v-if="exportedPreview" class="json-box mono">{{ exportedPreview }}</pre>
       </section>
@@ -324,8 +323,8 @@ async function applyImport() {
       <section class="panel backup-card">
         <div class="card-head">
           <div>
-            <h2>导入配置快照</h2>
-            <p class="card-desc">上传或粘贴快照 JSON，建议先执行「预检差异 (Dry-Run)」确认变更范围与提示，再一键原子写入。</p>
+            <h2>导入配置</h2>
+            <p class="card-desc">选择或粘贴导出的 JSON，先检查会改动什么，再导入。</p>
           </div>
           <div class="card-actions">
             <input ref="fileInputRef" type="file" accept=".json,application/json" style="display: none" @change="onFileSelected" />
@@ -335,12 +334,12 @@ async function applyImport() {
 
         <div class="import-controls">
           <el-radio-group v-model="importMode">
-            <el-radio value="merge">合并更新已有项（merge）</el-radio>
-            <el-radio value="skip_existing">仅导入新增项（skip_existing）</el-radio>
+            <el-radio value="merge">新增并更新已有的</el-radio>
+            <el-radio value="skip_existing">只新增，已有的不动</el-radio>
           </el-radio-group>
           <div class="import-btns">
-            <el-button :loading="dryRunLoading" @click="runDryRun"><PhInfo :size="14" />预检差异（Dry-Run）</el-button>
-            <el-button type="primary" :loading="applyLoading" @click="applyImport"><PhUploadSimple :size="14" />确认执行导入</el-button>
+            <el-button :type="checked ? undefined : 'primary'" :loading="dryRunLoading" :disabled="!parsed.snapshot" @click="runDryRun">检查改动</el-button>
+            <el-button :type="checked ? 'primary' : undefined" :loading="applyLoading" :disabled="!checked" @click="applyImport">导入</el-button>
           </div>
         </div>
 
@@ -349,14 +348,18 @@ async function applyImport() {
           type="textarea"
           :rows="10"
           class="mono-area"
-          placeholder="粘贴由「导出脱敏快照」生成的 JSON 内容，或点击右上角选择本地 .json 文件…"
+          placeholder="粘贴导出的 JSON，或把 .json 文件拖到这里"
+          aria-label="配置快照 JSON"
+          :aria-invalid="!!parsed.error"
+          @dragover.prevent
+          @drop.prevent="readFile($event.dataTransfer?.files[0])"
         />
+        <p v-if="parsed.error" class="import-error" role="alert">{{ parsed.error }}</p>
 
         <div v-if="importResult" class="result-card" :class="importResult.dryRun ? 'is-dry' : 'is-done'">
           <div class="result-head">
             <PhCheckCircle :size="16" />
-            <strong>{{ importResult.dryRun ? '预检结果（尚未写入数据库）' : '导入已生效' }}</strong>
-            <span class="muted-sm">模式：{{ importResult.mode }}</span>
+            <strong>{{ importResult.dryRun ? '检查结果（还没有导入）' : '导入已生效' }}</strong>
           </div>
           <div class="result-metrics num">
             <span>模型：新增 {{ importResult.modelsCreated }} · 更新 {{ importResult.modelsUpdated }} · 跳过 {{ importResult.modelsSkipped }}</span>
@@ -410,6 +413,12 @@ async function applyImport() {
 </template>
 
 <style scoped>
+.import-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--err-text);
+}
+
 .ops-page {
   display: flex;
   flex-direction: column;

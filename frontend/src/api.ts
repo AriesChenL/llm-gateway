@@ -278,23 +278,58 @@ export const adminToken = {
   clear: () => localStorage.removeItem(TOKEN_KEY),
 }
 
-/** 调用 /admin{path}。失败时弹出服务端返回的错误信息，并继续抛出异常。 */
+/** 接口调用失败；message 可以直接给用户看。 */
+export class ApiError extends Error {
+  reported = false
+}
+
+/** 弹出接口错误，同一个错误只弹一次。 */
+export function reportError(e: unknown) {
+  if (!(e instanceof ApiError) || e.reported) return
+  e.reported = true
+  toast.error(e.message)
+}
+
+/**
+ * 调用 /admin{path}，失败时抛出 {@link ApiError}。
+ * 保存类操作失败立即弹提示；读取失败交给调用方决定怎么显示，没人处理时由 main.ts 兜底弹出。
+ */
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch('/admin' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken.get()}` },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  try {
+    return await request<T>(method, path, body)
+  } catch (e) {
+    if (method !== 'GET') reportError(e)
+    throw e
+  }
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch('/admin' + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken.get()}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError('连不上网关，请检查网络后重试')
+  }
   if (res.status === 401) {
     handleAdminUnauthorized()
   }
   const text = await res.text()
-  const data = text ? JSON.parse(text) : null
-  if (!res.ok) {
-    const msg = data?.error ?? `请求失败（${res.status}）`
-    toast.error(msg)
-    throw new Error(msg)
+  let data: any = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    // 反向代理在后端不可用时返回的是网页，不是 JSON
+    throw new ApiError(`网关暂时不可用（${res.status}），请稍后重试`)
   }
+  if (res.status === 403 && data?.error === 'insufficient_scope') {
+    const scope = String(data.message ?? '').match(/keys|routing|admin/)?.[0] as AdminScope | undefined
+    throw new ApiError(`当前令牌没有这项权限${scope ? `，需要「${ADMIN_SCOPE_LABEL[scope]}」` : ''}`)
+  }
+  if (!res.ok) throw new ApiError(data?.error ?? `请求失败（${res.status}）`)
   return data as T
 }
 
@@ -437,7 +472,9 @@ function handleAdminUnauthorized(): never {
   } else if (location.pathname !== '/login') {
     location.assign('/login')
   }
-  throw new Error('管理员 token 无效')
+  const err = new ApiError('登录已失效，请重新登录')
+  err.reported = true
+  throw err
 }
 
 function fallbackErrorPayload(status: number, message: string, rawError?: string): PlaygroundErrorPayload {
@@ -799,6 +836,16 @@ export interface SessionPage {
 /* ---------- Agent / CLI 管理访问令牌 ---------- */
 
 export type AdminScope = 'read' | 'keys' | 'routing' | 'admin'
+
+export const ADMIN_SCOPE_LABEL: Record<AdminScope, string> = {
+  read: '只读',
+  keys: '密钥管理',
+  routing: '路由运维',
+  admin: '全权限',
+}
+
+/** 当前登录身份 */
+export interface AdminWhoAmI { master: boolean; name: string; scopes: AdminScope[]; expiresAt: string | null }
 
 export interface AdminTokenView {
   id: number

@@ -16,6 +16,9 @@ import {
 } from '../api'
 import { confirmDanger, toast } from '../notify'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import DurationInput from '../components/DurationInput.vue'
@@ -65,7 +68,6 @@ const EVENT_OPTIONS: readonly { code: AlertEventCode; label: string; desc: strin
 const ALL_EVENTS: AlertEventCode[] = EVENT_OPTIONS.map((e) => e.code)
 
 const rows = ref<AlertWebhook[]>([])
-const loading = ref(true)
 const testingId = ref<number | null>(null)
 
 const dialog = ref(false)
@@ -113,16 +115,12 @@ const rules: FormRules = {
 const providerLabel = (p: AlertProvider) => PROVIDERS.find((x) => x.value === p)?.label ?? p
 const eventLabel = (c: AlertEventCode) => EVENT_OPTIONS.find((x) => x.code === c)?.label ?? c
 
-async function load() {
-  loading.value = true
-  try {
-    rows.value = await api<AlertWebhook[]>('GET', '/alerts/webhooks')
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, load } = useLoad(async () => {
+  rows.value = await api<AlertWebhook[]>('GET', '/alerts/webhooks')
+}, () => rows.value.length > 0)
 
 onMounted(load)
+const { beforeClose } = useUnsavedGuard(() => dialog.value, () => form.value)
 
 function openCreate() {
   editingId.value = null
@@ -210,7 +208,7 @@ async function sendTest(row: AlertWebhook) {
 }
 
 async function remove(row: AlertWebhook) {
-  await confirmDanger(`确认删除告警通道「${row.name}」？`, '删除后将不再向该 Webhook 推送任何事件通知。')
+  await confirmDanger(`删除告警通道「${row.name}」？`, '删除后将不再向该 Webhook 推送任何事件通知。', '删除')
   await api('DELETE', `/alerts/webhooks/${row.id}`)
   toast.success(`已删除告警通道「${row.name}」`)
   await load()
@@ -238,6 +236,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="6" :rows="3" />
+    <LoadError v-else-if="loadError" what="告警通道" :message="loadError" :loading="loading" @retry="load" />
     <EmptyState
       v-else-if="!rows.length"
       title="还没有配置告警通知"
@@ -316,8 +315,8 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
       </el-table-column>
     </el-table>
 
-    <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新增告警通道' : '编辑告警通道'" width="590px">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="112px" @submit.prevent>
+    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '新增告警通道' : '编辑告警通道'" width="590px">
+      <el-form id="alert-form" ref="formRef" :model="form" :rules="rules" label-width="112px" @submit.prevent="save">
         <el-form-item label="通道名称" prop="name">
           <el-input v-model="form.name" placeholder="例如：运维飞书值班群 / Slack #ai-ops" />
         </el-form-item>
@@ -363,7 +362,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
       </el-form>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">
+        <el-button type="primary" :loading="saving" native-type="submit" form="alert-form">
           <PhPaperPlaneTilt v-if="!saving" :size="14" />保存通道
         </el-button>
       </template>

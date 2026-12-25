@@ -19,12 +19,13 @@ import EmptyState from '../components/EmptyState.vue'
 import FallbackPolicyDialog from '../components/FallbackPolicyDialog.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 
 type FilterMode = 'all' | 'configured' | 'default'
 
 const { refresh: refreshLookups } = useLookups()
-const loading = ref(true)
 const models = ref<Model[]>([])
 const channels = ref<Channel[]>([])
 const search = ref('')
@@ -88,19 +89,14 @@ const filteredModels = computed(() => {
   })
 })
 
-async function load() {
-  loading.value = true
-  try {
-    const [mList, cList] = await Promise.all([
-      api<Model[]>('GET', '/models'),
-      api<Channel[]>('GET', '/channels'),
-    ])
-    models.value = mList
-    channels.value = cList
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, loaded, load } = useLoad(async () => {
+  const [mList, cList] = await Promise.all([
+    api<Model[]>('GET', '/models'),
+    api<Channel[]>('GET', '/channels'),
+  ])
+  models.value = mList
+  channels.value = cList
+}, () => models.value.length > 0)
 
 onMounted(() => {
   void load()
@@ -139,6 +135,7 @@ async function resetToDefault(m: Model) {
   await confirmDanger(
     `恢复模型「${m.name}」为默认路由？`,
     '将清空该模型的自定义降级路径配置，恢复默认的同模型多渠道重试行为。',
+    '恢复默认',
   )
   await api('PUT', '/models/fallback-policy', {
     model: m.name,
@@ -166,22 +163,22 @@ function channelLabel(channelId: number | null): string {
     <div class="kpi-grid">
       <div class="panel kpi-card">
         <span class="kpi-label">已启用自定义路径</span>
-        <div class="kpi-value num">{{ kpi.activeCount }}</div>
+        <div class="kpi-value num">{{ loaded ? kpi.activeCount : '-' }}</div>
         <span class="kpi-sub num">共配置 {{ kpi.configuredCount }} / {{ kpi.total }} 个模型</span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">跨模型容灾路径</span>
-        <div class="kpi-value num">{{ kpi.crossModelCount }}</div>
+        <div class="kpi-value num">{{ loaded ? kpi.crossModelCount : '-' }}</div>
         <span class="kpi-sub">包含非主模型节点，突破同模型限制</span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">空响应 / 拒答兜底</span>
-        <div class="kpi-value num">{{ kpi.contentGuardedCount }}</div>
+        <div class="kpi-value num">{{ loaded ? kpi.contentGuardedCount : '-' }}</div>
         <span class="kpi-sub">响应为空或触发安全拒答时自动切下一步</span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">默认同模型重试</span>
-        <div class="kpi-value num">{{ kpi.defaultCount }}</div>
+        <div class="kpi-value num">{{ loaded ? kpi.defaultCount : '-' }}</div>
         <span class="kpi-sub">沿用同模型多渠道亲和重试与旧降级链</span>
       </div>
     </div>
@@ -213,6 +210,7 @@ function channelLabel(channelId: number | null): string {
       </div>
 
       <TableSkeleton v-if="loading && !models.length" :cols="4" :rows="4" />
+      <LoadError v-else-if="loadError" what="降级路径" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState
         v-else-if="!models.length"
         title="模型目录为空"

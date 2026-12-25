@@ -12,6 +12,8 @@ import TraceRetentionDialog from '../components/TraceRetentionDialog.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Money from '../components/Money.vue'
 import EmptyState from '../components/EmptyState.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import AppPagination from '../components/AppPagination.vue'
 import { statusKind } from '../components/status'
@@ -59,7 +61,6 @@ const rows = ref<Log[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(DEFAULT_SIZE)
-const loading = ref(false)
 const live = ref(false)
 const selected = ref<number | null>(null)
 let liveTimer: ReturnType<typeof setInterval> | undefined
@@ -117,31 +118,26 @@ function apiParams() {
   return q
 }
 
-async function load(scrollTop = false) {
+const { loading, loadError, load } = useLoad(async (scrollTop = false) => {
   const traceId = filter.traceId.trim()
   if (traceId && !UUID.test(traceId)) {
     toast.error('Trace ID 格式不对，应该是响应头 x-trace-id 里的那串 UUID')
     return
   }
-  loading.value = true
-  try {
-    const res = await api<LogPage>('GET', `/logs?${apiParams()}`)
-    if (res.total > 0 && res.items.length === 0 && page.value > 1) {
-      page.value = Math.max(1, Math.ceil(res.total / pageSize.value))
-      router.replace({ query: toQuery() })
-      const fallback = await api<LogPage>('GET', `/logs?${apiParams()}`)
-      rows.value = fallback.items
-      total.value = fallback.total
-    } else {
-      rows.value = res.items
-      total.value = res.total
-    }
-    if (traceId && rows.value.length === 1) selected.value = 0
-    if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
-  } finally {
-    loading.value = false
+  const res = await api<LogPage>('GET', `/logs?${apiParams()}`)
+  if (res.total > 0 && res.items.length === 0 && page.value > 1) {
+    page.value = Math.max(1, Math.ceil(res.total / pageSize.value))
+    router.replace({ query: toQuery() })
+    const fallback = await api<LogPage>('GET', `/logs?${apiParams()}`)
+    rows.value = fallback.items
+    total.value = fallback.total
+  } else {
+    rows.value = res.items
+    total.value = res.total
   }
-}
+  if (traceId && rows.value.length === 1) selected.value = 0
+  if (scrollTop) window.scrollTo({ top: 0, behavior: 'smooth' })
+}, () => rows.value.length > 0)
 
 function apply() {
   if (filter.range === 'custom' && !filter.custom) return
@@ -204,7 +200,7 @@ watch(live, (on) => {
 
 onMounted(() => {
   fromQuery(route.query)
-  ensure()
+  ensure().catch(() => {})
   load()
   window.addEventListener('keydown', onKey)
 })
@@ -291,6 +287,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="8" :rows="8" />
+    <LoadError v-else-if="loadError" what="Trace " :message="loadError" :loading="loading" @retry="load()" />
     <EmptyState v-else-if="!rows.length" :title="filter.traceId.trim() ? '没有找到这个 Trace ID 的记录' : '没有找到匹配的请求 Trace'"
       :description="`当前筛选条件（${filterSummary}）下暂无请求记录，请调整时间范围或清空筛选。`">
       <el-button v-if="activeCount" @click="clearFilters"><PhX :size="14" />清空筛选（{{ activeCount }}）</el-button>
@@ -351,7 +348,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
         </template>
       </el-table-column>
       <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="116" align="right" header-align="right">
-        <template #default="{ row }"><Money :value="row.cost" /></template>
+        <template #default="{ row }"><Money :value="row.cost" :estimated="row.usageEstimated" /></template>
       </el-table-column>
     </el-table>
     <AppPagination

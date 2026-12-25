@@ -7,6 +7,8 @@ import { formatPageTitle } from '../constants/brand'
 vi.mock('../health', () => ({
   gateway: { brokenChannels: 0, successRate: 0.998 },
   refreshHealth: vi.fn().mockResolvedValue(undefined),
+  identity: { value: null },
+  loadIdentity: vi.fn().mockResolvedValue(undefined),
 }))
 
 import { adminToken } from '../api'

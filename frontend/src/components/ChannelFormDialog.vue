@@ -19,6 +19,7 @@ import {
 import { api, type Channel, type UpstreamModelsRequest } from '../api'
 import { toast } from '../notify'
 import { useLookups } from '../lookups'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import SegmentedControl from './SegmentedControl.vue'
 import SmoothCollapse from './SmoothCollapse.vue'
 import {
@@ -309,6 +310,8 @@ watch(
     if (open) initDialog()
   },
 )
+
+const { beforeClose } = useUnsavedGuard(() => props.modelValue, () => form.value)
 
 /** 兜底不变量：具名厂商模板选中时，protocol 始终位于该模板允许的协议集合内。 */
 watch([selectedTemplateId, () => form.value.protocol], () => {
@@ -679,6 +682,7 @@ async function save() {
 <template>
   <el-dialog
     v-model="visible"
+    :before-close="beforeClose"
     append-to-body
     width="760px"
     top="5vh"
@@ -792,7 +796,7 @@ async function save() {
       </div>
     </div>
 
-    <el-form ref="formRef" :model="form" :rules="rules" label-width="88px" class="ch-form" @submit.prevent>
+    <el-form id="channel-form" ref="formRef" :model="form" :rules="rules" label-width="88px" class="ch-form" @submit.prevent="save">
       <!-- API Key 置顶，确保「选模板 → 填 Key → 拉取模型 → 保存」顺手高效 -->
       <el-form-item label="API Key" prop="apiKey">
         <el-input
@@ -1107,7 +1111,7 @@ async function save() {
         </span>
         <div class="foot-btns">
           <el-button @click="visible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="save">保存配置</el-button>
+          <el-button type="primary" :loading="saving" native-type="submit" form="channel-form">保存配置</el-button>
         </div>
       </div>
     </template>

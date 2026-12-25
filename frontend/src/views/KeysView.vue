@@ -6,12 +6,15 @@ import {
   PhArrowRight, PhCopy, PhPlus, PhMagnifyingGlass, PhCheckCircle, PhShieldWarning, PhDotsThree, PhProhibit, PhCheck,
 } from '@phosphor-icons/vue'
 import { api, copyText, fmtAgo, fmtInt, fmtTime, fmtUsd, type BudgetPeriod } from '../api'
-import { toast, confirmDanger } from '../notify'
+import { toast, confirmAction } from '../notify'
 import { useLookups } from '../lookups'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import StatusBadge from '../components/StatusBadge.vue'
 import Money from '../components/Money.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
@@ -62,7 +65,6 @@ const route = useRoute()
 const router = useRouter()
 const { lookups, ensure, refresh, userName } = useLookups()
 const rows = ref<KeyRow[]>([])
-const loading = ref(true)
 const search = ref('')
 const userId = ref(typeof route.query.userId === 'string' ? route.query.userId : '')
 const { page, pageSize, total, pagedRows, resetPage, pageSizes } = useClientPagination(rows)
@@ -124,17 +126,19 @@ const rules: FormRules = {
     (!form.value.budgetEnabled || (Number.isFinite(v) && v > 0) ? cb() : cb(new Error('请输入大于 0 的美元金额'))), trigger: 'blur' }],
 }
 
-async function load() {
-  loading.value = true
+const { loading, loadError, load } = useLoad(async () => {
   const q = new URLSearchParams()
   if (userId.value) q.set('userId', userId.value)
   if (search.value.trim()) q.set('q', search.value.trim())
-  try {
-    rows.value = await api<KeyRow[]>('GET', `/keys?${q}`)
-  } finally {
-    loading.value = false
-  }
-}
+  const [list] = await Promise.all([api<KeyRow[]>('GET', `/keys?${q}`), ensure()])
+  return () => { rows.value = list }
+}, () => rows.value.length > 0)
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(search, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(onSearch, 300)
+})
 
 function onSearch() {
   resetPage()
@@ -146,6 +150,8 @@ function onUserChange() {
   router.replace({ query: userId.value ? { userId: userId.value } : {} })
   load()
 }
+
+const { beforeClose } = useUnsavedGuard(() => dialog.value, () => form.value)
 
 function openCreate() {
   editingId.value = null
@@ -218,7 +224,7 @@ async function save() {
 }
 
 async function disable(k: KeyRow) {
-  await confirmDanger(`确认停用密钥 ${k.keyPrefix}…？`, '停用后使用这个密钥的请求会立即被拒绝；之后可以在这里重新启用。', '确认停用')
+  await confirmAction(`停用密钥 ${k.keyPrefix}…？`, '停用后使用这个密钥的请求会立即被拒绝；之后可以在这里重新启用。', '停用')
   await api('DELETE', `/keys/${k.id}`)
   toast.success(`密钥 ${k.keyPrefix}… 已停用`)
   await load()
@@ -248,7 +254,6 @@ function onMoreCommand(k: KeyRow, cmd: string) {
 const viewTraces = (k: KeyRow) => router.push({ path: '/logs', query: { apiKeyId: String(k.id), range: '7d' } })
 
 onMounted(async () => {
-  await ensure()
   await load()
   if (route.query.action === 'new') {
     router.replace({ query: { ...route.query, action: undefined } })
@@ -279,16 +284,17 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
         <span class="toolbar-count num">共 {{ rows.length }} 个 · 启用 {{ enabledCount }} 个</span>
       </div>
       <div class="toolbar-right">
-        <el-input v-model="search" placeholder="搜索备注、Key 前缀或用户…" clearable class="w-search" @keyup.enter="onSearch" @clear="onSearch">
+        <el-input v-model="search" placeholder="搜索备注、Key 前缀或用户…" clearable class="w-search">
           <template #prefix><PhMagnifyingGlass :size="14" /></template>
         </el-input>
-        <el-select v-model="userId" placeholder="全部用户" clearable filterable class="w-user" :class="{ 'filter-active': userId }" @change="onUserChange">
+        <el-select v-model="userId" placeholder="全部用户" aria-label="按用户筛选" clearable filterable class="w-user" :class="{ 'filter-active': userId }" @change="onUserChange">
           <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
         </el-select>
       </div>
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="7" :rows="4" />
+    <LoadError v-else-if="loadError" what="密钥" :message="loadError" :loading="loading" @retry="load" />
     <EmptyState v-else-if="!rows.length && (search.trim() || userId)" title="没有匹配的密钥" description="换个关键词，或重置筛选后再试。">
       <el-button @click="search = ''; userId = ''; onUserChange()">重置筛选</el-button>
     </EmptyState>
@@ -385,8 +391,8 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       :loading="loading"
     />
 
-    <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '新建密钥' : '编辑密钥'" width="540px">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="104px" @submit.prevent>
+    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '新建密钥' : '编辑密钥'" width="540px">
+      <el-form id="key-form" ref="formRef" :model="form" :rules="rules" label-width="104px" @submit.prevent="save">
         <el-form-item label="用户" prop="userId">
           <el-select v-model="form.userId" filterable :disabled="editingId != null" placeholder="选择用户" style="width: 100%">
             <el-option v-for="u in lookups.users" :key="u.id" :value="String(u.id)" :label="u.name" />
@@ -442,7 +448,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       </el-form>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+        <el-button type="primary" :loading="saving" native-type="submit" form="key-form">保存</el-button>
       </template>
     </el-dialog>
 

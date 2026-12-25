@@ -15,6 +15,8 @@ import { hasActiveFallbackPolicy } from '../utils/fallback'
 import EmptyState from '../components/EmptyState.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 
 type RiskFilter = 'all' | 'unavailable' | 'degraded' | 'single_point' | 'healthy'
@@ -27,20 +29,14 @@ const RISK_OPTIONS: { value: RiskFilter; label: string }[] = [
   { value: 'healthy', label: '高可用' },
 ]
 
-const loading = ref(true)
 const matrix = ref<ResilienceMatrixView | null>(null)
 const search = ref('')
 const riskFilter = ref<RiskFilter>('all')
 const resettingId = ref<number | null>(null)
 
-async function load() {
-  loading.value = true
-  try {
-    matrix.value = await api<ResilienceMatrixView>('GET', '/ops/matrix')
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, load } = useLoad(async () => {
+  matrix.value = await api<ResilienceMatrixView>('GET', '/ops/matrix')
+}, () => matrix.value != null)
 
 onMounted(() => {
   void load()
@@ -140,6 +136,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
       </div>
 
       <TableSkeleton v-if="loading && !matrix" :cols="5" :rows="5" />
+      <LoadError v-else-if="loadError" what="容灾矩阵" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState
         v-else-if="!filteredRows.length"
         title="没有匹配的模型记录"

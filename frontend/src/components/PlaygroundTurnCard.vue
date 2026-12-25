@@ -12,6 +12,7 @@ import {
 } from '@phosphor-icons/vue'
 import { copyText, fmtInt, fmtMs, fmtShortTime } from '../api'
 import { calcCacheHitRate, fmtPercent } from '../utils/format'
+import { finishNotice } from '../utils/session'
 import { renderMarkdown } from '../utils/markdown'
 import type { PlaygroundTurn } from '../utils/playgroundSse'
 import Money from './Money.vue'
@@ -40,19 +41,29 @@ const renderedMarkdown = computed(() => renderMarkdown(props.turn.assistantConte
 const createdTimeText = computed(() => fmtShortTime(props.turn.createdAt))
 const reasoningLenText = computed(() => fmtInt(props.turn.reasoningContent.length))
 
+/** 回复没有正常结束或内容为空时的说明 */
+const notice = computed(() => {
+  const t = props.turn
+  if (t.status !== 'done') return null
+  const known = finishNotice(t.finishReason)
+  if (known) return known
+  return t.assistantContent || t.reasoningContent || t.finishReason?.includes('tool') ? null : { label: '空回复', text: '模型返回了空内容' }
+})
+
 const statusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   const t = props.turn
   if (t.status === 'streaming') return { kind: 'info', label: '生成中' }
   if (t.status === 'aborted') return { kind: 'warn', label: '已停止' }
   const code = t.response?.status ?? t.error?.status ?? null
-  if (code == null) return { kind: 'err', label: '错误' }
+  if (!code) return { kind: 'err', label: t.error?.errorType === 'network_error' ? '未连上' : '错误' }
+  if (notice.value) return { kind: 'warn', label: `${code} · ${notice.value.label}` }
   return { kind: statusKind(code), label: String(code) }
 })
 
 const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   const t = props.turn
   const u = t.usage
-  if (!u) return { kind: 'neutral', label: t.status === 'streaming' ? '统计中' : '无缓存' }
+  if (!u) return { kind: 'neutral', label: t.status === 'streaming' ? '统计中' : '暂无用量' }
   if (u.cacheReadTokens > 0) {
     const rate = u.cacheHitRate ?? calcCacheHitRate(u.cacheReadTokens, u.totalInputTokens) ?? 0
     return { kind: 'ok', label: `缓存命中 ${fmtPercent(rate, 0, '0%')}` }
@@ -155,6 +166,8 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
         <span v-if="turn.status === 'streaming'" class="stream-cursor" aria-hidden="true" />
       </div>
 
+      <p v-if="notice" class="finish-notice"><PhWarning :size="14" />{{ notice.text }}</p>
+
       <!-- 内联错误面板 -->
       <div v-if="turn.status === 'error' && turn.error" class="error-panel" @click.stop>
         <div class="err-head">
@@ -167,7 +180,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
           <el-button size="small" type="primary" :disabled="streaming" @click="emit('regenerate')">
             <PhArrowClockwise :size="13" />重试本轮
           </el-button>
-          <el-button size="small" @click="emit('goChannels')">前往渠道检查配置</el-button>
+          <el-button v-if="turn.error.errorType !== 'network_error'" size="small" @click="emit('goChannels')">前往渠道检查配置</el-button>
           <el-button v-if="turn.traceStored && turn.traceId" size="small" @click="emit('goTrace', turn.traceId)">
             <PhArrowSquareOut :size="13" />查看 Trace
           </el-button>
@@ -223,6 +236,14 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 </template>
 
 <style scoped>
+.finish-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--warn-text);
+}
 /* 轮次消息组：独立布局/样式隔离；仅首次挂载做 140ms 纯 opacity 淡入（零布局/高度动画） */
 .turn-group {
   display: flex;

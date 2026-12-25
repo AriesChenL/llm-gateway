@@ -27,6 +27,7 @@ import {
   PRESET_REFUSAL_KEYWORDS,
   validateFallbackPolicyDraft,
 } from '../utils/fallback'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import SegmentedControl from './SegmentedControl.vue'
 
 interface EditableStep {
@@ -142,8 +143,15 @@ watch(
   { immediate: true },
 )
 
-function onPickTargetModel(name: string) {
+const { mark, canLeave, beforeClose } = useUnsavedGuard(
+  () => props.modelValue,
+  () => [enabled.value, sanitizeOnFallback.value, defaultTriggers.value, steps.value],
+)
+
+async function onPickTargetModel(name: string) {
+  if (!(await canLeave())) return
   loadForModel(name)
+  mark()
 }
 
 function deploymentsOf(modelName: string) {
@@ -276,8 +284,9 @@ async function save() {
 async function clearPolicy() {
   if (!selectedModelName.value) return
   await confirmDanger(
-    `确认清空「${selectedModelName.value}」的自定义降级路径？`,
+    `清空「${selectedModelName.value}」的自定义降级路径？`,
     '清空后该模型将恢复默认的同模型多渠道重试（及旧版跨模型降级链）。',
+    '清空路径',
   )
   saving.value = true
   try {
@@ -298,6 +307,7 @@ async function clearPolicy() {
   <el-dialog
     append-to-body
     v-model="visible"
+    :before-close="beforeClose"
     :title="lockedModel ? `编排降级路径 · ${selectedModelName}` : '配置自定义降级路径'"
     width="min(780px, calc(100vw - 32px))"
     class="fallback-dialog"

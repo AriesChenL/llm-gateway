@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import type { FormInstance, FormRules } from 'element-plus'
 import { PhCopy, PhInfo, PhPlus, PhShieldWarning, PhTerminalWindow } from '@phosphor-icons/vue'
 import {
   api,
@@ -10,11 +11,16 @@ import {
   type AdminTokenUpsert,
   type AdminTokenView,
   type CreatedAdminToken,
+  ADMIN_SCOPE_LABEL,
 } from '../api'
 import { confirmDanger, toast } from '../notify'
 import CodeBlock from '../components/CodeBlock.vue'
 import EmptyState from '../components/EmptyState.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import SegmentedControl from '../components/SegmentedControl.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 
 interface ScopeOption {
@@ -30,14 +36,6 @@ const SCOPE_OPTIONS: readonly ScopeOption[] = [
   { code: 'admin', label: '全权限 (admin)', desc: '完整管理权限，含配置导入、Trace 清理以及管理令牌自身的签发与吊销' },
 ]
 
-const SCOPE_LABEL: Record<AdminScope, string> = {
-  read: '只读',
-  keys: '密钥管理',
-  routing: '路由运维',
-  admin: '全权限',
-}
-
-const loading = ref(true)
 const rows = ref<AdminTokenView[]>([])
 const dialogOpen = ref(false)
 const editingId = ref<number | null>(null)
@@ -49,13 +47,42 @@ const form = ref<{
   name: string
   scopes: AdminScope[]
   enabled: boolean
-  expiresAt: string | null
 }>({
   name: '',
-  scopes: ['read', 'keys'],
+  scopes: ['read'],
   enabled: true,
-  expiresAt: null,
 })
+/** 有效期选项：天数，0 为永不过期，'keep' 为编辑时保持原来的时间 */
+const expiry = ref<number | 'keep'>(90)
+const EXPIRY_OPTIONS = [
+  { value: 7, label: '7 天' },
+  { value: 30, label: '30 天' },
+  { value: 90, label: '90 天' },
+  { value: 0, label: '永不过期' },
+]
+const expiryOptions = computed(() =>
+  editingId.value != null && originalExpiresAt.value ? [{ value: 'keep', label: '保持不变' }, ...EXPIRY_OPTIONS] : EXPIRY_OPTIONS)
+const originalExpiresAt = ref<string | null>(null)
+const expiresAt = computed(() => {
+  if (expiry.value === 'keep') return originalExpiresAt.value
+  return expiry.value ? new Date(Date.now() + expiry.value * 86_400_000).toISOString() : null
+})
+const formRef = ref<FormInstance>()
+const rules: FormRules = {
+  name: [{ required: true, message: '请填写令牌名称', trigger: 'blur' }],
+  scopes: [{ required: true, type: 'array', min: 1, message: '至少选择一项权限', trigger: 'change' }],
+}
+const { beforeClose } = useUnsavedGuard(() => dialogOpen.value, () => [form.value.name, form.value.scopes, expiry.value])
+
+/** 上级权限已经包含的下级权限：显示为已勾选、不能单独取消 */
+const isImplied = (code: AdminScope) =>
+  (code !== 'admin' && form.value.scopes.includes('admin'))
+  || (code === 'read' && form.value.scopes.some((s) => s === 'keys' || s === 'routing'))
+
+function toggleScope(code: AdminScope, on: boolean) {
+  form.value.scopes = on ? [...form.value.scopes, code] : form.value.scopes.filter((s) => s !== code)
+  formRef.value?.validateField('scopes').catch(() => {})
+}
 
 const gatewayOrigin = computed(() =>
   typeof location !== 'undefined' && location.origin ? location.origin : 'http://localhost:8080',
@@ -84,14 +111,9 @@ llmgw sessions replay react-sess-20261217-01
 llmgw channels health
 llmgw matrix`)
 
-async function load() {
-  loading.value = true
-  try {
-    rows.value = await api<AdminTokenView[]>('GET', '/tokens')
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, load } = useLoad(async () => {
+  rows.value = await api<AdminTokenView[]>('GET', '/tokens')
+}, () => rows.value.length > 0)
 
 onMounted(() => {
   void load()
@@ -99,8 +121,11 @@ onMounted(() => {
 
 function openCreate() {
   editingId.value = null
-  form.value = { name: '', scopes: ['read', 'keys'], enabled: true, expiresAt: null }
+  form.value = { name: '', scopes: ['read'], enabled: true }
+  originalExpiresAt.value = null
+  expiry.value = 90
   dialogOpen.value = true
+  formRef.value?.clearValidate()
 }
 
 function openEdit(row: AdminTokenView) {
@@ -109,17 +134,11 @@ function openEdit(row: AdminTokenView) {
     name: row.name,
     scopes: [...row.scopes],
     enabled: row.enabled,
-    expiresAt: row.expiresAt,
   }
+  originalExpiresAt.value = row.expiresAt
+  expiry.value = row.expiresAt ? 'keep' : 0
   dialogOpen.value = true
-}
-
-function setExpiryDays(days: number | null) {
-  if (days == null) {
-    form.value.expiresAt = null
-    return
-  }
-  form.value.expiresAt = new Date(Date.now() + days * 86_400_000).toISOString()
+  formRef.value?.clearValidate()
 }
 
 function isExpired(row: AdminTokenView): boolean {
@@ -127,20 +146,13 @@ function isExpired(row: AdminTokenView): boolean {
 }
 
 async function save() {
+  if (!(await formRef.value?.validate().catch(() => false))) return
   const name = form.value.name.trim()
-  if (!name) {
-    toast.error('请填写令牌名称（如 ops-agent / key-provisioner）')
-    return
-  }
-  if (!form.value.scopes.length) {
-    toast.error('请至少选择一个权限范围')
-    return
-  }
   const payload: AdminTokenUpsert = {
     name,
     scopes: [...form.value.scopes],
     enabled: form.value.enabled,
-    expiresAt: form.value.expiresAt || null,
+    expiresAt: expiresAt.value,
   }
   saving.value = true
   try {
@@ -178,8 +190,9 @@ async function toggleEnabled(row: AdminTokenView, nextEnabled: boolean) {
 
 async function remove(row: AdminTokenView) {
   await confirmDanger(
-    `确认吊销并删除令牌「${row.name}」？`,
+    `吊销令牌「${row.name}」？`,
     '删除后使用该令牌的 Agent / CLI 将立即收到 401，无法恢复。',
+    '吊销',
   )
   await api('DELETE', `/tokens/${row.id}`)
   toast.success(`令牌「${row.name}」已吊销`)
@@ -211,6 +224,7 @@ async function remove(row: AdminTokenView) {
       </div>
 
       <TableSkeleton v-if="loading && !rows.length" :cols="6" :rows="3" />
+      <LoadError v-else-if="loadError" what="令牌" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState
         v-else-if="!rows.length"
         title="还没有签发 Agent 管理令牌"
@@ -220,6 +234,12 @@ async function remove(row: AdminTokenView) {
       </EmptyState>
 
       <el-table v-else :data="rows" border :fit="true">
+        <el-table-column label="启用" width="76">
+          <template #default="{ row }: { row: AdminTokenView }">
+            <el-switch :model-value="row.enabled" :loading="togglingId === row.id" size="small"
+              :aria-label="`启用 ${row.name}`" @change="toggleEnabled(row, Boolean($event))" />
+          </template>
+        </el-table-column>
         <el-table-column label="名称 / 前缀" min-width="210">
           <template #default="{ row }: { row: AdminTokenView }">
             <div class="name-cell">
@@ -233,7 +253,7 @@ async function remove(row: AdminTokenView) {
           <template #default="{ row }: { row: AdminTokenView }">
             <div class="scope-chips">
               <span v-for="s in row.scopes" :key="s" class="scope-chip" :class="`s-${s}`">
-                {{ SCOPE_LABEL[s] ?? s }}
+                {{ ADMIN_SCOPE_LABEL[s] ?? s }}
               </span>
             </div>
           </template>
@@ -259,15 +279,9 @@ async function remove(row: AdminTokenView) {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="190" align="right" header-align="right" fixed="right">
+        <el-table-column label="操作" width="147" align="right" header-align="right" fixed="right">
           <template #default="{ row }: { row: AdminTokenView }">
             <div class="table-ops">
-              <el-switch
-                :model-value="row.enabled"
-                :loading="togglingId === row.id"
-                size="small"
-                @change="toggleEnabled(row, Boolean($event))"
-              />
               <button type="button" class="op-btn" @click="openEdit(row)">编辑</button>
               <button type="button" class="op-btn danger" @click="remove(row)">吊销</button>
             </div>
@@ -291,40 +305,38 @@ async function remove(row: AdminTokenView) {
     <el-dialog
       append-to-body
       v-model="dialogOpen"
+      :before-close="beforeClose"
       :title="editingId == null ? '签发 Agent 管理令牌' : '编辑 Agent 管理令牌'"
       width="560px"
     >
-      <el-form label-width="88px" @submit.prevent>
-        <el-form-item label="令牌名称">
-          <el-input v-model="form.name" placeholder="例如 key-provisioner-agent / sre-readonly" maxlength="64" />
+      <el-form id="token-form" ref="formRef" :model="form" :rules="rules" label-width="88px" @submit.prevent="save">
+        <el-form-item label="令牌名称" prop="name">
+          <el-input v-model="form.name" placeholder="比如 sre-readonly" maxlength="64" />
         </el-form-item>
 
-        <el-form-item label="权限范围">
-          <el-checkbox-group v-model="form.scopes" class="scope-group">
+        <el-form-item label="权限范围" prop="scopes">
+          <div class="scope-group" role="group" aria-label="权限范围">
             <div v-for="opt in SCOPE_OPTIONS" :key="opt.code" class="scope-opt">
-              <el-checkbox :value="opt.code">{{ opt.label }}</el-checkbox>
+              <el-checkbox
+                :model-value="form.scopes.includes(opt.code) || isImplied(opt.code)"
+                :disabled="isImplied(opt.code)"
+                @change="toggleScope(opt.code, Boolean($event))"
+              >{{ opt.label }}</el-checkbox>
               <p class="scope-desc">{{ opt.desc }}</p>
             </div>
-          </el-checkbox-group>
+          </div>
         </el-form-item>
 
         <el-form-item label="有效期">
-          <div class="expiry-row">
-            <el-button size="small" @click="setExpiryDays(7)">7 天</el-button>
-            <el-button size="small" @click="setExpiryDays(30)">30 天</el-button>
-            <el-button size="small" @click="setExpiryDays(90)">90 天</el-button>
-            <el-button size="small" @click="setExpiryDays(null)">永不过期</el-button>
-          </div>
-          <div class="form-hint num">
-            {{ form.expiresAt ? `将于 ${fmtShortTime(form.expiresAt)} 自动失效` : '永不过期（可随时手动停用或吊销）' }}
-          </div>
+          <SegmentedControl v-model="expiry" :options="expiryOptions" size="sm" aria-label="有效期" />
+          <div class="form-hint num">{{ expiresAt ? `${fmtShortTime(expiresAt)} 自动失效` : '一直有效，直到手动停用或吊销' }}</div>
         </el-form-item>
       </el-form>
 
       <template #footer>
         <el-button @click="dialogOpen = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">
-          {{ editingId == null ? '立即签发' : '保存修改' }}
+        <el-button type="primary" :loading="saving" native-type="submit" form="token-form">
+          {{ editingId == null ? '签发' : '保存' }}
         </el-button>
       </template>
     </el-dialog>
@@ -347,7 +359,7 @@ async function remove(row: AdminTokenView) {
 
         <div class="token-reveal">
           <code class="mono">{{ createdToken.token }}</code>
-          <el-button size="small" type="primary" @click="copyText(createdToken.token, '已复制管理令牌')">
+          <el-button type="primary" @click="copyText(createdToken.token, '已复制管理令牌')">
             <PhCopy :size="13" />复制令牌
           </el-button>
         </div>
@@ -359,7 +371,7 @@ async function remove(row: AdminTokenView) {
       </div>
 
       <template #footer>
-        <el-button type="primary" @click="createdToken = null">我已保存</el-button>
+        <el-button @click="createdToken = null">我已保存</el-button>
       </template>
     </el-dialog>
   </div>

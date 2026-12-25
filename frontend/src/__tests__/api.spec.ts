@@ -13,6 +13,7 @@ import {
   api,
   playgroundChat,
   playgroundChatStream,
+  reportError,
   setUnauthorizedHandler,
   type PlaygroundChatRequest,
 } from '../api'
@@ -67,6 +68,27 @@ describe('api client & playground streaming', () => {
     )
   })
 
+  it('turns network, proxy and permission failures into readable errors', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(api('GET', '/channels')).rejects.toThrow('连不上网关')
+    fetchMock.mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 }))
+    await expect(api('GET', '/channels')).rejects.toThrow('网关暂时不可用（502）')
+    fetchMock.mockResolvedValueOnce(new Response(
+      JSON.stringify({ error: 'insufficient_scope', message: 'token lacks required scope: keys' }), { status: 403 }))
+    await expect(api('POST', '/users', {})).rejects.toThrow('需要「密钥管理」')
+  })
+
+  it('shows save failures once and leaves read failures to the page', async () => {
+    vi.mocked(toast.error).mockClear()
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ error: 'boom' }), { status: 500 }))
+    await api('GET', '/channels').catch(() => {})
+    expect(toast.error).not.toHaveBeenCalled()
+    const err = await api('PUT', '/models', {}).catch((e) => e)
+    reportError(err)
+    expect(toast.error).toHaveBeenCalledTimes(1)
+  })
+
   it('clears admin token and triggers unauthorized handler on 401', async () => {
     const onUnauthorized = vi.fn()
     setUnauthorizedHandler(onUnauthorized)
@@ -74,7 +96,7 @@ describe('api client & playground streaming', () => {
       new Response(JSON.stringify({ error: 'invalid admin token' }), { status: 401 }),
     )
 
-    await expect(api('GET', '/models')).rejects.toThrow('管理员 token 无效')
+    await expect(api('GET', '/models')).rejects.toThrow('登录已失效，请重新登录')
     expect(adminToken.get()).toBe('')
     expect(onUnauthorized).toHaveBeenCalledTimes(1)
     expect(toast.error).toHaveBeenCalled()

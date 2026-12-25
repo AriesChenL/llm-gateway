@@ -8,9 +8,20 @@ import {
   fmtMs,
   fmtPercent,
   fmtUsd,
+  parseUsdAmount,
 } from '../format'
 
 describe('format utilities', () => {
+  it('parses hand-typed dollar amounts', () => {
+    expect(parseUsdAmount(' $10,000 ')).toEqual({ value: 10000, error: '' })
+    expect(parseUsdAmount('-20.5').value).toBe(-20.5)
+    expect(parseUsdAmount('')).toEqual({ value: null, error: '' })
+    // 0.004 会被显示成 $0.00，必须拦下
+    expect(parseUsdAmount('0.004').error).toContain('两位小数')
+    expect(parseUsdAmount('0').error).toContain('不能为 0')
+    expect(parseUsdAmount('abc').error).toContain('请输入数字')
+  })
+
   it('calculates total input tokens and cache hit rate consistently', () => {
     expect(calcTotalInputTokens(100, 300, 100)).toBe(500)
     expect(calcTotalInputTokens(null, undefined, 0)).toBe(0)

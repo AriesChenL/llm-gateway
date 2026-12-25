@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
 import { BarChart, LineChart } from 'echarts/charts'
@@ -33,12 +33,28 @@ const props = defineProps<{
   /** 一条虚线基准线（比如缓存命中率 75%） */
   baseline?: number
   empty?: boolean
+  loading?: boolean
 }>()
 
-const emit = defineEmits<{ select: [seriesName: string, index: number] }>()
+/** seriesName 为空表示点的是整个时间段，而不是某一段柱子 */
+const emit = defineEmits<{ select: [seriesName: string | null, index: number] }>()
 
-// 柔和现代色板：翡翠绿、柔靛蓝、暖琥珀、天青、柔粉、青碧
-const LIGHT = ['#22C55E', '#6366F1', '#F59E0B', '#0EA5E9', '#EC4899', '#14B8A6']
+const titleId = useId()
+const chartRef = ref<InstanceType<typeof VChart>>()
+const asTable = ref(false)
+const fmtValue = (v: number | null) => (v == null ? '-' : props.valueFormat ? props.valueFormat(v) : v.toLocaleString('en-US'))
+
+/** 给读屏软件的一句话概括 */
+const description = computed(() => {
+  const parts = props.series.map((s) => {
+    const max = s.data.reduce<number>((m, v, i) => ((v ?? -Infinity) > (s.data[m] ?? -Infinity) ? i : m), 0)
+    return `${s.name}最高 ${fmtValue(s.data[max])}，在 ${props.categories[max]}`
+  })
+  return `${props.title}：${parts.join('；')}`
+})
+
+// 浅色一组与白底的对比度都不低于 3:1
+const LIGHT = ['#15924A', '#6366F1', '#C2710C', '#0284C7', '#DB2777', '#0D9488']
 const DARK = ['#34D399', '#818CF8', '#FBBF24', '#38BDF8', '#F472B6', '#2DD4BF']
 
 const palette = computed(() => (isDark.value ? DARK : LIGHT))
@@ -81,7 +97,7 @@ const option = computed(() => {
             + `<span style="font-family:'Geist Mono Variable',monospace;font-weight:500">${fmt(i.value as number)}</span></div>`).join('')
         return `<div style="font-family:'Geist Mono Variable',monospace;font-size:12px;color:${ink3};margin-bottom:4px">${escapeHtml(items[0]?.axisValue ?? '')}</div>`
           + (rows || `<div style="color:${ink3}">没有数据</div>`)
-          + `<div style="margin-top:6px;color:${palette.value[0]};font-size:12px;font-weight:500">点击查看 Trace →</div>`
+          + (rows ? `<div style="margin-top:6px;color:${ink3};font-size:12px">点击查看 Trace</div>` : '')
       },
     },
     xAxis: {
@@ -105,8 +121,8 @@ const option = computed(() => {
           cursor: 'pointer',
           itemStyle: {
             borderColor: gap,
-            borderWidth: 1.5,
-            borderRadius: isTop ? [6, 6, 0, 0] : [2, 2, 2, 2],
+            borderWidth: 0.5,
+            borderRadius: isTop ? [4, 4, 0, 0] : 0,
           },
           emphasis: { focus: 'series' },
         }
@@ -135,24 +151,55 @@ const option = computed(() => {
   }
 })
 
-function onClick(p: { seriesName?: string; dataIndex?: number }) {
-  if (p.seriesName != null && p.dataIndex != null) emit('select', p.seriesName, p.dataIndex)
+const hasData = (index: number) => props.series.some((s) => s.data[index])
+
+/** 点中某一段柱子：带上这一段的名称 */
+function onSeriesClick(p: { componentSubType?: string; seriesName?: string; dataIndex?: number }) {
+  if (p.componentSubType === 'bar' && p.seriesName != null && p.dataIndex != null) emit('select', p.seriesName, p.dataIndex)
+}
+
+/** 点在图上其他位置：按横坐标找到对应的时间段，不用对准线上的小圆点 */
+function onCanvasClick(e: { target?: unknown; offsetX: number; offsetY: number }) {
+  const chart = chartRef.value
+  if (!chart || (e.target && props.series.some((s) => s.type === 'bar'))) return
+  const point: [number, number] = [e.offsetX, e.offsetY]
+  if (!chart.containPixel('grid', point)) return
+  const index = chart.convertFromPixel({ gridIndex: 0 }, point)[0]
+  if (hasData(index)) emit('select', null, index)
 }
 </script>
 
 <template>
-  <section class="chart-panel surface-card">
+  <section class="chart-panel surface-card" :aria-labelledby="titleId">
     <header>
-      <h3 class="section-title">{{ title }}</h3>
+      <h3 :id="titleId" class="section-title">{{ title }}</h3>
       <span v-if="hint" class="hint">{{ hint }}</span>
+      <button v-if="!empty && !loading" type="button" class="view-toggle" :aria-pressed="asTable" @click="asTable = !asTable">
+        {{ asTable ? '看图表' : '看表格' }}
+      </button>
     </header>
-    <ul v-if="series.length > 1 && !empty" class="legend">
+    <ul v-if="series.length > 1 && !empty && !asTable" class="legend">
       <li v-for="(s, i) in series" :key="s.name">
         <i :class="{ hollow: s.hollow }" :style="{ '--c': palette[i % palette.length] }" />{{ s.name }}
       </li>
     </ul>
-    <div v-if="empty" class="empty">这段时间没有数据</div>
-    <VChart v-else class="chart" :option="option" autoresize @click="onClick" />
+    <div v-if="loading && !series.some((s) => s.data.some((v) => v))" class="empty"><el-skeleton :rows="4" animated /></div>
+    <div v-else-if="empty" class="empty">这段时间没有数据</div>
+    <div v-else-if="asTable" class="data-table" tabindex="0" role="region" :aria-label="`${title}数据`">
+      <table>
+        <thead><tr><th scope="col">时间</th><th v-for="s in series" :key="s.name" scope="col">{{ s.name }}</th></tr></thead>
+        <tbody>
+          <tr v-for="(c, i) in categories" :key="i">
+            <th scope="row">
+              <button v-if="hasData(i)" type="button" :aria-label="`查看 ${c} 的 Trace`" @click="emit('select', null, i)">{{ c }}</button>
+              <template v-else>{{ c }}</template>
+            </th>
+            <td v-for="s in series" :key="s.name" class="num">{{ fmtValue(s.data[i]) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <VChart v-else ref="chartRef" class="chart" role="img" :aria-label="description" :option="option" autoresize @click="onSeriesClick" @zr:click="onCanvasClick" />
   </section>
 </template>
 
@@ -167,7 +214,6 @@ function onClick(p: { seriesName?: string; dataIndex?: number }) {
 header {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: 8px;
 }
 
@@ -175,6 +221,68 @@ header {
   font-size: 12px;
   font-weight: 400;
   color: var(--text-tertiary);
+}
+
+.view-toggle {
+  margin-left: auto;
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.view-toggle:hover {
+  background: var(--surface-row-hover);
+  color: var(--text-primary);
+}
+
+.data-table {
+  height: 236px;
+  margin-top: 8px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.data-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.data-table th,
+.data-table td {
+  padding: 6px 10px;
+  text-align: right;
+  white-space: nowrap;
+  font-weight: 400;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.data-table th:first-child {
+  text-align: left;
+}
+
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.data-table button {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 .legend {
@@ -228,6 +336,7 @@ header {
 
 @media (min-width: 1800px) {
   .chart,
+  .data-table,
   .empty {
     height: 276px;
   }

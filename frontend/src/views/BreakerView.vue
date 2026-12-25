@@ -6,12 +6,15 @@ import { PhPlus, PhInfo, PhArrowCounterClockwise, PhFloppyDisk } from '@phosphor
 import { api, fmtInt } from '../api'
 import { QUOTA_RULE_VENDOR_SUMMARY } from '../constants/protocols'
 import { fmtDurationHuman } from '../utils/format'
-import { toast, confirmDanger } from '../notify'
+import { toast, confirmAction, confirmDanger } from '../notify'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import { useSlidingIndicator } from '../composables/useSlidingIndicator'
 import DurationInput from '../components/DurationInput.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useLeaveGuard, useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
@@ -42,7 +45,6 @@ const route = useRoute()
 const router = useRouter()
 const activeTab = ref<'all' | 'base' | 'rules'>('all')
 const breakerTabsRef = ref<HTMLElement | null>(null)
-const loading = ref(true)
 const saving = ref(false)
 const usingDefaults = ref(true)
 const saved = ref<Settings>()
@@ -64,6 +66,7 @@ const {
 watch(() => rules.value.length, () => { nextTick(updateTabBar) })
 
 const dirty = computed(() => JSON.stringify(form.value) !== JSON.stringify(saved.value))
+useLeaveGuard(() => dirty.value)
 const minCallsTooMany = computed(() => !!form.value && form.value.minimumCalls > form.value.windowSize)
 const slowMinCallsTooMany = computed(() =>
   !!form.value?.slowRouting && form.value.slowRouting.minimumCalls > form.value.slowRouting.windowSize)
@@ -75,19 +78,14 @@ function applyView(v: { settings: Settings; usingDefaults: boolean }) {
   usingDefaults.value = v.usingDefaults
 }
 
-async function load() {
-  loading.value = true
-  try {
-    const [view, list] = await Promise.all([
-      api<{ settings: Settings; usingDefaults: boolean }>('GET', '/breaker/settings'),
-      api<Rule[]>('GET', '/breaker/rules'),
-    ])
-    applyView(view)
-    rules.value = list
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, load } = useLoad(async () => {
+  const [view, list] = await Promise.all([
+    api<{ settings: Settings; usingDefaults: boolean }>('GET', '/breaker/settings'),
+    api<Rule[]>('GET', '/breaker/rules'),
+  ])
+  applyView(view)
+  rules.value = list
+}, () => form.value != null)
 
 onMounted(async () => {
   await load()
@@ -109,7 +107,7 @@ async function save() {
 }
 
 async function restoreDefaults() {
-  await confirmDanger('恢复默认熔断配置？', '错误率阈值和三条内置规则会回到部署配置文件里的值；自定义规则不受影响。', '恢复默认')
+  await confirmAction('恢复默认熔断配置？', '错误率阈值和三条内置规则会回到部署配置文件里的值；自定义规则不受影响。', '恢复默认')
   applyView(await api('DELETE', '/breaker/settings'))
   toast.success('已恢复默认配置')
 }
@@ -121,6 +119,7 @@ const ruleSaving = ref(false)
 const editingId = ref<number | null>(null)
 const ruleFormRef = ref<FormInstance>()
 const ruleForm = ref(blankRule())
+const { beforeClose } = useUnsavedGuard(() => dialog.value, () => ruleForm.value)
 
 function blankRule() {
   return { name: '', statusCodes: [] as number[], keyword: '', openSeconds: 300, enabled: true }
@@ -177,7 +176,7 @@ async function toggleRule(r: Rule, enabled: boolean) {
 }
 
 async function removeRule(r: Rule) {
-  await confirmDanger(`确认删除规则「${r.name}」？`, '删除后立即不再按这条规则熔断；已经因为它熔断的渠道会熔断到原定时间。')
+  await confirmDanger(`删除规则「${r.name}」？`, '删除后立即不再按这条规则熔断；已经因为它熔断的渠道会熔断到原定时间。', '删除')
   await api('DELETE', `/breaker/rules/${r.id}`)
   toast.success(`规则「${r.name}」已删除`)
   rules.value = await api<Rule[]>('GET', '/breaker/rules')
@@ -222,6 +221,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
     </div>
 
     <TableSkeleton v-if="loading && !form" :cols="3" :rows="5" />
+    <LoadError v-else-if="loadError" what="熔断策略" :message="loadError" :loading="loading" @retry="load" />
     <Transition v-else-if="form" name="tab-panel" mode="out-in">
       <div :key="activeTab" class="breaker-tab-pane">
         <section v-if="activeTab === 'all' || activeTab === 'base'" class="panel">
@@ -347,8 +347,8 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
       </div>
     </Transition>
 
-    <el-dialog append-to-body v-model="dialog" :title="editingId == null ? '添加熔断规则' : '编辑熔断规则'" width="500px">
-      <el-form ref="ruleFormRef" :model="ruleForm" :rules="ruleRules" label-width="88px" @submit.prevent>
+    <el-dialog append-to-body v-model="dialog" :before-close="beforeClose" :title="editingId == null ? '添加熔断规则' : '编辑熔断规则'" width="500px">
+      <el-form id="rule-form" ref="ruleFormRef" :model="ruleForm" :rules="ruleRules" label-width="88px" @submit.prevent="saveRule">
         <el-form-item label="规则名称" prop="name">
           <el-input v-model="ruleForm.name" maxlength="100" placeholder="比如 上游过载" />
         </el-form-item>
@@ -372,7 +372,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
       </el-form>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="ruleSaving" @click="saveRule">保存规则</el-button>
+        <el-button type="primary" :loading="ruleSaving" native-type="submit" form="rule-form">保存规则</el-button>
       </template>
     </el-dialog>
   </div>
