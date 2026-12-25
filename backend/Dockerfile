@@ -3,7 +3,8 @@
 ARG MAVEN_IMAGE=maven:3.9.11-eclipse-temurin-25
 ARG JRE_IMAGE=eclipse-temurin:25-jre-noble
 
-FROM ${MAVEN_IMAGE} AS build
+# 产物与 CPU 架构无关，始终用本机架构编译，跨架构发布时不必模拟执行
+FROM --platform=$BUILDPLATFORM ${MAVEN_IMAGE} AS build
 WORKDIR /workspace
 
 # 先拷贝 pom.xml 利用层缓存下载依赖

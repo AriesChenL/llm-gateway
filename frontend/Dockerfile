@@ -3,7 +3,8 @@
 ARG NODE_IMAGE=node:24-alpine
 ARG NGINX_IMAGE=nginx:1.27-alpine
 
-FROM ${NODE_IMAGE} AS build
+# 产物与 CPU 架构无关，始终用本机架构编译，跨架构发布时不必模拟执行
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 WORKDIR /workspace
 
 COPY package.json package-lock.json ./
