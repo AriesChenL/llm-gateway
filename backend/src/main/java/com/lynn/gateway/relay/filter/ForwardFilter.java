@@ -374,8 +374,6 @@ public class ForwardFilter implements RelayFilter {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException(e);
-        } catch (RuntimeException e) {
-            throw e;
         }
     }
 

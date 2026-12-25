@@ -93,7 +93,6 @@ public class RelayContext {
     public String clientApp() { return clientApp; }
     public String sessionId() { return sessionId; }
     public Map<String, String> customHeaders() { return customHeaders; }
-    public String responsePreview() { return responsePreview; }
 
     /** 延迟采集 Trace 前缀指纹与脱敏快照，把哈希与 JSON 脱敏移出转发关键路径。 */
     public void deferPrefixSnapshot(Supplier<TracePrefixSnapshot> supplier) {
@@ -176,10 +175,6 @@ public class RelayContext {
     }
 
     public void attempted(Attempt attempt) { attempts.add(attempt); }
-
-    public void channelPriceMultiplier(BigDecimal multiplier) {
-        this.channelPriceMultiplier = multiplier == null ? BigDecimal.ONE : multiplier;
-    }
 
     /** 记录最终把响应返回给调用方的渠道及该渠道的计费倍率。 */
     public void servedBy(long channelId, String upstreamModel, int statusCode, BigDecimal priceMultiplier) {

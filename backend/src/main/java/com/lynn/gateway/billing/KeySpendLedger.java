@@ -24,11 +24,7 @@ public class KeySpendLedger {
         jdbc.batchUpdate("""
                 insert into api_key_daily_costs (api_key_id, day, cost) values (?, ?, ?)
                 on conflict (api_key_id, day) do update set cost = api_key_daily_costs.cost + excluded.cost""",
-                costs, costs.size(), (ps, e) -> {
-                    ps.setLong(1, e.getKey().apiKeyId());
-                    ps.setDate(2, Date.valueOf(e.getKey().day()));
-                    ps.setBigDecimal(3, e.getValue());
-                });
+                costs.stream().map(e -> new Object[]{e.getKey().apiKeyId(), e.getKey().day(), e.getValue()}).toList());
     }
 
     /** {@code from} 为 null 表示累计全部历史。 */

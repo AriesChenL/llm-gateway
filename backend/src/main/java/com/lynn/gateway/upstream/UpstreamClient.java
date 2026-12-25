@@ -8,7 +8,6 @@ import com.lynn.gateway.protocol.ProtocolAdapter;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -31,7 +30,6 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
-import okhttp3.ResponseBody;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -115,13 +113,8 @@ public class UpstreamClient {
 
         ExecutedCall executed = execute(channel, reqBuilder.build(), headerTimeout, socketReadTimeout);
         Response res = executed.response();
-        ResponseBody resBody = res.body();
-        if (resBody == null) {
-            res.close();
-            return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), InputStream.nullInputStream());
-        }
         return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()),
-                new IdleTimeoutInputStream(resBody.byteStream(), properties.idleTimeout(), watchdogs, executed.call()::cancel));
+                new IdleTimeoutInputStream(res.body().byteStream(), properties.idleTimeout(), watchdogs, executed.call()::cancel));
     }
 
     /** 不带请求体的 GET，比如拉取上游模型列表；响应体一次读完，不需要空闲超时。 */
@@ -135,12 +128,7 @@ public class UpstreamClient {
 
         Duration timeout = properties.streamResponseTimeout();
         Response res = execute(channel, reqBuilder.build(), timeout, timeout).response();
-        ResponseBody resBody = res.body();
-        if (resBody == null) {
-            res.close();
-            return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), InputStream.nullInputStream());
-        }
-        return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), resBody.byteStream());
+        return new UpstreamResponse(res.code(), toHttpHeaders(res.headers().toMultimap()), res.body().byteStream());
     }
 
     private record ExecutedCall(Call call, Response response) {}

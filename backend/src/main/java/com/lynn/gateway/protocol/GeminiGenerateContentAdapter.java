@@ -42,7 +42,7 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String MODELS_PREFIX = "models/";
     /** 3 之前的模型：不校验思考签名，也不认 thinkingLevel。 */
-    private static final Pattern LEGACY_MODEL = Pattern.compile("gemini-[12](\\.|-)");
+    private static final Pattern LEGACY_MODEL = Pattern.compile("gemini-[12][.-]");
     /** 历史里的调用来自其他模型、没有签名时，官方允许的占位值。 */
     private static final String PLACEHOLDER_SIGNATURE = "skip_thought_signature_validator";
 

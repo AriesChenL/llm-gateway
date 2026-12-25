@@ -59,8 +59,4 @@ public class TraceHeaderSettingsEntity {
                 extraHeaders == null ? List.of() : List.copyOf(extraHeaders),
                 sessionAffinityEnabled);
     }
-
-    public OffsetDateTime getUpdatedAt() {
-        return updatedAt;
-    }
 }

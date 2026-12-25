@@ -2,9 +2,6 @@ package com.lynn.gateway.observability;
 
 import com.lynn.gateway.protocol.Protocol;
 import com.lynn.gateway.protocol.ProtocolAdapter;
-import com.lynn.gateway.protocol.ir.CanonicalMessage;
-import com.lynn.gateway.protocol.ir.CanonicalRequest;
-import com.lynn.gateway.protocol.ir.ContentPart;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -13,8 +10,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -35,7 +30,6 @@ import tools.jackson.databind.node.ObjectNode;
 @Component
 @EnableConfigurationProperties(TraceProperties.class)
 public class TraceDiagnostics {
-    private static final Logger log = LoggerFactory.getLogger(TraceDiagnostics.class);
     private static final int HASH_HEX_LENGTH = 12;
     private static final int BASE64_DATA_REDACT_MIN_LEN = 64;
     private static final int INLINE_MEDIA_REDACT_MIN_LEN = 128;
