@@ -30,7 +30,6 @@ import {
   isMultiProtocolTemplate,
   isNamedChannelTemplate,
   isProtocolAllowedInTemplate,
-  isProtocolOptionDisabled,
   isSingleProtocolTemplate,
   isTemplateDefaultBaseUrl,
   resolveEndpointPreview,
@@ -115,16 +114,15 @@ const activeTemplate = computed<ChannelTemplate>(() => getChannelTemplate(select
 
 /** 具名厂商模板均受协议范围约束；仅「自定义」完全自由选择。 */
 const isProtocolRestricted = computed(() => isNamedChannelTemplate(selectedTemplateId.value))
-/** 单协议厂商模板（Gemini / Claude / DeepSeek / GLM）：严格单协议锁定。 */
+/** 单协议厂商模板：严格单协议锁定。 */
 const isSingleProtocolLocked = computed(() => isSingleProtocolTemplate(activeTemplate.value))
-/** 同厂商双协议模板（OpenAI）：仅解锁 Chat Completions 与 Responses API，其余 4 个非 OpenAI 厂商协议锁定。 */
+/** 同厂商双协议模板（OpenAI）：仅解锁 Chat Completions 与 Responses API。 */
 const isMultiProtocolRestricted = computed(() => isMultiProtocolTemplate(activeTemplate.value))
 
 const protocolSegmentedOptions = computed(() =>
-  PROTOCOL_OPTIONS.map((opt) => ({
+  PROTOCOL_OPTIONS.filter((opt) => isProtocolAllowedInTemplate(opt.value, activeTemplate.value)).map((opt) => ({
     value: opt.value,
     label: opt.label,
-    disabled: isProtocolOptionDisabled(opt.value, activeTemplate.value),
     title: opt.endpointPath,
   })),
 )
@@ -818,7 +816,11 @@ async function save() {
 
       <el-form-item label="协议" required>
         <div class="proto-field" :style="{ '--brand': activeTemplate.brandColor }">
+          <el-select v-if="!isProtocolRestricted" :model-value="form.protocol" aria-label="上游协议" @update:model-value="onProtocolChange">
+            <el-option v-for="p in PROTOCOL_OPTIONS" :key="p.value" :value="p.value" :label="p.label" />
+          </el-select>
           <SegmentedControl
+            v-else
             ref="protoSegRef"
             :model-value="form.protocol"
             :options="protocolSegmentedOptions"
@@ -833,7 +835,7 @@ async function save() {
           />
           <div v-if="isMultiProtocolRestricted" class="proto-meta">
             <PhLock :size="12" class="proto-lock-icon" />
-            <span>OpenAI 支持 Chat Completions 与 Responses API 两套标准，其余厂商协议已锁定</span>
+            <span>OpenAI 支持 Chat Completions 与 Responses API 两套标准</span>
             <el-button
               link
               type="primary"

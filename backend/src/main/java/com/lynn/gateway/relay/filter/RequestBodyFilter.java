@@ -51,11 +51,16 @@ public class RequestBodyFilter implements RelayFilter {
         if (model.length() > MAX_MODEL_NAME || model.chars().anyMatch(Character::isISOControl)) {
             throw GatewayException.badRequest("model name is invalid");
         }
-        if (ctx.isEmbedding()) {
-            validateEmbeddingBody(body);
-            ctx.parsed(body, model, false);
-        } else {
-            ctx.parsed(body, model, body.path("stream").asBoolean(false));
+        switch (ctx.operation()) {
+            case CHAT -> ctx.parsed(body, model, body.path("stream").asBoolean(false));
+            case EMBEDDING -> {
+                validateEmbeddingBody(body);
+                ctx.parsed(body, model, false);
+            }
+            case DECISION -> {
+                if (body.path("questions").isEmpty()) throw GatewayException.badRequest("questions must not be empty");
+                ctx.parsed(body, model, false);
+            }
         }
         chain.next(ctx);
     }

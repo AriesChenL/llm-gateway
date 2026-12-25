@@ -32,8 +32,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * OpenAI Chat Completions 线格式公共基类，供 {@link OpenAiChatAdapter}、{@link DeepSeekChatAdapter}
- * 与 {@link GlmChatAdapter} 复用消息编解码、工具调用、流式 SSE 与推理字段（{@code reasoning_content}）适配逻辑。
+ * OpenAI Chat Completions 线格式公共基类，供各家 OpenAI 兼容厂商的适配器复用消息编解码、工具调用、流式 SSE 与推理字段（{@code reasoning_content}）适配逻辑。
  */
 public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
     protected static final JsonMapper JSON = JsonMapper.builder().build();
@@ -93,7 +92,8 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         JsonNode u = node.path("usage");
         if (!u.isObject()) return;
         JsonNode details = u.path("prompt_tokens_details");
-        usage.cacheRead = details.path("cached_tokens").asLong(0);
+        // 智谱、Kimi 的部分响应把缓存命中放在 usage 顶层
+        usage.cacheRead = details.path("cached_tokens").asLong(u.path("cached_tokens").asLong(0));
         usage.cacheWrite = details.path("cache_write_tokens").asLong(0);
         // 简化处理：假设 prompt_tokens 也包含 cache_write_tokens（OpenAI 文档没写明），需要拿真实账单核对
         usage.input = Math.max(0, u.path("prompt_tokens").asLong(0) - usage.cacheRead - usage.cacheWrite);
@@ -375,6 +375,11 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
     /** 历史里的思考过程要不要随 assistant 消息一起发回上游。 */
     protected boolean echoesReasoning(CanonicalRequest request) {
         return false;
+    }
+
+    /** 需要回传思考、但客户端没带回来时填的内容。 */
+    protected String missingReasoning() {
+        return "";
     }
 
     protected String maxTokensField(String model) {
@@ -766,7 +771,7 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         target.put("filename", file.filename() != null ? file.filename() : "file.pdf").put("file_data", file.dataUri());
     }
 
-    private static void encodeAssistantMessage(ArrayNode messagesArr, CanonicalMessage msg, boolean withReasoning) {
+    private void encodeAssistantMessage(ArrayNode messagesArr, CanonicalMessage msg, boolean withReasoning) {
         StringBuilder text = new StringBuilder();
         StringBuilder reasoning = new StringBuilder();
         List<ContentPart.ToolCallPart> toolCalls = new ArrayList<>();
@@ -784,7 +789,7 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         } else {
             am.put("content", text.toString());
         }
-        if (withReasoning) am.put("reasoning_content", reasoning.toString());
+        if (withReasoning) am.put("reasoning_content", reasoning.isEmpty() ? missingReasoning() : reasoning.toString());
         if (!toolCalls.isEmpty()) {
             ArrayNode tcArr = am.putArray("tool_calls");
             for (ContentPart.ToolCallPart tc : toolCalls) {

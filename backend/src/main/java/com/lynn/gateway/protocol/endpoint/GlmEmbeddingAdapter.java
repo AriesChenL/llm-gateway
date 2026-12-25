@@ -1,4 +1,4 @@
-package com.lynn.gateway.protocol.embedding;
+package com.lynn.gateway.protocol.endpoint;
 
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.protocol.Protocol;
@@ -14,8 +14,13 @@ import tools.jackson.databind.node.ObjectNode;
  * 直接请求 {@code POST /embeddings}（不拼多余 {@code /v1}），兼容 {@code embedding-3} / {@code embedding-2} 与 {@code dimensions}。
  */
 @Component
-public class GlmEmbeddingAdapter implements EmbeddingAdapter {
+public class GlmEmbeddingAdapter implements EndpointAdapter {
     private static final Set<Protocol> SUPPORTED = Set.of(Protocol.GLM);
+
+    @Override
+    public RelayOperation operation() {
+        return RelayOperation.EMBEDDING;
+    }
 
     @Override
     public Set<Protocol> supportedProtocols() {
@@ -29,7 +34,7 @@ public class GlmEmbeddingAdapter implements EmbeddingAdapter {
 
     @Override
     public ObjectNode buildRequest(ObjectNode ingressBody, String upstreamModel) {
-        return OpenAiEmbeddingAdapter.copyWithModel(ingressBody, upstreamModel);
+        return EndpointAdapter.copyWithModel(ingressBody, upstreamModel);
     }
 
     @Override

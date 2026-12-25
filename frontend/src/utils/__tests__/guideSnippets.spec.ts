@@ -45,6 +45,13 @@ describe('guideSnippets', () => {
     expect(embPy.code).toContain('client.embeddings.create(')
     const embNode = buildSdkSnippet('node', 'openai_embeddings', embParams)
     expect(embNode.code).toContain('client.embeddings.create({')
+
+    const decision = (lang: 'curl' | 'python' | 'node') =>
+      buildSdkSnippet(lang, 'decisions', { ...embParams, model: 'jev-1.16.0' }).code
+    expect(decision('curl')).toContain('https://gw.example.com/v1/decisions')
+    // TypeSafe SDK 自己会拼 /v1/systemone
+    expect(decision('python')).toContain('base_url="https://gw.example.com"')
+    expect(decision('node')).toContain("baseURL: 'https://gw.example.com'")
   })
 
   it('generates client app and quick key snippets', () => {

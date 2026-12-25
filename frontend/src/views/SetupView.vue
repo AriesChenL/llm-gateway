@@ -11,7 +11,7 @@ import {
 } from '../constants/channelTemplates'
 import { PROTOCOL_OPTIONS } from '../constants/protocols'
 import { toast } from '../notify'
-import { buildQuickKeySnippet, getDefaultGatewayBaseUrl, type QuickKeySnippetId } from '../utils/guideSnippets'
+import { buildQuickKeySnippet, buildSdkSnippet, getDefaultGatewayBaseUrl, type QuickKeySnippetId, type SdkLang } from '../utils/guideSnippets'
 import { matchOfficialModel } from '../utils/officialPricing'
 import { runSetup, SETUP_BALANCE_USD } from '../utils/setup'
 
@@ -36,11 +36,20 @@ const clientOptions: { value: QuickKeySnippetId; label: string }[] = [
   { value: 'codex_cli', label: 'Codex' },
   { value: 'curl', label: 'curl' },
 ]
+/** Jev 只有决策接口，不能接到聊天客户端里 */
+const decisionOnly = computed(() => protocol.value === 'typesafe')
+const sdk = ref<SdkLang>('curl')
+const sdkOptions: { value: SdkLang; label: string }[] = [
+  { value: 'curl', label: 'curl' },
+  { value: 'python', label: 'Python' },
+  { value: 'node', label: 'Node.js' },
+]
 const unpriced = computed(() => selected.value.filter((m) => !matchOfficialModel(m, official.value)))
 const ready = computed(() => /^https?:\/\/[^/\s]+/.test(baseUrl.value.trim()) && apiKey.value.trim() !== '')
-const snippet = computed(() => buildQuickKeySnippet(client.value, {
-  baseUrl: getDefaultGatewayBaseUrl(), model: selected.value[0] ?? '', apiKey: createdKey.value,
-}))
+const snippet = computed(() => {
+  const params = { baseUrl: getDefaultGatewayBaseUrl(), model: selected.value[0] ?? '', apiKey: createdKey.value }
+  return decisionOnly.value ? buildSdkSnippet(sdk.value, 'decisions', params) : buildQuickKeySnippet(client.value, params)
+})
 
 onMounted(async () => {
   // 拿不到官方标价也能继续，只是模型先按免费计
@@ -131,10 +140,11 @@ async function finish() {
     <section v-else class="panel box">
       <h2><PhCheckCircle :size="20" weight="fill" class="ok" />可以用了</h2>
       <p class="note warn">下面的 API Key 只显示这一次，请现在复制保存。</p>
-      <SegmentedControl v-model="client" :options="clientOptions" aria-label="客户端" />
+      <SegmentedControl v-if="decisionOnly" v-model="sdk" :options="sdkOptions" aria-label="语言" />
+      <SegmentedControl v-else v-model="client" :options="clientOptions" aria-label="客户端" />
       <CodeBlock :code="snippet.code" :lang="snippet.lang" :filename="snippet.filename" />
       <div class="actions">
-        <el-button @click="router.push('/playground')">在后台试一句</el-button>
+        <el-button v-if="!decisionOnly" @click="router.push('/playground')">在后台试一句</el-button>
         <el-button type="primary" @click="router.push('/stats')">完成</el-button>
       </div>
     </section>
@@ -142,7 +152,7 @@ async function finish() {
 </template>
 
 <style scoped>
-.setup { max-width: 760px; margin: 0 auto; }
+.setup { max-width: 820px; margin: 0 auto; }
 .box { padding: 24px; display: flex; flex-direction: column; gap: 14px; }
 .box h2 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
 .ok { color: var(--ok-solid); }

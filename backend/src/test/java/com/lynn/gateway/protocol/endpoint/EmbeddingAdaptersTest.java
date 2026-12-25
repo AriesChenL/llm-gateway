@@ -1,4 +1,4 @@
-package com.lynn.gateway.protocol.embedding;
+package com.lynn.gateway.protocol.endpoint;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,13 +29,13 @@ class EmbeddingAdaptersTest {
 
     @Test
     void registryMapsSupportedProtocolsAndRejectsUnsupported() {
-        EmbeddingRegistry registry = new EmbeddingRegistry(List.of(openai, glm, gemini));
-        assertThat(registry.find(Protocol.OPENAI)).contains(openai);
-        assertThat(registry.find(Protocol.OPENAI_RESPONSES)).contains(openai);
-        assertThat(registry.find(Protocol.DEEPSEEK)).contains(openai);
-        assertThat(registry.find(Protocol.GLM)).contains(glm);
-        assertThat(registry.find(Protocol.GEMINI)).contains(gemini);
-        assertThat(registry.find(Protocol.ANTHROPIC)).isEmpty();
+        EndpointRegistry registry = new EndpointRegistry(List.of(openai, glm, gemini));
+        assertThat(registry.find(RelayOperation.EMBEDDING, Protocol.OPENAI)).contains(openai);
+        assertThat(registry.find(RelayOperation.EMBEDDING, Protocol.OPENAI_RESPONSES)).contains(openai);
+        assertThat(registry.find(RelayOperation.EMBEDDING, Protocol.DEEPSEEK)).contains(openai);
+        assertThat(registry.find(RelayOperation.EMBEDDING, Protocol.GLM)).contains(glm);
+        assertThat(registry.find(RelayOperation.EMBEDDING, Protocol.GEMINI)).contains(gemini);
+        assertThat(registry.find(RelayOperation.EMBEDDING, Protocol.ANTHROPIC)).isEmpty();
     }
 
     @Test

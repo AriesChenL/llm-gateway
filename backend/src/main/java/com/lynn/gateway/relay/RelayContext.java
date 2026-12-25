@@ -8,6 +8,7 @@ import com.lynn.gateway.domain.RequestLog;
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.observability.TracePrefixSnapshot;
 import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.protocol.endpoint.RelayOperation;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.math.BigDecimal;
@@ -71,9 +72,10 @@ public class RelayContext {
     }
 
     public ProtocolAdapter protocol() { return protocol; }
-    public boolean isEmbedding() { return operation == RelayOperation.EMBEDDING; }
-    /** 写入 Trace 与 Prometheus 指标的入口协议标识（向量请求独立标记为 openai_embeddings）。 */
-    public String traceProtocol() { return isEmbedding() ? "openai_embeddings" : protocol.id(); }
+    public RelayOperation operation() { return operation; }
+    public boolean isChat() { return operation == RelayOperation.CHAT; }
+    /** 写入 Trace 与 Prometheus 指标的入口协议标识；非对话接口用各自独立的标识。 */
+    public String traceProtocol() { return isChat() ? protocol.id() : operation.traceProtocol(); }
     public HttpServletRequest request() { return request; }
     public HttpServletResponse response() { return response; }
     public UUID traceId() { return traceId; }

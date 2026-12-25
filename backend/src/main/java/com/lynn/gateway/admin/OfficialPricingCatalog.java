@@ -27,7 +27,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 统一模型标价库：实时拉取 OpenRouter 公共模型标价（{@code GET /api/v1/models}，本地缓存 15 分钟，支持手动刷新）。
+ * 统一模型标价库：实时拉取 OpenRouter 公共模型标价（{@code GET /api/v1/models}，含决策模型，本地缓存 15 分钟，支持手动刷新）。
  * 刷新失败时保留上次成功缓存；首次拉取不可达时返回空列表与明确错误提示，不使用可能过期的静态参考价。
  */
 @Component
@@ -76,7 +76,7 @@ public class OfficialPricingCatalog {
     @Autowired
     public OfficialPricingCatalog(
             JsonMapper json,
-            @Value("${gateway.pricing.openrouter-url:https://openrouter.ai/api/v1/models}") String openrouterUrl) {
+            @Value("${gateway.pricing.openrouter-url:https://openrouter.ai/api/v1/models?output_modalities=text,decisions}") String openrouterUrl) {
         if (openrouterUrl == null || openrouterUrl.isBlank()) {
             this.httpClient = null;
             this.remoteFetcher = null;

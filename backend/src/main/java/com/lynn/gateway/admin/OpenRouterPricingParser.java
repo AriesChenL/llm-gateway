@@ -54,7 +54,8 @@ public final class OpenRouterPricingParser {
             Map.entry("glm", "智谱 GLM"),
             Map.entry("qwen", "Qwen"),
             Map.entry("x-ai", "xAI"),
-            Map.entry("moonshotai", "Moonshot"),
+            Map.entry("moonshotai", "Kimi"),
+            Map.entry("typesafe", "TypeSafe"),
             Map.entry("minimax", "MiniMax"),
             Map.entry("mistralai", "Mistral"),
             Map.entry("meta-llama", "Meta"),
@@ -75,7 +76,7 @@ public final class OpenRouterPricingParser {
         if (data == null || !data.isArray()) return List.of();
 
         record RawItem(String provider, String providerLabel, String slug, String openrouterId,
-                       String displayName, Integer contextLength, long created,
+                       String displayName, Integer contextLength, long created, boolean chat,
                        BigDecimal inputPrice, BigDecimal outputPrice, BigDecimal cacheReadPrice, BigDecimal cacheWritePrice,
                        PricingRules pricingRules) {}
 
@@ -100,7 +101,8 @@ public final class OpenRouterPricingParser {
             BigDecimal cacheWrite = overridePrice(pricing.get("input_cache_write"), inputPrice);
 
             int slash = id.indexOf('/');
-            String rawProvider = id.substring(0, slash).toLowerCase(Locale.ROOT);
+            // 「~厂商/型号-latest」是始终指向最新版的别名
+            String rawProvider = id.substring(id.startsWith("~") ? 1 : 0, slash).toLowerCase(Locale.ROOT);
             String slug = id.substring(slash + 1);
             if (slug.isBlank()) continue;
 
@@ -112,8 +114,13 @@ public final class OpenRouterPricingParser {
                     : null;
             long created = node.path("created").isIntegralNumber() ? node.path("created").asLong() : 0L;
 
+            // 只输出文本的才是对话模型；音乐、图片与决策模型不参与热门推荐
+            JsonNode modalities = node.path("architecture").path("output_modalities");
+            boolean chat = modalities.isMissingNode()
+                    || modalities.size() == 1 && "text".equals(modalities.path(0).asString(""));
+
             PricingRules rules = parseOverrides(pricing.get("overrides"), inputPrice, outputPrice, cacheRead, cacheWrite);
-            parsed.add(new RawItem(provider, providerLabel, slug, id, displayName, contextLength, created,
+            parsed.add(new RawItem(provider, providerLabel, slug, id, displayName, contextLength, created, chat,
                     inputPrice, outputPrice, cacheRead, cacheWrite, rules));
         }
 
@@ -132,10 +139,11 @@ public final class OpenRouterPricingParser {
             String name = usedNames.add(r.slug().toLowerCase(Locale.ROOT)) ? r.slug() : r.openrouterId();
             usedNames.add(name.toLowerCase(Locale.ROOT));
 
-            // 5 大主力厂商各自前 3 个非 :free 模型标为热门，便于一键勾选
-            boolean isCoreProvider = PROVIDER_ORDER.getOrDefault(r.provider(), 100) <= 5;
+            // 主力厂商各自前 3 个非 :free、非别名的对话模型标为热门，便于一键勾选
+            boolean isCoreProvider = PROVIDER_ORDER.getOrDefault(r.provider(), 100) <= 8;
             int popSoFar = popularCountByProvider.getOrDefault(r.provider(), 0);
-            boolean popular = isCoreProvider && !r.slug().endsWith(":free") && popSoFar < 3;
+            boolean popular = isCoreProvider && r.chat() && !r.slug().endsWith(":free")
+                    && !r.openrouterId().startsWith("~") && popSoFar < 3;
             if (popular) popularCountByProvider.put(r.provider(), popSoFar + 1);
 
             String note = buildNote(r.displayName(), r.openrouterId(), r.contextLength(), r.pricingRules());

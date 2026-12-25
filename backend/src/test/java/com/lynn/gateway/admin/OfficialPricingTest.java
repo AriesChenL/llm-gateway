@@ -288,4 +288,16 @@ class OfficialPricingTest {
         });
         return new ModelAdminService(modelRepo, channelRepo, events, catalog);
     }
+
+    @Test
+    void decisionModelsArePricedButNotRecommendedForChat() {
+        List<OfficialModelPrice> parsed = OpenRouterPricingParser.parse(json.readTree("""
+                {"data":[
+                 {"id":"google/gemini-decision-2","created":3,"architecture":{"output_modalities":["decisions"]},"pricing":{"prompt":"0.0000001","completion":"0"}},
+                 {"id":"~google/gemini-latest","created":2,"architecture":{"output_modalities":["text"]},"pricing":{"prompt":"0.000001","completion":"0.000002"}},
+                 {"id":"google/gemini-4","created":1,"architecture":{"output_modalities":["text"]},"pricing":{"prompt":"0.000001","completion":"0.000002"}}]}"""));
+        assertThat(parsed).extracting(OfficialModelPrice::provider).containsOnly("google");
+        assertThat(parsed).filteredOn(OfficialModelPrice::popular).extracting(OfficialModelPrice::name).containsExactly("gemini-4");
+        assertThat(parsed.getFirst().inputPrice()).isEqualByComparingTo("0.1");
+    }
 }

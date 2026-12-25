@@ -10,7 +10,7 @@ import {
 export type ChannelProtocol = Protocol
 export { ALL_PROTOCOLS, PROTOCOL_OPTIONS, resolveEndpointPreview, type ProtocolOption }
 
-export type ChannelTemplateId = 'openai' | 'gemini' | 'claude' | 'deepseek' | 'glm' | 'custom'
+export type ChannelTemplateId = 'openai' | 'gemini' | 'claude' | 'deepseek' | 'glm' | 'kimi' | 'qwen' | 'openrouter' | 'typesafe' | 'custom'
 
 export interface ChannelTemplate {
   id: ChannelTemplateId
@@ -28,7 +28,7 @@ export interface ChannelTemplate {
   namePlaceholder: string
   /** 默认协议 */
   protocol: ChannelProtocol
-  /** 该模板允许选择的协议集合（单协议厂商仅 1 项，OpenAI 为 Chat + Responses，自定义含全部 6 项） */
+  /** 该模板允许选择的协议集合（单协议厂商仅 1 项，OpenAI 为 Chat + Responses，自定义含全部协议） */
   allowedProtocols: readonly ChannelProtocol[]
   /** 模板卡片右上角短协议标签 */
   protocolBadge: string
@@ -152,6 +152,86 @@ export const CHANNEL_TEMPLATES: readonly ChannelTemplate[] = [
     matchHosts: ['open.bigmodel.cn', 'api.z.ai'],
   },
   {
+    id: 'kimi',
+    label: 'Kimi',
+    subtitle: '月之暗面 · 思考内容与缓存适配',
+    monogram: 'KM',
+    brandColor: '#0d9488',
+    defaultName: 'kimi',
+    namePlaceholder: '例如 kimi-primary',
+    protocol: 'kimi',
+    allowedProtocols: ['kimi'],
+    protocolBadge: 'kimi',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    baseUrlPlaceholder: 'https://api.moonshot.cn/v1',
+    apiKeyPlaceholder: 'sk-...（国内站与国际站的 Key 不通用）',
+    defaultPriority: 10,
+    defaultWeight: 1,
+    defaultEnabled: true,
+    endpointHint: '国际站请把地址改为 https://api.moonshot.ai/v1',
+    matchHosts: ['api.moonshot.cn', 'api.moonshot.ai'],
+  },
+  {
+    id: 'qwen',
+    label: '通义千问',
+    subtitle: '阿里云百炼 · OpenAI 兼容接口',
+    monogram: 'QW',
+    brandColor: '#615ced',
+    defaultName: 'qwen',
+    namePlaceholder: '例如 qwen-primary',
+    protocol: 'qwen',
+    allowedProtocols: ['qwen'],
+    protocolBadge: 'qwen',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    baseUrlPlaceholder: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    apiKeyPlaceholder: 'sk-...',
+    defaultPriority: 10,
+    defaultWeight: 1,
+    defaultEnabled: true,
+    endpointHint: '新加坡站请把域名改为 dashscope-intl.aliyuncs.com，也可填业务空间专属域名',
+    matchHosts: ['dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com', 'maas.aliyuncs.com'],
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    subtitle: '一个 Key 用各家模型 · 三种协议原样直通',
+    monogram: 'OR',
+    brandColor: '#6467f2',
+    defaultName: 'openrouter',
+    namePlaceholder: '例如 openrouter-primary',
+    protocol: 'openrouter',
+    allowedProtocols: ['openrouter'],
+    protocolBadge: 'openrouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    baseUrlPlaceholder: 'https://openrouter.ai/api/v1',
+    apiKeyPlaceholder: 'sk-or-v1-...',
+    defaultPriority: 10,
+    defaultWeight: 1,
+    defaultEnabled: true,
+    endpointHint: 'Chat、Responses、Messages 与决策接口都原样转发，缓存标记与思考签名不丢失',
+    matchHosts: ['openrouter.ai'],
+  },
+  {
+    id: 'typesafe',
+    label: 'Jev',
+    subtitle: 'TypeSafe 决策模型 · 只返回判断与概率',
+    monogram: 'JV',
+    brandColor: '#b45309',
+    defaultName: 'typesafe',
+    namePlaceholder: '例如 typesafe-primary',
+    protocol: 'typesafe',
+    allowedProtocols: ['typesafe'],
+    protocolBadge: 'typesafe',
+    baseUrl: 'https://api.typesafe.ai',
+    baseUrlPlaceholder: 'https://api.typesafe.ai',
+    apiKeyPlaceholder: 'TypeSafe API Key',
+    defaultPriority: 10,
+    defaultWeight: 1,
+    defaultEnabled: true,
+    endpointHint: '只提供决策接口，客户端请调用 /v1/decisions；模型列表只含别名，固定版本请手动填 jev-1.16.0',
+    matchHosts: ['typesafe.ai'],
+  },
+  {
     id: 'custom',
     label: '自定义',
     subtitle: '中转站 / vLLM / Ollama / Bedrock',
@@ -187,7 +267,7 @@ export function isProtocolAllowedInTemplate(protocol: ChannelProtocol, tpl: Chan
   return tpl.allowedProtocols.includes(protocol)
 }
 
-/** 单协议严格锁定模板（Gemini / Claude / DeepSeek / GLM）。 */
+/** 单协议严格锁定模板（除 OpenAI 与自定义以外的厂商）。 */
 export function isSingleProtocolTemplate(tpl: ChannelTemplate): boolean {
   return tpl.id !== 'custom' && tpl.allowedProtocols.length === 1
 }
@@ -195,11 +275,6 @@ export function isSingleProtocolTemplate(tpl: ChannelTemplate): boolean {
 /** 同厂商多协议模板（如 OpenAI：仅解锁 Chat Completions 与 Responses API，其余厂商协议锁定）。 */
 export function isMultiProtocolTemplate(tpl: ChannelTemplate): boolean {
   return tpl.id !== 'custom' && tpl.allowedProtocols.length > 1
-}
-
-/** 协议选择器中单个按钮是否禁用。 */
-export function isProtocolOptionDisabled(protocol: ChannelProtocol, tpl: ChannelTemplate): boolean {
-  return tpl.id !== 'custom' && !tpl.allowedProtocols.includes(protocol)
 }
 
 function normalizeBaseUrlForMatch(url: string): string {

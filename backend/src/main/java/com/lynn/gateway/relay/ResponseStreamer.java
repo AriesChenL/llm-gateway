@@ -5,7 +5,7 @@ import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.observability.ResponsePreviewCapture;
 import com.lynn.gateway.observability.TraceProperties;
 import com.lynn.gateway.protocol.ProtocolAdapter;
-import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
+import com.lynn.gateway.protocol.endpoint.EndpointAdapter;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.protocol.ir.CanonicalStreamEvent;
@@ -334,9 +334,9 @@ public class ResponseStreamer {
         }
     }
 
-    /** 转发向量化上游响应：读取用量并按需跨协议转换为标准 OpenAI Embeddings JSON 后写回调用方。 */
-    public void writeEmbeddingResponse(RelayContext ctx, EmbeddingAdapter adapter, UpstreamResponse upstream,
-                                       String externalModel, Runnable onBeforeCommit) throws IOException {
+    /** 转发非对话接口的上游响应：读取用量并按需转换为入口格式后写回调用方。 */
+    public void writeEndpointResponse(RelayContext ctx, EndpointAdapter adapter, UpstreamResponse upstream,
+                                      String externalModel, Runnable onBeforeCommit) throws IOException {
         byte[] raw;
         try (InputStream in = upstream.body()) {
             raw = readAll(in);

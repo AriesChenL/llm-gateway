@@ -22,7 +22,7 @@ import { getOfficialModelStatus, matchOfficialModel, type OfficialModelSyncStatu
 import SegmentedControl from './SegmentedControl.vue'
 import StatusBadge from './StatusBadge.vue'
 
-const MAIN_PROVIDERS = new Set(['openai', 'anthropic', 'google', 'deepseek', 'glm', 'qwen', 'x-ai'])
+const MAIN_PROVIDERS = new Set(['openai', 'anthropic', 'google', 'deepseek', 'glm', 'qwen', 'moonshotai', 'typesafe', 'x-ai'])
 const PAGE_STEP = 60
 
 const props = defineProps<{

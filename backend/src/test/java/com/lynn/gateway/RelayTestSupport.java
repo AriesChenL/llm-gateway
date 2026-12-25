@@ -102,7 +102,8 @@ abstract class RelayTestSupport {
             headers.add(Map.of(
                     "path", ex.getRequestURI().getPath(),
                     "authorization", String.valueOf(ex.getRequestHeaders().getFirst("Authorization")),
-                    "x-api-key", String.valueOf(ex.getRequestHeaders().getFirst("x-api-key"))));
+                    "x-api-key", String.valueOf(ex.getRequestHeaders().getFirst("x-api-key")),
+                    "typesafe-danger-zone-images", String.valueOf(ex.getRequestHeaders().getFirst("TypeSafe-Danger-Zone-Images"))));
             if (ex.getRequestMethod().equals("GET")) {
                 String list = listedModels.stream().map(m -> "{\"id\":\"" + m + "\",\"object\":\"model\"}")
                         .collect(java.util.stream.Collectors.joining(",", "{\"object\":\"list\",\"data\":[", "]}"));

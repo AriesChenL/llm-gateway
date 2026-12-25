@@ -6,7 +6,7 @@
 
 **高性能、生产级自托管大模型 API 网关**
 
-统一接入 OpenAI · Anthropic · Gemini · DeepSeek · GLM · 兼容中转，提供跨协议透明转译、Prompt Cache 粘性路由与诊断、TTFT 慢渠道软降级、精准计费、多实例协同与全套可视化管理后台。
+统一接入 OpenAI · Anthropic · Gemini · DeepSeek · Kimi · 通义千问 · GLM · OpenRouter · Jev 决策模型 · 兼容中转，提供跨协议透明转译、Prompt Cache 粘性路由与诊断、TTFT 慢渠道软降级、精准计费、多实例协同与全套可视化管理后台。
 
 <p>
   <a href="https://github.com/AriesChenL/llm-gateway/actions/workflows/ci.yml"><img src="https://github.com/AriesChenL/llm-gateway/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -35,7 +35,7 @@
 
 | 领域 | 能力说明 |
 | :--- | :--- |
-| **多协议透明转译** | 对外暴露 OpenAI Chat、OpenAI Responses、Anthropic Messages、OpenAI Embeddings 与 Models 五大入口；**同协议原样直通**，**跨协议经统一 IR 双向转换**，工具调用、思考内容、结构化输出、图片与 PDF 都会带过去，目标上游放不下的内容明确返回 400。Claude Code、Codex 可直接接 DeepSeek、Gemini、GLM 跑多轮工具调用。 |
+| **多协议透明转译** | 对外暴露 OpenAI Chat、OpenAI Responses、Anthropic Messages、OpenAI Embeddings、Decisions（决策模型）与 Models 六大入口；**同协议原样直通**，**跨协议经统一 IR 双向转换**，工具调用、思考内容、结构化输出、图片与 PDF 都会带过去，目标上游放不下的内容明确返回 400。Claude Code、Codex 可直接接 DeepSeek、Kimi、通义千问、Gemini、GLM 跑多轮工具调用。 |
 | **Prompt Cache 优化与诊断** | 基于**加权 Rendezvous Hashing** 实现会话粘性路由，减少多渠道漂移导致的缓存失效；每条 Trace 记录 `systemHash` / `prefixHash` 前缀指纹与脱敏请求快照，便于对比两次请求的前缀差异；OpenAI 客户端接 Claude 时自动标记缓存断点。 |
 | **高可用与自定义降级路径** | 实时统计各渠道 **P90 TTFT**，响应变慢时自动降权；支持热改熔断规则、**自定义降级路径**（混排指定渠道与自动路由节点，支持按错误类型 / 空响应 / 拒答触发，并在跨渠道/跨模型切换时自动清洗思考签名与专有推理参数）与 **模型 × 渠道容灾矩阵**。 |
 | **Agent 会话归类与回溯** | 自动认出 **Claude Code** 与 **Codex** 的会话，其他客户端可用自定义 **Session Header**；聚合同一会话的每轮调用、耗时、降级与费用，提供**时间轴正序回溯**与可选 **Session 亲和路由**。 |
@@ -57,6 +57,7 @@
 | `POST /v1/responses` | OpenAI Responses API | ✅ | ✅ | ✅ | ✅ |
 | `POST /v1/messages` | Anthropic Messages | ✅ | ✅ | ✅ | ✅ |
 | `POST /v1/embeddings` | RAG 文本向量化 | ✅ | ✅ *(Gemini `:batchEmbedContents`)* | — | — |
+| `POST /v1/decisions` | 决策模型：分类、路由、审核、打分（`/v1/systemone` 同义，供 TypeSafe SDK 使用） | ✅ | ✅ *(Gemini Decision)* | — | — |
 | `GET /v1/models` | 对外统一模型目录 | ✅ | — | — | — |
 
 ### 上游渠道协议
@@ -66,9 +67,13 @@
 | `openai` | OpenAI 及任意 OpenAI 兼容中转 | ✅ | ✅ | 支持 Chat / Embeddings，流式自动补全 `include_usage` |
 | `openai_responses` | OpenAI Responses 原生上游 | ✅ | ✅ | 原生透传 `previous_response_id`、Reasoning 与内置工具 |
 | `anthropic` | Anthropic Claude 官方及兼容中转 | ✅ | ✅ | 原生保留 `anthropic-beta`、`cache_control`、`thinking` |
-| `gemini` | Google Gemini (AI Studio) | ✅ | ✅ | 思考签名自动往返，Agent 多轮工具调用可用；Embeddings 自动转译 `:batchEmbedContents` |
+| `gemini` | Google Gemini (AI Studio) | ✅ | ✅ | 思考签名自动往返，Agent 多轮工具调用可用；Embeddings 与 Gemini Decision 自动转译 |
 | `deepseek` | DeepSeek 官方 API | ✅ | ✅ | 完整解析缓存命中与推理字段，按要求回传历史思考内容 |
 | `glm` | 智谱 BigModel (GLM) | ✅ | ✅ | 对话与 Embeddings 均支持，兼容官方 v4 流式用量 |
+| `kimi` | Kimi（月之暗面，国内站 / 国际站） | ✅ | ✅ | 自动回传思考内容、去掉不可改的采样参数，缓存读写分开计费 |
+| `qwen` | 通义千问（阿里云百炼） | ✅ | ✅ | 自动处理思考模式与强制工具、结构化输出的冲突；区分限流与欠费 |
+| `openrouter` | OpenRouter | ✅ | ✅ | Chat / Responses / Messages / Decisions 全部原样直通，缓存标记与思考签名不丢失 |
+| `typesafe` | TypeSafe Jev | ✅ | ✅ | 只有决策接口，对话请求会自动跳过这类渠道 |
 
 ---
 
@@ -181,6 +186,12 @@ curl http://localhost:8080/v1/embeddings \
   -H "Authorization: Bearer sk-your-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"text-embedding-3-small","input":"Hello vector world"}'
+
+# 决策模型（Jev、Gemini Decision、OpenRouter 上的决策模型写法相同）
+curl http://localhost:8080/v1/decisions \
+  -H "Authorization: Bearer sk-your-key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"jev-latest","state":"我的卡被扣了两次款","questions":{"urgent":{"type":"noul","instructions":"用户是否着急？"}}}'
 ```
 
 > 每个响应自动携带 `x-trace-id` 响应头（触发跨模型降级时附加 `x-fallback-model`，命中自定义 Session Header 时附加 `x-session-id`），可直接在后台「请求 Trace」或「会话回溯」页检索完整调用链路。
@@ -195,7 +206,7 @@ flowchart LR
     Filter --> Router["Affinity Router (Rendezvous Hash + TTFT Soft-Degrade + Breaker)"]
     Router -->|"Same Protocol"| Pass["Zero-Loss Passthrough (OkHttp Pool 256)"]
     Router -->|"Cross Protocol"| IR["Unified IR (Protocol Adapters)"]
-    Pass --> Up["Upstream Providers (OpenAI · Anthropic · Gemini · DeepSeek · GLM)"]
+    Pass --> Up["Upstream Providers (OpenAI · Anthropic · Gemini · DeepSeek · Kimi · Qwen · GLM · OpenRouter · Jev)"]
     IR --> Up
     Filter -.->|"Async Batch (256 / 100ms)"| PG[("PostgreSQL 16 (Users · Logs · Audit)")]
     Router -.->|"Optional Multi-Instance"| Redis[("Redis 7 (Lua Limit · Breaker · TTFT · Pub/Sub)")]
@@ -219,8 +230,8 @@ flowchart LR
 | 包名 | 职责 | 扩展方式 |
 | :--- | :--- | :--- |
 | `relay` | 转发入口与责任链：鉴权 → 解析 → 限流 → 模型解析 → 额度检查 → 转发 → 异步结算 | 新增步骤实现 `RelayFilter` |
-| `protocol` | 多协议适配器与统一 IR（`protocol/ir`、`protocol/embedding`） | 新协议实现 `ProtocolAdapter` / `EmbeddingAdapter` |
-| `upstream` | OkHttp 5 直连 / 代理客户端与流空闲超时守卫；六种协议共用 | — |
+| `protocol` | 多协议适配器与统一 IR（`protocol/ir`），以及向量、决策等非对话接口（`protocol/endpoint`） | 新协议实现 `ProtocolAdapter`，新的非对话接口实现 `EndpointAdapter` |
+| `upstream` | OkHttp 5 直连 / 代理客户端与流空闲超时守卫；所有协议共用 | — |
 | `routing` | 渠道选择策略（默认加权 Rendezvous Hashing `AffinityChannelSelector`） | 替换策略实现 `ChannelSelector` |
 | `breaker` | 渠道熔断（`ChannelHealthBackend`）、TTFT 软降级（`ChannelLatencyStore`）与熔断规则 | 新规则新增 `BreakerRule` Bean |
 | `billing` | 短 TTL 账户缓存（`AccountCache`）、周期预算校验、标准/阶梯/分时计价引擎与异步批量结算队列 | 自定义计价实现 `PricingPolicy` |

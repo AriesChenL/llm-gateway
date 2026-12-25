@@ -258,7 +258,7 @@ public class PlaygroundService {
             }
 
             triedAny = true;
-            ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol());
+            ProtocolAdapter upstreamAdapter = protocols.require(channel.protocol()).forIngress(ingressAdapter);
             boolean sameProtocol = ingressAdapter.id().equals(upstreamAdapter.id());
 
             ChannelOutcome outcome;
@@ -588,7 +588,7 @@ public class PlaygroundService {
         String extracted = upstreamAdapter.extractErrorMessage(errBytes);
         Duration retryAfter = RetryAfter.parse(res.header("retry-after"), Instant.now());
         ChannelExecutionSupport.HttpErrorDisposition disp = ChannelExecutionSupport.recordHttpError(
-                health, channel.id(), status, snippet, retryAfter, lat, !directChannel);
+                health, channel.id(), status, upstreamAdapter.breakerError(snippet), retryAfter, lat, !directChannel);
 
         recordAttempt(attemptInfos, domainAttempts, channel, upstreamAdapter, upstreamModel, status, lat, snippet);
         ResponseInfo errResp = new ResponseInfo(status, responseHeaders, parseJsonOrText(rawText), List.of());

@@ -27,11 +27,11 @@ public record CallOutcome(long channelId, Instant at, int status, String errorBo
     }
 
     /**
-     * 是否算作渠道自身的故障：连接失败、超时、断流，以及 401/403（渠道 Key 有问题）、429、5xx。
+     * 是否算作渠道自身的故障：连接失败、超时、断流，以及 401/403（渠道 Key 有问题）、402（渠道账号欠费）、429、5xx。
      * 400、404 这类是调用方请求的问题，不算渠道故障。
      */
     public boolean channelFault() {
-        return failure != Failure.NONE || status == 401 || status == 403 || status == 429 || status >= 500;
+        return failure != Failure.NONE || status == 401 || status == 402 || status == 403 || status == 429 || status >= 500;
     }
 
     public static CallOutcome response(long channelId, int status, String errorBody, Duration retryAfter,

@@ -6,6 +6,7 @@ import com.lynn.gateway.domain.ApiKey;
 import com.lynn.gateway.protocol.AnthropicMessagesAdapter;
 import com.lynn.gateway.protocol.OpenAiChatAdapter;
 import com.lynn.gateway.protocol.OpenAiResponsesAdapter;
+import com.lynn.gateway.protocol.endpoint.RelayOperation;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -58,7 +59,13 @@ public class RelayController {
 
     @PostMapping("/v1/embeddings")
     public void embeddings(HttpServletRequest req, HttpServletResponse res) throws IOException {
-        relay.handleEmbedding(openai, req, res);
+        relay.handle(openai, RelayOperation.EMBEDDING, req, res);
+    }
+
+    /** 决策模型入口；{@code /v1/systemone} 是 TypeSafe SDK 固定使用的路径，两者请求与响应格式相同。 */
+    @PostMapping({"/v1/decisions", "/v1/systemone"})
+    public void decisions(HttpServletRequest req, HttpServletResponse res) throws IOException {
+        relay.handle(openai, RelayOperation.DECISION, req, res);
     }
 
     @PostMapping("/v1/messages/count_tokens")

@@ -2,6 +2,7 @@ package com.lynn.gateway.observability;
 
 import com.lynn.gateway.protocol.Protocol;
 import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.protocol.endpoint.RelayOperation;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -49,6 +50,13 @@ public class TraceDiagnostics {
         if (body == null) return TracePrefixSnapshot.EMPTY;
         Protocol protocol = adapter == null ? Protocol.OPENAI : adapter.protocol();
         return extractFromBody(protocol, body);
+    }
+
+    /** 非对话接口的快照：决策请求记问题数，向量请求记输入条数。 */
+    public TracePrefixSnapshot captureEndpointBody(RelayOperation operation, ObjectNode body) {
+        if (operation == RelayOperation.EMBEDDING || body == null) return captureEmbeddingBody(body);
+        return new TracePrefixSnapshot(null, null, body.path("questions").size(),
+                properties.storeRequestPreview() ? buildPreview(body) : null);
     }
 
     /**
@@ -130,7 +138,7 @@ public class TraceDiagnostics {
             case OPENAI_RESPONSES -> extractResponses(body);
             case ANTHROPIC -> extractAnthropic(body);
             case GEMINI -> extractGemini(body);
-            case OPENAI, DEEPSEEK, GLM -> extractOpenAiChat(body);
+            case OPENAI, DEEPSEEK, GLM, KIMI, QWEN, OPENROUTER, TYPESAFE -> extractOpenAiChat(body);
         };
 
         JsonNode tools = body.get("tools");
@@ -365,7 +373,7 @@ public class TraceDiagnostics {
             for (Map.Entry<String, JsonNode> e : node.properties()) {
                 String k = e.getKey();
                 JsonNode v = e.getValue();
-                if (isInlineMediaObject && "data".equals(k) && v.isString()
+                if ((isInlineMediaObject && "data".equals(k) || "data_base64".equals(k)) && v.isString()
                         && v.asString("").length() >= INLINE_MEDIA_REDACT_MIN_LEN) {
                     out.put(k, "<base64 data redacted: " + v.asString("").length() + " chars>");
                 } else {
