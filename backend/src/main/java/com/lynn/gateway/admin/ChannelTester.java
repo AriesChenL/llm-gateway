@@ -9,8 +9,9 @@ import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.entity.ChannelEntity;
 import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.lynn.gateway.protocol.ProtocolRegistry;
-import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
-import com.lynn.gateway.protocol.embedding.EmbeddingRegistry;
+import com.lynn.gateway.protocol.endpoint.EndpointAdapter;
+import com.lynn.gateway.protocol.endpoint.EndpointRegistry;
+import com.lynn.gateway.protocol.endpoint.RelayOperation;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.upstream.ProxyConfig;
 import com.lynn.gateway.upstream.UpstreamClient;
@@ -22,9 +23,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 后台对上游的只读探测：「测试渠道」发一个最小请求看 Key 和网络通不通；「拉取模型列表」给渠道配置下拉框用。
@@ -38,17 +39,17 @@ public class ChannelTester {
     private final UpstreamClient upstream;
     private final JsonMapper json;
     private final ProtocolRegistry protocols;
-    private final EmbeddingRegistry embeddings;
+    private final EndpointRegistry endpoints;
     private final AdminAuditService audit;
 
     public ChannelTester(ChannelRepository channels, UpstreamClient upstream, JsonMapper json,
-                         ProtocolRegistry protocols, EmbeddingRegistry embeddings,
+                         ProtocolRegistry protocols, EndpointRegistry endpoints,
                          AdminAuditService audit) {
         this.channels = channels;
         this.upstream = upstream;
         this.json = json;
         this.protocols = protocols;
-        this.embeddings = embeddings;
+        this.endpoints = endpoints;
         this.audit = audit;
     }
 
@@ -62,17 +63,14 @@ public class ChannelTester {
         ProtocolAdapter protocol = protocols.require(channel.protocol());
         String upstreamModel = channel.upstreamModel(model);
 
-        if (isEmbeddingModelName(model) || isEmbeddingModelName(upstreamModel)) {
-            Optional<EmbeddingAdapter> embOpt = embeddings.find(protocol.protocol());
-            if (embOpt.isPresent()) {
-                return probeEmbedding(channel, protocol, embOpt.get(), model, upstreamModel);
-            }
-        }
+        EndpointAdapter endpoint = endpoints.find(operationOf(protocol, model, upstreamModel), protocol.protocol()).orElse(null);
+        String path = endpoint == null
+                ? protocol.upstreamPath(upstreamModel, false) : endpoint.upstreamPath(protocol, upstreamModel);
+        ObjectNode probe = endpoint == null ? protocol.probeBody(upstreamModel) : endpoint.probeBody(upstreamModel);
 
         long started = System.nanoTime();
         try {
-            UpstreamResponse res = upstream.send(channel, protocol, upstreamModel,
-                    json.writeValueAsBytes(protocol.probeBody(upstreamModel)), false, null);
+            UpstreamResponse res = upstream.sendPath(channel, protocol, path, json.writeValueAsBytes(probe), false, null);
             String body;
             try (InputStream in = res.body()) {
                 body = new String(in.readNBytes(SNIPPET), StandardCharsets.UTF_8);
@@ -86,24 +84,20 @@ public class ChannelTester {
         }
     }
 
-    private ChannelTestResult probeEmbedding(Channel channel, ProtocolAdapter protocol, EmbeddingAdapter embAdapter,
-                                             String model, String upstreamModel) {
-        long started = System.nanoTime();
-        try {
-            UpstreamResponse res = upstream.sendPath(channel, protocol,
-                    embAdapter.upstreamPath(protocol, upstreamModel),
-                    json.writeValueAsBytes(embAdapter.probeBody(upstreamModel)), false, null);
-            String body;
-            try (InputStream in = res.body()) {
-                body = new String(in.readNBytes(SNIPPET), StandardCharsets.UTF_8);
-            }
-            return new ChannelTestResult(res.status() / 100 == 2, res.status(), msSince(started), model, upstreamModel, body);
-        } catch (IOException e) {
-            return new ChannelTestResult(false, 0, msSince(started), model, upstreamModel, e.toString());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return new ChannelTestResult(false, 0, msSince(started), model, upstreamModel, "interrupted");
+    /** 目录里没有记录模型的用途，按名字判断该探测哪个接口；只有决策接口的厂商不用猜。 */
+    private static RelayOperation operationOf(ProtocolAdapter protocol, String model, String upstreamModel) {
+        if (!protocol.supportsChat() || isDecisionModelName(model) || isDecisionModelName(upstreamModel)) {
+            return RelayOperation.DECISION;
         }
+        return isEmbeddingModelName(model) || isEmbeddingModelName(upstreamModel)
+                ? RelayOperation.EMBEDDING : RelayOperation.CHAT;
+    }
+
+    // shortcut: 只认常见命名，名字看不出用途的决策模型会按对话接口探测而报错；目录里有模型用途字段后改成读字段
+    static boolean isDecisionModelName(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.contains("decision") || lower.contains("decide")
+                || (lower.contains("jev-") && !lower.contains("jev-router"));
     }
 
     static boolean isEmbeddingModelName(String name) {

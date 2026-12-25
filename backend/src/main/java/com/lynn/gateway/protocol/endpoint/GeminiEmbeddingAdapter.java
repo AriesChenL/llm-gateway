@@ -1,4 +1,4 @@
-package com.lynn.gateway.protocol.embedding;
+package com.lynn.gateway.protocol.endpoint;
 
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.domain.Usage;
@@ -30,9 +30,14 @@ import tools.jackson.databind.node.ObjectNode;
  * </ul>
  */
 @Component
-public class GeminiEmbeddingAdapter implements EmbeddingAdapter {
+public class GeminiEmbeddingAdapter implements EndpointAdapter {
     private static final Set<Protocol> SUPPORTED = Set.of(Protocol.GEMINI);
     private static final String MODELS_PREFIX = "models/";
+
+    @Override
+    public RelayOperation operation() {
+        return RelayOperation.EMBEDDING;
+    }
 
     @Override
     public Set<Protocol> supportedProtocols() {

@@ -29,6 +29,9 @@ class CrossProtocolIntegrationTest extends RelayTestSupport {
             case "anthropic" -> "claude-sonnet-4-6";
             case "deepseek" -> "deepseek-v4-pro";
             case "glm" -> "glm-5.3";
+            case "kimi" -> "kimi-k3.1-pro";
+            case "qwen" -> "qwen4-max";
+            case "openrouter" -> "anthropic/claude-sonnet-4.6";
             default -> "gpt-4.1";
         }), 0);
         return u;
@@ -67,6 +70,154 @@ class CrossProtocolIntegrationTest extends RelayTestSupport {
         return out;
     }
 
+    // ---------- Kimi ----------
+
+    @Test
+    void kimiToolLoop_keepsReasoningAndDropsFixedSamplingParams() throws Exception {
+        Upstream u = serve("kimi", """
+                {"id":"k","choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"think","content":"ok"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":100,"completion_tokens":5,"cached_tokens":60,"prompt_tokens_details":{"cache_write_tokens":30}}}""");
+        HttpResponse<String> r = messages("""
+                {"model":"gpt-x","max_tokens":100,"temperature":0.2,"top_p":0.5,"tools":%s,"tool_choice":{"type":"tool","name":"get_weather"},
+                 "messages":[{"role":"user","content":"weather?"},
+                 {"role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"get_weather","input":{"city":"SH"}}]},
+                 {"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"sunny"}]}]}"""
+                .formatted(CLAUDE_TOOLS.replace("[{", "[{\"name\":\"other\",\"input_schema\":{\"type\":\"object\"}},{")));
+        ok(r);
+
+        JsonNode sent = sent(u);
+        assertThat(u.headers.getLast()).containsEntry("path", "/v1/chat/completions");
+        assertThat(sent.path("max_completion_tokens").asInt()).isEqualTo(100);
+        assertThat(sent.has("max_tokens") || sent.has("temperature") || sent.has("top_p")).isFalse();
+        // 客户端没带思考内容：补占位，否则 Kimi 直接 400
+        assertThat(sent.at("/messages/1/reasoning_content").asString()).isEqualTo(" ");
+        // 思考时不能指定工具：只留这一个并要求必须调用
+        assertThat(sent.path("tool_choice").asString()).isEqualTo("required");
+        assertThat(sent.path("tools")).hasSize(1);
+        assertThat(sent.at("/tools/0/function/name").asString()).isEqualTo("get_weather");
+
+        var log = log(r);
+        assertThat(log.cacheReadTokens()).isEqualTo(60);
+        assertThat(log.cacheWriteTokens()).isEqualTo(30);
+        assertThat(log.inputTokens()).isEqualTo(10);
+    }
+
+    @Test
+    void kimiStream_countsUsageOnceAndKeepsThinking() throws Exception {
+        Upstream u = serve("kimi", """
+                data: {"id":"k","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"hmm"}}]}
+
+                data: {"id":"k","choices":[{"index":0,"delta":{"content":"hi"}}]}
+
+                data: {"id":"k","choices":[{"index":0,"delta":{},"finish_reason":"stop","usage":{"prompt_tokens":10,"completion_tokens":5}}]}
+
+                data: {"id":"k","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5}}
+
+                data: [DONE]
+
+                """);
+        HttpResponse<String> r = chatJson("{\"model\":\"gpt-x\",\"stream\":true,\"reasoning_effort\":\"medium\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        assertThat(r.body()).contains("\"reasoning_content\":\"hmm\"").contains("\"content\":\"hi\"");
+        assertThat(sent(u).at("/stream_options/include_usage").asBoolean()).isTrue();
+        assertThat(sent(u).path("reasoning_effort").asString()).isEqualTo("high");
+        assertThat(log(r).inputTokens()).isEqualTo(10);
+        assertThat(log(r).outputTokens()).isEqualTo(5);
+    }
+
+    // ---------- Qwen ----------
+
+    @Test
+    void qwen_mapsThinkingToolChoiceAndCacheUsage() throws Exception {
+        Upstream u = serve("qwen", """
+                {"id":"q","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],
+                 "usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":60,"cache_creation_input_tokens":30,"cache_write_tokens":30}}}""");
+        String base = "{\"model\":\"gpt-x\",\"tools\":" + TOOLS + ",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]";
+        HttpResponse<String> r = chatJson(base + ",\"tool_choice\":\"required\",\"reasoning_effort\":\"xhigh\"}");
+        ok(r);
+        assertThat(sent(u).has("tool_choice")).isFalse();
+        assertThat(sent(u).path("reasoning_effort").asString()).isEqualTo("max");
+        assertThat(sent(u).has("stream_options")).isFalse();
+        // 两个写入字段是同一个数，不能重复计费
+        assertThat(log(r).cacheWriteTokens()).isEqualTo(30);
+        assertThat(log(r).inputTokens()).isEqualTo(10);
+
+        ok(chatJson(base + ",\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"get_weather\"}},\"reasoning_effort\":\"high\"}"));
+        assertThat(sent(u).path("enable_thinking").asBoolean(true)).isFalse();
+        assertThat(sent(u).has("reasoning_effort")).isFalse();
+
+        ok(chatJson(base + ",\"response_format\":{\"type\":\"json_object\"}}"));
+        assertThat(sent(u).path("messages").toString()).containsIgnoringCase("json");
+    }
+
+    @Test
+    void qwenRateLimit_isNotMistakenForAnEmptyAccount() throws Exception {
+        Upstream limited = serve("qwen", "{\"error\":{\"message\":\"You exceeded your current quota, please check your plan and billing details.\",\"code\":\"insufficient_quota\"}}");
+        limited.status = 429;
+        chatJson("{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        limited.status = 200;
+        limited.response = CHAT_JSON;
+        ok(chatJson("{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+    }
+
+    @Test
+    void emptyUpstreamAccount_switchesToTheNextChannel() throws Exception {
+        // 百炼欠费是 400，DeepSeek 与 OpenRouter 是 402，都不是调用方的错
+        Upstream arrears = serve("qwen", "{\"error\":{\"message\":\"Access denied, please make sure your account is in good standing.\",\"code\":\"Arrearage\"}}");
+        arrears.status = 400;
+        Upstream broke = serve("deepseek", "{\"error\":{\"message\":\"no money\"}}");
+        broke.status = 402;
+        Upstream healthy = jsonUpstream(200, CHAT_JSON);
+        channel("openai", healthy, "k", "gpt-x", Map.of(), -10);
+        ok(chatJson("{\"model\":\"gpt-x\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+        assertThat(arrears.bodies).hasSize(1);
+        assertThat(broke.bodies).hasSize(1);
+    }
+
+    // ---------- OpenRouter ----------
+
+    @Test
+    void openRouter_servesEveryIngressProtocolUntouched() throws Exception {
+        Upstream u = serve("openrouter", CLAUDE_JSON.replace("\"input_tokens\":10", "\"input_tokens\":10,\"cache_read_input_tokens\":90"));
+        HttpResponse<String> claude = messages("""
+                {"model":"gpt-x","max_tokens":100,"system":[{"type":"text","text":"s","cache_control":{"type":"ephemeral"}}],
+                 "messages":[{"role":"user","content":"q"},{"role":"assistant","content":[{"type":"thinking","thinking":"t","signature":"real-signature"},{"type":"text","text":"a"}]},{"role":"user","content":"hi"}]}""");
+        ok(claude);
+        assertThat(u.headers.getLast()).containsEntry("path", "/v1/messages");
+        assertThat(sent(u).at("/system/0/cache_control/type").asString()).isEqualTo("ephemeral");
+        assertThat(sent(u).at("/messages/1/content/0/signature").asString()).isEqualTo("real-signature");
+        assertThat(sent(u).path("model").asString()).isEqualTo("anthropic/claude-sonnet-4.6");
+        assertThat(log(claude).cacheReadTokens()).isEqualTo(90);
+
+        u.response = CHAT_JSON;
+        ok(chatJson("{\"model\":\"gpt-x\",\"provider\":{\"sort\":\"price\"},\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"));
+        assertThat(u.headers.getLast()).containsEntry("path", "/v1/chat/completions").containsEntry("authorization", "Bearer k");
+        assertThat(sent(u).at("/provider/sort").asString()).isEqualTo("price");
+
+        u.response = RESPONSES_JSON;
+        ok(responses("{\"model\":\"gpt-x\",\"input\":\"hi\"}"));
+        assertThat(u.headers.getLast()).containsEntry("path", "/v1/responses");
+    }
+
+    @Test
+    void openRouterStream_toleratesCommentsAndRepeatedFinishReason() throws Exception {
+        Upstream u = serve("openrouter", """
+                data: {"id":"o","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}]}
+
+                data: {"id":"o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+                data: {"id":"o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"cost":0.1}}
+
+                data: [DONE]
+
+                """);
+        u.response = ": OPENROUTER PROCESSING\n\n" + u.response;
+        HttpResponse<String> r = chatJson("{\"model\":\"gpt-x\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.body()).contains("hi").contains("[DONE]");
+        assertThat(log(r).outputTokens()).isEqualTo(5);
+        assertThat(log(r).error()).isNull();
+    }
+
     // ---------- DeepSeek ----------
 
     @Test
@@ -85,6 +236,10 @@ class CrossProtocolIntegrationTest extends RelayTestSupport {
         ok(chatJson(history.replace("\"reasoning_content\":\"I should call the tool\",", "")));
         assertThat(sent(u).at("/thinking/type").asString()).isEqualTo("disabled");
         assertThat(sent(u).at("/messages/1").has("reasoning_content")).isFalse();
+
+        // 思考时不支持强制调用工具：关闭思考来满足客户端的要求
+        ok(chatJson(history.replace("\"messages\"", "\"tool_choice\":\"required\",\"messages\"")));
+        assertThat(sent(u).at("/thinking/type").asString()).isEqualTo("disabled");
     }
 
     @Test

@@ -11,7 +11,11 @@ public enum Protocol {
     ANTHROPIC("anthropic"),
     GEMINI("gemini"),
     DEEPSEEK("deepseek"),
-    GLM("glm");
+    GLM("glm"),
+    KIMI("kimi"),
+    QWEN("qwen"),
+    OPENROUTER("openrouter"),
+    TYPESAFE("typesafe");
 
     private final String id;
 

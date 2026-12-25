@@ -573,7 +573,7 @@ function goTrace() {
             <h3 class="section-title">x-trace-id 联调直达</h3>
           </div>
           <p class="side-desc">
-            3 个 <code class="mono inline-code">POST</code> 转发入口的所有响应均携带全小写
+            <code class="mono inline-code">POST</code> 转发入口的所有响应均携带全小写
             <code class="mono inline-code">x-trace-id</code> 头；其中 401 鉴权失败与 400/413 请求体校验失败不落库 Trace。
           </p>
           <div class="trace-form">

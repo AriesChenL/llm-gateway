@@ -1,6 +1,5 @@
 package com.lynn.gateway.protocol;
 
-import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.ContentPart;
 import java.nio.charset.StandardCharsets;
@@ -57,21 +56,6 @@ public class GlmChatAdapter extends AbstractOpenAiChatAdapter {
                 .put("max_tokens", 16);
         body.putArray("messages").addObject().put("role", "user").put("content", "ping");
         return body;
-    }
-
-    @Override
-    public void readUsage(JsonNode node, Usage usage) {
-        JsonNode u = node.path("usage");
-        if (!u.isObject()) return;
-        JsonNode details = u.path("prompt_tokens_details");
-        long cacheRead = details.path("cached_tokens").isNumber()
-                ? details.get("cached_tokens").asLong(0)
-                : u.path("cached_tokens").asLong(0);
-        long cacheWrite = details.path("cache_write_tokens").asLong(0);
-        usage.cacheRead = Math.max(0, cacheRead);
-        usage.cacheWrite = Math.max(0, cacheWrite);
-        usage.input = Math.max(0, u.path("prompt_tokens").asLong(0) - usage.cacheRead - usage.cacheWrite);
-        usage.output = u.path("completion_tokens").asLong(0);
     }
 
     @Override

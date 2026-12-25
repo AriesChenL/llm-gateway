@@ -1,9 +1,8 @@
-package com.lynn.gateway.protocol.embedding;
+package com.lynn.gateway.protocol.endpoint;
 
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.protocol.Protocol;
 import com.lynn.gateway.protocol.ProtocolAdapter;
-import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -21,9 +20,14 @@ import tools.jackson.databind.node.ObjectNode;
  * </ul>
  */
 @Component
-public class OpenAiEmbeddingAdapter implements EmbeddingAdapter {
+public class OpenAiEmbeddingAdapter implements EndpointAdapter {
     private static final Set<Protocol> SUPPORTED = Set.of(
-            Protocol.OPENAI, Protocol.OPENAI_RESPONSES, Protocol.DEEPSEEK);
+            Protocol.OPENAI, Protocol.OPENAI_RESPONSES, Protocol.DEEPSEEK, Protocol.QWEN, Protocol.OPENROUTER);
+
+    @Override
+    public RelayOperation operation() {
+        return RelayOperation.EMBEDDING;
+    }
 
     @Override
     public Set<Protocol> supportedProtocols() {
@@ -37,7 +41,7 @@ public class OpenAiEmbeddingAdapter implements EmbeddingAdapter {
 
     @Override
     public ObjectNode buildRequest(ObjectNode ingressBody, String upstreamModel) {
-        return copyWithModel(ingressBody, upstreamModel);
+        return EndpointAdapter.copyWithModel(ingressBody, upstreamModel);
     }
 
     @Override
@@ -52,15 +56,6 @@ public class OpenAiEmbeddingAdapter implements EmbeddingAdapter {
         return JsonNodeFactory.instance.objectNode()
                 .put("model", upstreamModel)
                 .put("input", "ping");
-    }
-
-    static ObjectNode copyWithModel(ObjectNode ingressBody, String upstreamModel) {
-        ObjectNode copy = JsonNodeFactory.instance.objectNode();
-        for (Map.Entry<String, JsonNode> e : ingressBody.properties()) {
-            copy.set(e.getKey(), e.getValue());
-        }
-        copy.put("model", upstreamModel);
-        return copy;
     }
 
     static void readOpenAiEmbeddingUsage(byte[] body, Usage usage, JsonMapper json) {

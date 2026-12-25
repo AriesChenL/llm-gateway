@@ -5,8 +5,8 @@
 
 import { INGRESS_PROTOCOL_OPTIONS, type IngressProtocolId, type IngressProtocolOption } from '../constants/protocols'
 
-/** 接入指南覆盖的全部对外入口协议（含 3 套对话协议 + 1 套标准向量入口）。 */
-export type IngressProtocol = IngressProtocolId | 'openai_embeddings'
+/** 接入指南覆盖的全部对外入口协议（3 套对话协议、向量与决策入口）。 */
+export type IngressProtocol = IngressProtocolId | 'openai_embeddings' | 'decisions'
 export type SdkLang = 'curl' | 'python' | 'node'
 export type ClientApp = 'claude_code' | 'codex_cli' | 'cursor_cherry'
 export type QuickKeySnippetId = 'curl' | 'claude_code' | 'codex_cli' | 'openai_sdk'
@@ -45,10 +45,23 @@ const EMBEDDING_INGRESS_SPEC: IngressProtocolSpec = {
   useCase: 'RAG 知识库检索、语义搜索、LangChain / LlamaIndex / Dify',
 }
 
-/** 网关实际对外暴露的四套 POST 转发入口（见 RelayController.java）。 */
+const DECISION_INGRESS_SPEC: IngressProtocolSpec = {
+  id: 'decisions',
+  value: 'decisions',
+  label: '决策模型',
+  method: 'POST',
+  path: '/v1/decisions',
+  endpoint: '/v1/decisions',
+  authHeader: 'Authorization: Bearer <KEY>',
+  authNote: 'Bearer 鉴权；Jev、Gemini Decision 与 OpenRouter 上的决策模型用同一种写法',
+  useCase: '分类、路由、审核、打分：直接拿到选项与概率，不用解析文本',
+}
+
+/** 网关实际对外暴露的 POST 转发入口（见 RelayController.java）。 */
 export const INGRESS_PROTOCOLS: readonly IngressProtocolSpec[] = [
   ...INGRESS_PROTOCOL_OPTIONS,
   EMBEDDING_INGRESS_SPEC,
+  DECISION_INGRESS_SPEC,
 ]
 
 /** 是否处于 Vite 本地开发模式（vite.config.ts 仅代理 /admin，未代理 /v1/**）。 */
@@ -181,6 +194,29 @@ export function buildSdkSnippet(
         ].join('\n'),
       }
     }
+    if (protocol === 'decisions') {
+      return {
+        filename: 'curl · POST /v1/decisions',
+        lang: 'bash',
+        code: [
+          `curl -X POST "${escDq(base)}/v1/decisions" \\`,
+          `  -H "Authorization: Bearer ${escDq(key)}" \\`,
+          `  -H "Content-Type: application/json" \\`,
+          `  -d '{`,
+          `    "model": ${escJson(model)},`,
+          `    "state": "我的卡被扣了两次款，请尽快处理。",`,
+          `    "questions": {`,
+          `      "is_urgent": { "type": "noul", "instructions": "用户是否着急？" },`,
+          `      "team": {`,
+          `        "type": "choice",`,
+          `        "instructions": "应该交给哪个团队？",`,
+          `        "criteria": { "billing": "付款与退款", "technical": "产品使用问题" }`,
+          `      }`,
+          `    }`,
+          `  }'`,
+        ].join('\n'),
+      }
+    }
     return {
       filename: 'curl · POST /v1/messages',
       lang: 'bash',
@@ -261,6 +297,28 @@ export function buildSdkSnippet(
           '    input=["LLM Gateway 统一大模型 API 网关", "支持多协议路由与 RAG 向量检索"],',
           ')',
           'print(len(resp.data), "vectors, dim =", len(resp.data[0].embedding))',
+        ].join('\n'),
+      }
+    }
+    if (protocol === 'decisions') {
+      return {
+        filename: 'decisions.py',
+        lang: 'python',
+        code: [
+          '# pip install typesafe-sdk',
+          'from typesafe_sdk import Noul, TypeSafeClient',
+          '',
+          'client = TypeSafeClient(',
+          `    base_url="${escDq(base)}",  # 不要带 /v1，SDK 会自动拼接 /v1/systemone`,
+          `    api_key="${escDq(key)}",`,
+          `    model="${escDq(model)}",`,
+          ')',
+          '',
+          'resp = client.system_one(',
+          '    state="我的卡被扣了两次款，请尽快处理。",',
+          '    questions={"is_urgent": Noul(instructions="用户是否着急？")},',
+          ')',
+          'print(resp.nouls["is_urgent"].noul)',
         ].join('\n'),
       }
     }
@@ -347,6 +405,28 @@ export function buildSdkSnippet(
         "  input: ['LLM Gateway 统一大模型 API 网关', '支持多协议路由与 RAG 向量检索'],",
         '})',
         'console.log(resp.data.length, resp.data[0]?.embedding.length)',
+      ].join('\n'),
+    }
+  }
+  if (protocol === 'decisions') {
+    return {
+      filename: 'decisions.ts',
+      lang: 'typescript',
+      code: [
+        '// npm install @typesafe-ai/sdk',
+        "import { noul, TypeSafeClient } from '@typesafe-ai/sdk'",
+        '',
+        'const client = new TypeSafeClient({',
+        `  baseURL: '${escSq(base)}', // 不要带 /v1，SDK 会自动拼接 /v1/systemone`,
+        `  apiKey: '${escSq(key)}',`,
+        `  defaultModel: '${escSq(model)}',`,
+        '})',
+        '',
+        'const resp = await client.systemOne({',
+        "  state: '我的卡被扣了两次款，请尽快处理。',",
+        "  questions: { is_urgent: noul('用户是否着急？') },",
+        '})',
+        'console.log(resp.answers.is_urgent.noul)',
       ].join('\n'),
     }
   }

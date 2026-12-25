@@ -288,7 +288,7 @@ class RelayIntegrationTest extends RelayTestSupport {
         HttpResponse<String> r = admin("POST", "/admin/channels",
                 "{\"name\":\"c\",\"protocol\":\"unknown\",\"baseUrl\":\"http://x\",\"apiKey\":\"k\",\"deployments\":[{\"model\":\"gpt-x\"}]}", ADMIN);
         assertThat(r.statusCode()).isEqualTo(400);
-        assertThat(r.body()).contains("protocol must be one of [anthropic, deepseek, gemini, glm, openai, openai_responses]");
+        assertThat(r.body()).contains("protocol must be one of [anthropic, deepseek, gemini, glm, kimi, openai, openai_responses, openrouter, qwen, typesafe]");
     }
 
     @Test

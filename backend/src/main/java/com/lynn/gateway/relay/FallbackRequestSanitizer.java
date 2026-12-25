@@ -106,7 +106,7 @@ public final class FallbackRequestSanitizer {
         switch (protocol) {
             case ANTHROPIC -> sanitizeAnthropicBody(copy, modelSwitched, actions);
             case OPENAI_RESPONSES -> sanitizeOpenAiResponsesBody(copy, modelSwitched, actions);
-            case OPENAI, DEEPSEEK, GLM -> sanitizeOpenAiChatBody(copy, modelSwitched, actions);
+            case OPENAI, DEEPSEEK, GLM, KIMI, QWEN, OPENROUTER, TYPESAFE -> sanitizeOpenAiChatBody(copy, modelSwitched, actions);
             case GEMINI -> sanitizeGeminiBody(copy, modelSwitched, actions);
         }
 
@@ -419,8 +419,7 @@ public final class FallbackRequestSanitizer {
     }
 
     private static boolean isOpenAiFamily(Protocol p) {
-        return p == Protocol.OPENAI || p == Protocol.OPENAI_RESPONSES
-                || p == Protocol.DEEPSEEK || p == Protocol.GLM;
+        return p != Protocol.ANTHROPIC && p != Protocol.GEMINI;
     }
 
     private static String normalizeOpenAiToolCallId(String rawId, Map<String, String> map) {

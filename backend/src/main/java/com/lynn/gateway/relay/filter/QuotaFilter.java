@@ -39,7 +39,7 @@ public class QuotaFilter implements RelayFilter {
     private static Usage expectedUsage(RelayContext ctx) {
         Usage usage = new Usage();
         usage.input = ctx.estimatedInputTokens();
-        if (!ctx.isEmbedding()) {
+        if (ctx.isChat()) {
             JsonNode body = ctx.body();
             long limit = Stream.of("max_tokens", "max_completion_tokens", "max_output_tokens")
                     .mapToLong(k -> body.path(k).asLong(0)).max().orElse(0);

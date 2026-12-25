@@ -42,6 +42,21 @@ public interface ProtocolAdapter {
         return false;
     }
 
+    /** 是否提供对话接口；只有决策接口的厂商返回 false，对话请求会跳过它的渠道。 */
+    default boolean supportsChat() {
+        return true;
+    }
+
+    /** 实际用来和上游对话的协议；上游原生支持多种入口协议时返回 {@code ingress}，请求就能原样直通。 */
+    default ProtocolAdapter forIngress(ProtocolAdapter ingress) {
+        return this;
+    }
+
+    /** 交给熔断规则判断的错误内容；某家的错误码与别家同名不同义时在这里改写，不影响返回给调用方的内容。 */
+    default String breakerError(String body) {
+        return body;
+    }
+
     /** 协议默认请求路径（静态路径或模板路径）。 */
     String path();
 

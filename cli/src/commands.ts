@@ -120,7 +120,7 @@ const GROUP_HELP: Record<string, string> = {
 
 子命令:
   llmgw channels list                                     列出全部上游渠道及映射模型
-  llmgw channels create --name <name> --protocol <openai|openai_responses|anthropic|gemini|deepseek|glm>
+  llmgw channels create --name <name> --protocol <openai|openai_responses|anthropic|gemini|deepseek|glm|kimi|qwen|openrouter|typesafe>
                     --base-url <url> --models m1,m2=upstream-name [--api-key-env <变量名>] [--priority <n>]
                                                           新增上游渠道。上游 Key 从环境变量读取（默认 UPSTREAM_API_KEY），
                                                           不接受命令行明文，避免留在 shell 历史里

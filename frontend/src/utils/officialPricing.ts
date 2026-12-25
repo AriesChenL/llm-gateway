@@ -20,7 +20,7 @@ function exactMatches(item: OfficialModelPrice, candidate: string): boolean {
 
 /**
  * 按对外模型名智能匹配官方 / OpenRouter 标价条目：
- * 支持精确名、OpenRouter ID（如 openai/gpt-5.4）、别名、厂商前缀、日期快照后缀及点/短横线差异。
+ * 支持精确名、OpenRouter ID（如 openai/gpt-5.4）、别名、厂商前缀、日期快照与 .0 补丁号后缀、点/短横线差异。
  */
 export function matchOfficialModel(
   rawName: string | null | undefined,
@@ -29,7 +29,7 @@ export function matchOfficialModel(
   if (!rawName || !rawName.trim() || catalog.length === 0) return null
   const trimmed = rawName.trim().toLowerCase()
   const stripped = stripVendorPrefix(trimmed)
-  const withoutDate = stripped.replace(DATE_SUFFIX_RE, '')
+  const withoutDate = stripped.replace(DATE_SUFFIX_RE, '').replace(/(\d\.\d+)\.0$/, '$1')
 
   for (const item of catalog) {
     if (exactMatches(item, trimmed)) return item

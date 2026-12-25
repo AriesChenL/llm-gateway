@@ -3,6 +3,7 @@ package com.lynn.gateway.protocol;
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.protocol.ir.CanonicalMessage;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
+import com.lynn.gateway.protocol.ir.CanonicalToolChoice;
 import com.lynn.gateway.protocol.ir.ContentPart;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -76,6 +77,12 @@ public class DeepSeekChatAdapter extends AbstractOpenAiChatAdapter {
 
     private static boolean thinkingDisabled(CanonicalRequest request) {
         if ("none".equals(request.options().reasoningEffort())) return true;
+        // 思考模式下 tool_choice 只能是 auto 或 none
+        CanonicalToolChoice choice = request.toolChoice();
+        if (choice != null && (choice.mode() == CanonicalToolChoice.Mode.REQUIRED
+                || choice.mode() == CanonicalToolChoice.Mode.SPECIFIC)) {
+            return true;
+        }
         return !request.tools().isEmpty() && request.messages().stream()
                 .filter(m -> m.role() == CanonicalMessage.Role.ASSISTANT)
                 .anyMatch(m -> m.parts().stream().noneMatch(ContentPart.ReasoningPart.class::isInstance));

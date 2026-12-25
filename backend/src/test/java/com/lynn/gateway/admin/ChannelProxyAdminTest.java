@@ -162,7 +162,7 @@ class ChannelProxyAdminTest {
         when(channelRepo.findById(42L)).thenReturn(Optional.of(savedChannel));
 
         ChannelTester tester = new ChannelTester(channelRepo, upstreamClient, json, protocols,
-                new com.lynn.gateway.protocol.embedding.EmbeddingRegistry(List.of()),
+                new com.lynn.gateway.protocol.endpoint.EndpointRegistry(List.of()),
                 com.lynn.gateway.audit.AdminAuditService.NOOP);
 
         // 1. 新建态 openai + 临时代理

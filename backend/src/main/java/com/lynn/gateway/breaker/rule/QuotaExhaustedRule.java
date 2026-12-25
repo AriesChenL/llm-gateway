@@ -18,7 +18,8 @@ import org.springframework.stereotype.Component;
 public class QuotaExhaustedRule implements BreakerRule {
     private static final Pattern QUOTA_ERROR = Pattern.compile(
             "insufficient_quota|credit balance is too low|exceeded your current quota|billing_hard_limit_reached"
-                    + "|insufficient balance|余额不足|欠费",
+                    + "|exceeded_current_quota_error|insufficient balance|insufficient credits|arrearage|BillOverdue"
+                    + "|余额不足|欠费",
             Pattern.CASE_INSENSITIVE);
 
     private final BreakerSettingsSource settings;

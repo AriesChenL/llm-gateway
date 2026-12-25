@@ -7,6 +7,7 @@
  */
 
 export type Protocol = 'openai' | 'openai_responses' | 'anthropic' | 'gemini' | 'deepseek' | 'glm'
+  | 'kimi' | 'qwen' | 'openrouter' | 'typesafe'
 
 export type IngressProtocolId = 'openai' | 'openai_responses' | 'anthropic'
 
@@ -172,6 +173,74 @@ export const PROTOCOL_LIST: readonly ProtocolMeta[] = [
       darkBorder: 'rgba(56, 189, 248, 0.32)',
     },
   },
+  {
+    id: 'kimi',
+    label: 'Kimi',
+    shortLabel: 'Kimi',
+    badgeLabel: 'kimi',
+    displayName: 'Kimi',
+    endpointPath: '/v1/chat/completions',
+    supportsIngress: false,
+    badgeTone: {
+      color: '#374151',
+      bg: 'rgba(55, 65, 81, 0.1)',
+      border: 'rgba(55, 65, 81, 0.28)',
+      darkColor: '#cbd5e1',
+      darkBg: 'rgba(203, 213, 225, 0.15)',
+      darkBorder: 'rgba(203, 213, 225, 0.32)',
+    },
+  },
+  {
+    id: 'qwen',
+    label: '通义千问',
+    shortLabel: '通义千问',
+    badgeLabel: 'qwen',
+    displayName: '通义千问',
+    endpointPath: '/v1/chat/completions',
+    supportsIngress: false,
+    badgeTone: {
+      color: '#5b4fe0',
+      bg: 'rgba(97, 92, 237, 0.1)',
+      border: 'rgba(97, 92, 237, 0.28)',
+      darkColor: '#a5a0ff',
+      darkBg: 'rgba(165, 160, 255, 0.15)',
+      darkBorder: 'rgba(165, 160, 255, 0.32)',
+    },
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    shortLabel: 'OpenRouter',
+    badgeLabel: 'openrouter',
+    displayName: 'OpenRouter',
+    endpointPath: '/v1/chat/completions',
+    supportsIngress: false,
+    badgeTone: {
+      color: '#4f46e5',
+      bg: 'rgba(100, 103, 242, 0.1)',
+      border: 'rgba(100, 103, 242, 0.28)',
+      darkColor: '#a5b4fc',
+      darkBg: 'rgba(165, 180, 252, 0.15)',
+      darkBorder: 'rgba(165, 180, 252, 0.32)',
+    },
+  },
+  {
+    id: 'typesafe',
+    label: 'TypeSafe Jev',
+    shortLabel: 'TypeSafe Jev',
+    badgeLabel: 'typesafe',
+    displayName: 'TypeSafe Jev',
+    endpointPath: '/v1/systemone',
+    supportsIngress: false,
+    badgeTone: {
+      color: '#b45309',
+      bg: 'rgba(180, 83, 9, 0.1)',
+      border: 'rgba(180, 83, 9, 0.28)',
+      darkColor: '#fbbf24',
+      darkBg: 'rgba(251, 191, 36, 0.15)',
+      darkBorder: 'rgba(251, 191, 36, 0.32)',
+    },
+  },
 ] as const
 
 export const ALL_PROTOCOLS: readonly Protocol[] = PROTOCOL_LIST.map((p) => p.id)
@@ -221,7 +290,7 @@ export const INGRESS_PROTOCOL_OPTIONS: readonly IngressProtocolOption[] = PROTOC
   }))
 
 export const SUPPORTED_UPSTREAM_SUMMARY = PROTOCOL_LIST.map((p) => p.label).join(' / ')
-export const QUOTA_RULE_VENDOR_SUMMARY = 'OpenAI、Anthropic、Gemini、DeepSeek、GLM'
+export const QUOTA_RULE_VENDOR_SUMMARY = 'OpenAI、Anthropic、Gemini、DeepSeek、GLM、Kimi、通义千问、OpenRouter'
 
 /** 非渠道级协议、但会在 Trace / 接入指南中出现的独立入口操作元数据（如 /v1/embeddings）。 */
 const EXTRA_PROTOCOL_META: Readonly<Record<string, Omit<ProtocolMeta, 'id'> & { id: string }>> = Object.freeze({
@@ -247,6 +316,30 @@ const EXTRA_PROTOCOL_META: Readonly<Record<string, Omit<ProtocolMeta, 'id'> & { 
       darkColor: '#a78bfa',
       darkBg: 'rgba(139, 92, 246, 0.16)',
       darkBorder: 'rgba(167, 139, 250, 0.34)',
+    },
+  },
+  decisions: {
+    id: 'decisions',
+    label: '决策模型',
+    shortLabel: '决策',
+    badgeLabel: 'decisions',
+    displayName: '决策模型',
+    ingressLabel: '决策模型',
+    endpointPath: '/v1/decisions',
+    supportsIngress: true,
+    ingress: {
+      method: 'POST',
+      authHeader: 'Authorization: Bearer <KEY>',
+      authNote: 'Bearer 鉴权；TypeSafe SDK 使用的 /v1/systemone 同样可用',
+      useCase: '分类、路由、审核、打分：直接拿到选项与概率，不用解析文本',
+    },
+    badgeTone: {
+      color: '#b45309',
+      bg: 'rgba(180, 83, 9, 0.1)',
+      border: 'rgba(180, 83, 9, 0.28)',
+      darkColor: '#fbbf24',
+      darkBg: 'rgba(251, 191, 36, 0.15)',
+      darkBorder: 'rgba(251, 191, 36, 0.32)',
     },
   },
 })

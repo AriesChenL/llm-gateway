@@ -88,4 +88,9 @@ describe('officialPricing utilities', () => {
     expect(getOfficialModelStatus(SAMPLE_CATALOG[2], existing)).toBe('different')
     expect(getOfficialModelStatus(SAMPLE_CATALOG[0], new Map())).toBe('missing')
   })
+
+  it('ignores a trailing .0 patch number', () => {
+    const jev = { ...SAMPLE_CATALOG[0], name: 'jev-1.16', openrouterId: 'typesafe/jev-1.16' }
+    expect(matchOfficialModel('jev-1.16.0', [jev])?.name).toBe('jev-1.16')
+  })
 })

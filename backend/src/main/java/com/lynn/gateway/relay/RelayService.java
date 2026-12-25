@@ -6,6 +6,7 @@ import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.observability.GatewayMetrics;
 import com.lynn.gateway.observability.TraceDiagnostics;
 import com.lynn.gateway.protocol.ProtocolAdapter;
+import com.lynn.gateway.protocol.endpoint.RelayOperation;
 import com.lynn.gateway.ratelimit.KeyRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -45,9 +46,10 @@ public class RelayService {
         execute(new RelayContext(protocol, RelayOperation.CHAT, req, res));
     }
 
-    /** 处理标准 OpenAI {@code POST /v1/embeddings} 向量化请求，完整复用鉴权、限流、路由、熔断、计费与 Trace 链路。 */
-    public void handleEmbedding(ProtocolAdapter protocol, HttpServletRequest req, HttpServletResponse res) throws IOException {
-        execute(new RelayContext(protocol, RelayOperation.EMBEDDING, req, res));
+    /** 处理向量、决策等非对话请求，完整复用鉴权、限流、路由、熔断、计费与 Trace 链路；{@code protocol} 决定鉴权头与错误格式。 */
+    public void handle(ProtocolAdapter protocol, RelayOperation operation, HttpServletRequest req, HttpServletResponse res)
+            throws IOException {
+        execute(new RelayContext(protocol, operation, req, res));
     }
 
     private void execute(RelayContext ctx) throws IOException {
@@ -98,9 +100,9 @@ public class RelayService {
 
     private void settle(RelayContext ctx) {
         if (!ctx.hasPrefixSnapshotSource() && ctx.body() != null) {
-            ctx.deferPrefixSnapshot(() -> ctx.isEmbedding()
-                    ? traceDiagnostics.captureEmbeddingBody(ctx.body())
-                    : traceDiagnostics.captureBody(ctx.protocol(), ctx.body()));
+            ctx.deferPrefixSnapshot(() -> ctx.isChat()
+                    ? traceDiagnostics.captureBody(ctx.protocol(), ctx.body())
+                    : traceDiagnostics.captureEndpointBody(ctx.operation(), ctx.body()));
         }
         Usage u = ctx.usage();
         long totalTokens = Math.max(0, u.input) + Math.max(0, u.output)
