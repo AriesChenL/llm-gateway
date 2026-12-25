@@ -23,7 +23,7 @@ const visible = computed({
 })
 
 const form = ref<TraceHeaderSettings>({
-  sessionHeaders: ['X-Session-Id', 'X-Conversation-Id'],
+  sessionHeaders: ['X-Session-Id', 'X-Conversation-Id', 'X-Claude-Code-Session-Id', 'Session-Id'],
   tagPrefix: 'X-Tag-',
   extraHeaders: [],
   sessionAffinityEnabled: true,

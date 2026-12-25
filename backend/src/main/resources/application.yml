@@ -28,6 +28,8 @@ spring:
       ddl-auto: none
     open-in-view: false
   cache:
+    # 必须写明：存在 Redis 连接时 Spring 会自动改用 Redis 缓存，而目录对象不能序列化，所有请求都会 500
+    type: caffeine
     cache-names: apiKeys,channels,prices,modelNames,modelResolution,modelFallbacks,modelFallbackPolicies
     # 后台修改会立即清缓存；30 秒过期只是多实例部署时的兜底
     caffeine:

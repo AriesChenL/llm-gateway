@@ -35,14 +35,14 @@
 
 | 领域 | 能力说明 |
 | :--- | :--- |
-| **多协议透明转译** | 对外暴露 OpenAI Chat、OpenAI Responses、Anthropic Messages、OpenAI Embeddings 与 Models 五大入口；**同协议零损耗直通**（保留 `cache_control`、`thinking` 等最新扩展字段），**跨协议经统一 IR + 官方 SDK 双向转译**。 |
-| **Prompt Cache 优化与诊断** | 基于**加权 Rendezvous Hashing** 实现会话粘性路由，减少多渠道漂移导致的缓存击穿；每条 Trace 自动记录 `systemHash` / `prefixHash` 前缀指纹与脱敏请求快照，一键定位缓存未命中原因。 |
+| **多协议透明转译** | 对外暴露 OpenAI Chat、OpenAI Responses、Anthropic Messages、OpenAI Embeddings 与 Models 五大入口；**同协议原样直通**，**跨协议经统一 IR 双向转换**，工具调用、思考内容、结构化输出、图片与 PDF 都会带过去，目标上游放不下的内容明确返回 400。Claude Code、Codex 可直接接 DeepSeek、Gemini、GLM 跑多轮工具调用。 |
+| **Prompt Cache 优化与诊断** | 基于**加权 Rendezvous Hashing** 实现会话粘性路由，减少多渠道漂移导致的缓存失效；每条 Trace 记录 `systemHash` / `prefixHash` 前缀指纹与脱敏请求快照，便于对比两次请求的前缀差异；OpenAI 客户端接 Claude 时自动标记缓存断点。 |
 | **高可用与自定义降级路径** | 实时统计各渠道 **P90 TTFT**，响应变慢时自动降权；支持热改熔断规则、**自定义降级路径**（混排指定渠道与自动路由节点，支持按错误类型 / 空响应 / 拒答触发，并在跨渠道/跨模型切换时自动清洗思考签名与专有推理参数）与 **模型 × 渠道容灾矩阵**。 |
-| **Agent 会话归类与回溯** | 面向 ReAct Agent 等多轮编排场景，支持自定义 **Session Header**、Tag 前缀与额外采集头；自动聚合同一会话的每轮调用、耗时、降级与费用，提供**时间轴正序回溯**与可选 **Session 亲和路由**。 |
+| **Agent 会话归类与回溯** | 自动认出 **Claude Code** 与 **Codex** 的会话，其他客户端可用自定义 **Session Header**；聚合同一会话的每轮调用、耗时、降级与费用，提供**时间轴正序回溯**与可选 **Session 亲和路由**。 |
 | **Agent CLI 与受控管理令牌** | 内置零运行时依赖 CLI（`llmgw`，管道/非交互终端自动输出 JSON）及 [`cli/SKILL.md`](cli/SKILL.md)；支持签发可吊销、按 **`read` / `keys` / `routing` / `admin`** 隔离的 `agw_adm_...` 管理令牌，无需暴露 `GATEWAY_ADMIN_TOKEN`，审计日志自动标记操作者（`master` / `cli:<name>`）。 |
 | **精准计费与灵活定价** | 美元/百万 Token 四维明码标价（输入 / 输出 / 缓存读 / 缓存写），支持 **OpenRouter 官方标价一键同步**、**上下文阶梯价（整段/超额累进）**、**分时峰谷折扣（支持时区与跨午夜）**、**渠道级计费倍率（支持 0 倍免费渠道）** 与实时试算器；免费模型自动豁免余额拦截。 |
 | **API Key 细粒度治理** | 支持 **RPM + TPM** 双维滑动窗口限流、日/周/月/总计周期预算、**预算用尽自动降级至低价模型**不断流、模型白名单、自动过期时间，以及客户端来源自动识别（Claude Code / Cursor / Codex CLI / Cherry Studio）。 |
-| **高性能异步热路径** | 基于 Java 25 虚拟线程 + Caffeine 本地缓存 + **异步批量聚合结算**（按用户聚合扣费 + PostgreSQL 批量写入 `request_logs`，停机自动排空零丢账），本地 Mock 实测近 **20,000 RPS**、稳态额外延迟 **1–4 ms**。 |
+| **高性能异步热路径** | 基于 Java 25 虚拟线程 + Caffeine 本地缓存 + **异步批量结算**；数据库故障时结算先存本地文件、恢复后自动补录，同一请求只扣一次。 |
 | **运维与多实例闭环** | 原生内置**飞书 / 企微 / Slack / Discord / 自定义 HMAC Webhook** 告警、全量操作审计日志、脱敏配置快照导出与 Dry-Run 原子导入、Prometheus 指标与探针；配置 `REDIS_URL` 即平滑切换多实例分布式协同。 |
 
 ---
@@ -66,35 +66,21 @@
 | `openai` | OpenAI 及任意 OpenAI 兼容中转 | ✅ | ✅ | 支持 Chat / Embeddings，流式自动补全 `include_usage` |
 | `openai_responses` | OpenAI Responses 原生上游 | ✅ | ✅ | 原生透传 `previous_response_id`、Reasoning 与内置工具 |
 | `anthropic` | Anthropic Claude 官方及兼容中转 | ✅ | ✅ | 原生保留 `anthropic-beta`、`cache_control`、`thinking` |
-| `gemini` | Google Gemini (AI Studio) | ✅ | ✅ | 对话经官方 GenAI SDK 适配；Embeddings 自动转译 `:batchEmbedContents` |
-| `deepseek` | DeepSeek 官方 API | ✅ | ✅ | 完整解析缓存命中与推理字段 |
+| `gemini` | Google Gemini (AI Studio) | ✅ | ✅ | 思考签名自动往返，Agent 多轮工具调用可用；Embeddings 自动转译 `:batchEmbedContents` |
+| `deepseek` | DeepSeek 官方 API | ✅ | ✅ | 完整解析缓存命中与推理字段，按要求回传历史思考内容 |
 | `glm` | 智谱 BigModel (GLM) | ✅ | ✅ | 对话与 Embeddings 均支持，兼容官方 v4 流式用量 |
 
 ---
 
 ## ⚡ 性能基准
 
-参考 [`BerriAI/ai-gateway-bench`](https://github.com/BerriAI/ai-gateway-bench) 评测方法，在确定性本地 Mock 上游下剥离真实模型推理耗时，以 **`额外延迟 = 经网关延迟 − 直连 Mock 延迟`** 衡量网关自身转发与完整治理开销。
+在确定性本地 Mock 上游下剥离真实模型推理耗时，以 **`额外延迟 = 经网关延迟 − 直连 Mock 延迟`** 衡量网关自身开销。
 
 > [!NOTE]
-> **环境与口径说明**：
-> - **`llm-gateway` 实测环境**：Apple M5 Pro（15 核 / 48 GB）+ 本地 Docker PostgreSQL 16，全功能开启（虚拟 Key 鉴权 + 账户缓存 + 异步批量扣费与全量 `request_logs` 落库 + Prometheus 指标）。
-> - **竞品参考数据**：引自 `BerriAI/ai-gateway-bench` 公开结果（4 vCPU / 16 GiB 云主机，`RPS / ($/hr)` 按 AWS `t3.xlarge` `$0.1664/hr` ≈ `$0.0416 / vCPU·hr` 折算）。由于本机 Apple Silicon 单核 IPC 高于云主机 x86 vCPU，跨硬件绝对值仅供参考量级。
-
-### 横向对比总览
-
-| 网关（运行时） | 额外 p99 延迟（Added） | 持续吞吐（RPS） | CPU 占用（核） | 峰值内存 RSS | 效率 `RPS / ($/hr)` |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| LiteLLM Rust (Beta) *(Rust)* | ~0.66 – 0.7 ms（全功能 ~1.8 ms） | ~2,814 | ~0.15 – 0.24 | ~21.8 – 35 MiB | ~283,833 |
-| Portkey OSS *(Node/TS)* | ~2.3 ms | — | — | ~90.4 MB | — |
-| Bifrost *(Go)* | ~4.5 ms | ~2,744 | ~1.04 | ~199.1 MB | ~63,246 |
-| LiteLLM Python (v1) *(Python)* | ~257.7 ms | — | ~2.9 | ~329.5 MB+ | — |
-| **`llm-gateway` *(Java 25)*** | **1.76 ms**（500 RPS 稳态）<br>**2.21 ms**（SSE 18k RPS）<br>**4.27 ms**（非流式 19.9k RPS） | **19,917.6**（非流式）<br>**18,106.4**（SSE 流式） | **0.187**（500 RPS）<br>**0.295**（1,000 RPS）<br>**3.48**（19.9k RPS） | **44.2 MB**（空闲）<br>**352 – 425 MB**（常规）<br>**869 MB**（20k RPS） | **137,796**（非流式）<br>**120,223**（SSE 流式） |
-
-> 完整 4 个维度累计压测 **407,031** 次请求，**0 错误**、异步队列 **0 溢出**；结束后核对 PostgreSQL，407,031 条 Trace 与累计扣费 `$68.3812080000` **100% 精确落库**。
+> 数据测于 2026-12-14 的版本，环境为 Apple M5 Pro（15 核 / 48 GB）+ 本地 Docker PostgreSQL 16，全功能开启。只反映这台机器上的量级，不能与其他网关在别的硬件、别的 Mock 上测得的数字直接比较。
 
 <details>
-<summary><strong>展开查看分维度完整实测数据（Open-Loop 扫频 / 持续极限 / 4 MB 1M-Token 大上下文 / Key 预算校验）</strong></summary>
+<summary><strong>展开查看分维度完整实测数据（固定速率 / 持续极限 / 大上下文）</strong></summary>
 
 #### 1. Open-Loop 固定速率扫频（付费非流式，每档 6 秒）
 
@@ -108,10 +94,10 @@
 
 #### 2. 持续极限吞吐（10 秒稳态，`c=64`）
 
-| 模式 | 持续 RPS | 额外 p50 | 额外 p95 | 额外 p99 | 平均 CPU 核数 | 峰值 RSS | 效率 `RPS / ($/hr)` | 错误数 |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 付费非流式 (`c=64`) | 19,917.6 | +1.21 ms | +2.51 ms | +4.27 ms | 3.475 | 869.0 MB | 137,796 | 0 |
-| 付费 SSE 流式 (`c=64`) | 18,106.4 | +1.09 ms | +2.08 ms | +2.21 ms | 3.620 | 838.5 MB | 120,223 | 0 |
+| 模式 | 持续 RPS | 额外 p50 | 额外 p95 | 额外 p99 | 平均 CPU 核数 | 峰值 RSS | 错误数 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 付费非流式 (`c=64`) | 19,917.6 | +1.21 ms | +2.51 ms | +4.27 ms | 3.475 | 869.0 MB | 0 |
+| 付费 SSE 流式 (`c=64`) | 18,106.4 | +1.09 ms | +2.08 ms | +2.21 ms | 3.620 | 838.5 MB | 0 |
 
 #### 3. 大上下文载荷 + SSE 流式（1 KB → 4 MB / ~1M tokens）
 
@@ -121,13 +107,6 @@
 | 100 KB (~25K tok) | 4,091.7 | 1.02 ms | +0.63 ms | +15.45 ms | +0.65 ms | +15.58 ms | 849.3 MB | 0 |
 | 1 MB (~250K tok) | 827.8 | 4.24 ms | +3.21 ms | +11.31 ms | +3.24 ms | +11.35 ms | 896.2 MB | 0 |
 | 4 MB (~1M tok) | 214.1 | 17.24 ms | +13.46 ms | +13.78 ms | +13.52 ms | +13.85 ms | 1,205.3 MB | 0 |
-
-#### 4. 开启 API Key 周期预算强制校验（~40 万行 `request_logs` 下实时聚合）
-
-| 目标速率 | 实际 RPS | 网关 p50 | 额外 p50 | 额外 p95 | 额外 p99 | 稳态 RSS | 错误数 |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50 RPS（开启月预算） | 50.1 | 2.40 ms | +2.09 ms | +3.50 ms | +14.54 ms | — | 0 |
-| 100 RPS（开启月预算） | 100.1 | 2.44 ms | +2.05 ms | +10.41 ms | +28.49 ms | 211.8 MB | 0 |
 
 </details>
 
@@ -145,22 +124,24 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-启动后访问（端口由 `.env` 的 `GATEWAY_PORT` 控制，默认 `8080`；默认只监听本机，对外提供服务请放在 HTTPS 反向代理之后，或设置 `GATEWAY_BIND=0.0.0.0`）：
-- **管理后台**：`http://localhost:8080/`（使用 `GATEWAY_ADMIN_TOKEN` 登录）
-- **网关 API**：`http://localhost:8080/v1/chat/completions`、`/v1/responses`、`/v1/messages`、`/v1/embeddings`、`/v1/models`
-- **健康检查**：`GET http://localhost:8080/healthz`（Actuator `/actuator/*` 与 Prometheus 指标默认仅在容器内网暴露）
+启动后打开 `http://localhost:8080/`，用 `GATEWAY_ADMIN_TOKEN` 登录。第一次使用会进入「快速开始」：选厂商、填上游 Key、勾选模型，就能拿到可以直接用的 API Key。
+
+- **网关 API**：`http://localhost:8080/v1/...`；**健康检查**：`GET /healthz`（`/actuator/*` 与 Prometheus 指标只在容器内网可见）
+- **端口**：由 `.env` 的 `GATEWAY_PORT` 控制，**默认只监听本机**。对外提供服务请看下面的[公网部署](#公网部署)。
+- **后端的 `GATEWAY_*` 选项**都可以直接写进 `.env`，见[环境变量清单](#%EF%B8%8F-生产配置与管理接口)。
 
 ### 方式二：本地开发运行
 
-需要 **Java 25**、**Node.js 20+** 与 **Docker**（用于启动 PostgreSQL）：
+需要 **Java 25**、**Node.js 22.12+** 与 **Docker**（用于启动 PostgreSQL）：
 
 ```bash
-# 1. 启动 PostgreSQL（如需本地测试多实例模式，追加 redis）
-docker compose up -d postgres
+# 1. 启动 PostgreSQL（账号、密码、库名都是 gateway，与后端默认值一致）
+docker run -d --name llm-gateway-dev-db -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=gateway -e POSTGRES_PASSWORD=gateway -e POSTGRES_DB=gateway postgres:16
 
 # 2. 启动后端（默认监听 8080）
 cd backend
-export GATEWAY_SECRET=$(openssl rand -base64 32)
+export GATEWAY_SECRET=$(openssl rand -base64 32)   # 请保存下来：换了它，已保存的上游 Key 就解不开了
 export GATEWAY_ADMIN_TOKEN=change-me-to-a-strong-token
 # export REDIS_URL=redis://localhost:6379   # 可选：开启 Redis 多实例模式
 mvn spring-boot:run
@@ -173,7 +154,7 @@ npm run dev
 
 ### 调用示例
 
-在后台依次配置 **模型目录**（支持一键同步 OpenRouter 标价）→ **上游渠道** → **用户与 API Key** 后即可接入：
+用「快速开始」拿到 API Key 后即可接入。手动配置的顺序是：**模型**（要定价，没定价的模型返回 503）→ **渠道** → **用户**（要充值，余额为 0 时付费模型返回 402）→ **API Key**。
 
 ```bash
 # OpenAI Chat Completions
@@ -210,10 +191,10 @@ curl http://localhost:8080/v1/embeddings \
 
 ```mermaid
 flowchart LR
-    Client["Client (Claude Code / Cursor / Codex / SDK)"] --> Filter["Relay Filter Chain (Auth · Parse · Model · RateLimit · Billing)"]
+    Client["Client (Claude Code / Cursor / Codex / SDK)"] --> Filter["Relay Filter Chain (Auth · Parse · RateLimit · Model · Billing)"]
     Filter --> Router["Affinity Router (Rendezvous Hash + TTFT Soft-Degrade + Breaker)"]
     Router -->|"Same Protocol"| Pass["Zero-Loss Passthrough (OkHttp Pool 256)"]
-    Router -->|"Cross Protocol"| IR["Unified IR + Official Vendor SDKs"]
+    Router -->|"Cross Protocol"| IR["Unified IR (Protocol Adapters)"]
     Pass --> Up["Upstream Providers (OpenAI · Anthropic · Gemini · DeepSeek · GLM)"]
     IR --> Up
     Filter -.->|"Async Batch (256 / 100ms)"| PG[("PostgreSQL 16 (Users · Logs · Audit)")]
@@ -237,9 +218,9 @@ flowchart LR
 
 | 包名 | 职责 | 扩展方式 |
 | :--- | :--- | :--- |
-| `relay` | 转发入口与责任链：鉴权 → 解析 → 模型解析 → 限流 → 额度检查 → 转发 → 异步结算 | 新增步骤实现 `RelayFilter` |
+| `relay` | 转发入口与责任链：鉴权 → 解析 → 限流 → 模型解析 → 额度检查 → 转发 → 异步结算 | 新增步骤实现 `RelayFilter` |
 | `protocol` | 多协议适配器与统一 IR（`protocol/ir`、`protocol/embedding`） | 新协议实现 `ProtocolAdapter` / `EmbeddingAdapter` |
-| `upstream` | OkHttp 4.12 高并发直连/代理客户端、流空闲超时守卫及 `upstream/sdk` 厂商官方 SDK 执行器 | 新厂商 SDK 实现 `VendorSdkExecutor` |
+| `upstream` | OkHttp 4.12 直连 / 代理客户端与流空闲超时守卫；六种协议共用 | — |
 | `routing` | 渠道选择策略（默认加权 Rendezvous Hashing `AffinityChannelSelector`） | 替换策略实现 `ChannelSelector` |
 | `breaker` | 渠道熔断（`ChannelHealthBackend`）、TTFT 软降级（`ChannelLatencyStore`）与熔断规则 | 新规则新增 `BreakerRule` Bean |
 | `billing` | 短 TTL 账户缓存（`AccountCache`）、周期预算校验、标准/阶梯/分时计价引擎与异步批量结算队列 | 自定义计价实现 `PricingPolicy` |
@@ -298,11 +279,48 @@ llmgw matrix
 - **告警防刷屏与清理互斥**：Redis `SET NX EX` 跨实例冷却去重；Trace 两级留存清理通过 PostgreSQL Advisory Lock 互斥执行。
 - **缓存失效广播与 Fail-Open**：管理端变更后经 Redis Pub/Sub 即时广播失效（含用户余额缓存）；默认 `gateway.redis.fail-open=true`，Redis 抖动时不阻塞线上请求。
 
+### 公网部署
+
+网关自身只提供 HTTP，请在前面放一层 HTTPS 反向代理，并限制后台只能从可信网络访问。以 Caddy 为例：
+
+```caddyfile
+gateway.example.com {
+  @blocked {
+    path /admin/*
+    not remote_ip 203.0.113.0/24   # 换成你自己的办公网或 VPN 网段
+  }
+  respond @blocked 403
+  reverse_proxy 127.0.0.1:8080 {
+    flush_interval -1              # 流式输出不缓冲
+  }
+}
+```
+
+`GATEWAY_ADMIN_TOKEN` 请用 `openssl rand -hex 24` 生成。请求与回答的内容默认保存 7 天，不需要时在 `.env` 里设 `GATEWAY_TRACE_STORE_REQUEST_PREVIEW=false`。
+
+### 备份与恢复
+
+后台「审计与备份」导出的是配置，**不含用户、余额、API Key 和上游 Key**，不能代替数据库备份。
+
+```bash
+# 备份（建议每天执行，并把 .env 里的 GATEWAY_SECRET 单独保管：丢了它，数据库里的上游 Key 都解不开）
+docker compose exec -T postgres pg_dump -U gateway -Fc gateway > gateway-$(date +%F).dump
+
+# 恢复到一套新环境（使用原来的 GATEWAY_SECRET）
+docker compose up -d postgres
+docker compose exec -T postgres pg_restore -U gateway -d gateway --clean --if-exists < gateway-2026-01-01.dump
+docker compose up -d
+```
+
 ### 关键行为约束
 
-- **异步批量结算**：请求结束后先扣减本地账户缓存，再经有界队列（默认 256 条 / 100ms）单事务按 `userId` 升序聚合扣费并批量写入 `request_logs`；队列满载自动回退同步落库，优雅停机排空全部在途记录。
+- **异步批量结算**：请求结束后先扣减本地余额缓存，再按批（默认 256 条 / 100ms）在一个事务里扣费、累加 Key 花费账本并写入 `request_logs`。
+  - 数据库不可用时整批存到 `GATEWAY_BILLING_JOURNAL_DIR`，恢复后自动补录，按 trace 去重不会重复扣费；个别写不进去的记录存到同目录的 `rejected.jsonl`，需要人工处理。
+  - 优雅停机会排空全部在途记录。进程被强杀时，内存里还没落库的部分（通常不到一秒）和进行中的请求会丢失。
+- **额度占用**：请求发出前按预估花费占用余额与预算，避免并发冲过头；占满时返回 429，稍后可重试。上游没给用量或中途断开时按内容长度估算计费，并在 Trace 里标明。
+- **断流处理**：还没向客户端发出内容时自动换渠道；已经发出一部分则补一帧错误，不会把半截回答伪装成正常结束。
 - **请求体与超时**：后端请求体上限 30 MB（Nginx 预留 32 MB）；默认连接超时 10s、流式首包 60s、非流式 600s、流式帧间空闲超时 120s（超时立即 cancel 底层 OkHttp Call）。
-- **安全加密**：上游渠道 Key、代理密码与 Webhook 签名密钥均经 AES-GCM 加密落库，管理接口与配置导出永不回显明文。
+- **安全加密**：上游渠道 Key、代理密码、Webhook 地址与签名密钥均经 AES-GCM 加密落库，管理接口与配置导出不回显明文；渠道换主机时必须重新填写上游 Key。
 
 <details>
 <summary><strong>展开查看环境变量清单</strong></summary>
@@ -322,6 +340,9 @@ llmgw matrix
 | `GATEWAY_BILLING_FLUSH_INTERVAL` | — | `100ms` | 异步批处理最大刷盘间隔 |
 | `GATEWAY_BILLING_ACCOUNT_CACHE_TTL` | — | `1s` | 账户余额本地缓存 TTL |
 | `GATEWAY_TRACE_STORE_REQUEST_PREVIEW` | — | `true` | 是否记录脱敏上游请求预览（用于缓存前缀诊断） |
+| `GATEWAY_BILLING_JOURNAL_DIR` | — | `data/billing-journal` | 数据库故障时暂存结算记录的目录（compose 已挂载持久卷） |
+| `GATEWAY_SHUTDOWN_TIMEOUT` | — | `120s` | 停机时等待进行中请求的最长时间；compose 的 `stop_grace_period` 要比它大 |
+| `GATEWAY_PORT` / `GATEWAY_BIND` | — | `8080` / `127.0.0.1` | compose 对外端口与监听地址 |
 | `ACTUATOR_HEALTH_DETAILS` | — | `never` | Actuator 健康检查详情策略（`never` / `when-authorized` / `always`） |
 
 </details>
@@ -371,10 +392,11 @@ cd cli && npm run typecheck && npm run test:run && npm run build
 
 ## 🗺️ 路线图
 
-以下为下一阶段聚焦网关核心能力的演进方向：
+按优先级排列：
 
-- [ ] **渠道分组 / 标签路由（Group 隔离）**：支持按用户或 API Key 绑定渠道分组（如生产直连组 vs 测试/低价中转组）
-- [ ] **上游渠道保护与多 Key 轮询池**：渠道级并发/RPM 上限保护，支持单渠道挂载多个上游 Key 自动轮询与独立冷却
-- [ ] **云原生托管上游协议**：接入 Azure OpenAI、AWS Bedrock 与 Google Vertex AI
-- [ ] **网关侧精确响应缓存**：高频确定性请求与 Embeddings 结果经 Redis 秒回零费用
-- [ ] **更多协议细节与非对话端点**：Anthropic `POST /v1/messages/count_tokens`、`/v1/rerank` 及多模态扩展
+- [ ] **渠道并发与 RPM 保护**：给每个上游渠道设上限，在触发上游 429 之前就分流
+- [ ] **自动说明缓存为什么没命中**：对比同一会话的上一次请求，直接指出是 System 变了、换了渠道还是间隔过长
+- [ ] **渠道分组**：按用户或 API Key 限定可用渠道（如官方直连组与低价中转组）
+- [ ] **Azure OpenAI / AWS Bedrock 渠道模板**：两家都提供兼容接口，用真实账号验证后补上模板与说明
+
+暂不做：网关侧响应缓存（Agent 场景很难命中）、单渠道多 Key 轮询（会打散 Prompt Cache，可以建多个同优先级渠道代替）、支付与兑换码。

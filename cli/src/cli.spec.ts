@@ -110,6 +110,23 @@ describe('llmgw CLI', () => {
     expect(resolveAuth('https://evil.example', undefined, withEnv)).toBeNull()
   })
 
+  it('sets up a channel and a priced model without exposing the upstream key in arguments', async () => {
+    const env = { ...tempConfigEnv(), LLMGW_URL: 'https://gw', LLMGW_TOKEN: 't', UPSTREAM_API_KEY: 'up-key' }
+    const sent: { method: string; url: string; body: any }[] = []
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      sent.push({ method: init.method!, url, body: init.body ? JSON.parse(String(init.body)) : null })
+      return mockResponse(200, init.method === 'GET' ? [{ name: 'gpt-x', aliases: ['x'] }] : { id: 1 })
+    }) as unknown as typeof fetch
+    const io = { stdout: () => {}, stderr: () => {}, isTTY: false, env, fetchImpl }
+    expect(await runCli(['models', 'set', 'gpt-x', '--input', '2', '--output', '8'], io)).toBe(0)
+    expect(sent.at(-1)?.body).toMatchObject({ name: 'gpt-x', cacheReadPrice: 2, aliases: ['x'] })
+    expect(await runCli(['channels', 'create', '--name', 'c', '--protocol', 'openai', '--base-url', 'https://u', '--models', 'gpt-x,mini=gpt-mini'], io)).toBe(0)
+    expect(sent.at(-1)?.body).toMatchObject({
+      apiKey: 'up-key',
+      deployments: [{ model: 'gpt-x', upstreamModel: null }, { model: 'mini', upstreamModel: 'gpt-mini' }],
+    })
+  })
+
   it('provisions an API key via keys create with exact backend DTO fields', async () => {
     let capturedBody: Record<string, unknown> | null = null
     let capturedUrl = ''

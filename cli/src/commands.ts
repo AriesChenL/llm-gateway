@@ -36,8 +36,8 @@ const ROOT_HELP = `llmgw — LLM Gateway Agent & Ops CLI
   users      用户与余额管理 (list | create | rename | topup)
   keys       业务 API Key 签发与治理 (list | create | update | disable)
   tokens     Agent 管理令牌签发与吊销 (list | create | update | revoke)
-  models     模型目录与自定义降级路径 (list | set-fallback | clear-fallback | delete)
-  channels   上游渠道与熔断诊断 (list | health | test | reset-breaker)
+  models     模型目录、价格与自定义降级路径 (list | set | set-fallback | clear-fallback | delete)
+  channels   上游渠道与熔断诊断 (list | create | health | test | reset-breaker)
   matrix     模型 × 渠道容灾矩阵
   logs       请求 Trace 检索与详情 (list | show)
   sessions   ReAct Agent 会话归类与回溯 (list | replay | settings | set-settings)
@@ -112,12 +112,18 @@ const GROUP_HELP: Record<string, string> = {
                                                           --steps "1:claude-sonnet-4-6,gpt-5.2,2:deepseek-chat!"
                                                           也可直接用 --file <path> 传入完整 FallbackPolicy JSON。
   llmgw models clear-fallback <model>                     清空模型的自定义降级路径，恢复默认同模型故障转移
+  llmgw models set <model> --input <usd> --output <usd> [--cache-read <usd>] [--cache-write <usd>] [--aliases a,b]
+                                                          新增模型或修改价格（美元 / 百万 Token；缓存价缺省时按输入价）
   llmgw models delete <model>                             从模型目录删除指定对外模型
 `,
   channels: `llmgw channels — 上游渠道与熔断管理
 
 子命令:
   llmgw channels list                                     列出全部上游渠道及映射模型
+  llmgw channels create --name <name> --protocol <openai|openai_responses|anthropic|gemini|deepseek|glm>
+                    --base-url <url> --models m1,m2=upstream-name [--api-key-env <变量名>] [--priority <n>]
+                                                          新增上游渠道。上游 Key 从环境变量读取（默认 UPSTREAM_API_KEY），
+                                                          不接受命令行明文，避免留在 shell 历史里
   llmgw channels health                                   查看所有渠道熔断状态、降速状态与 P90 TTFT
   llmgw channels test <channelId> [--model <name>]        发最小请求探测渠道连通性（不计费、不写 Trace）
   llmgw channels reset-breaker <channelId>                手动重置渠道熔断器为 CLOSED
@@ -574,10 +580,10 @@ async function handleModels(args: string[], flags: Record<string, string | boole
     const data = await client.request<Array<Record<string, unknown>>>('GET', '/models')
     printOutput(io, flags, data, (rows) =>
       formatTable(rows, [
-        { header: '模型名', value: (r) => String(r.model ?? '') },
+        { header: '模型名', value: (r) => String(r.name ?? '') },
         { header: '别名', value: (r) => (Array.isArray(r.aliases) && r.aliases.length ? r.aliases.join(',') : '-') },
-        { header: '输入价/1M', value: (r) => formatUsd(r.inputPricePerMillion), align: 'right' },
-        { header: '输出价/1M', value: (r) => formatUsd(r.outputPricePerMillion), align: 'right' },
+        { header: '输入价/1M', value: (r) => formatUsd(r.inputPrice), align: 'right' },
+        { header: '输出价/1M', value: (r) => formatUsd(r.outputPrice), align: 'right' },
         {
           header: '自定义降级',
           value: (r) => {
@@ -637,6 +643,26 @@ async function handleModels(args: string[], flags: Record<string, string | boole
     return
   }
 
+  if (sub === 'set') {
+    const name = requirePositional(args, 1, 'model')
+    const inputPrice = numFlag(flags, 'input')
+    const outputPrice = numFlag(flags, 'output')
+    if (inputPrice == null || outputPrice == null) throw new UsageError('需要提供 --input 与 --output 单价（免费模型填 0）')
+    // 接口是整体覆盖，先取回现有别名，避免改价时把别名清掉
+    const existing = (await client.request<Array<Record<string, unknown>>>('GET', '/models')).find((m) => m.name === name)
+    const aliases = strFlag(flags, 'aliases')?.split(',').map((a) => a.trim()).filter(Boolean)
+    await client.request('PUT', '/models', {
+      name,
+      inputPrice,
+      outputPrice,
+      cacheReadPrice: numFlag(flags, 'cache-read') ?? inputPrice,
+      cacheWritePrice: numFlag(flags, 'cache-write') ?? inputPrice,
+      aliases: aliases ?? existing?.aliases ?? [],
+    })
+    printOutput(io, flags, { ok: true, model: name }, () => `模型 ${name} 已保存`)
+    return
+  }
+
   if (sub === 'delete') {
     const model = requirePositional(args, 1, 'model')
     await client.request('DELETE', `/models${buildQuery({ name: model })}`)
@@ -661,9 +687,31 @@ async function handleChannels(args: string[], flags: Record<string, string | boo
         { header: '状态', value: (r) => (r.enabled ? '启用' : '停用') },
         { header: '优先级', value: (r) => r.priority as number, align: 'right' },
         { header: '权重', value: (r) => r.weight as number, align: 'right' },
-        { header: '模型数', value: (r) => (Array.isArray(r.models) ? r.models.length : 0), align: 'right' },
+        { header: '模型数', value: (r) => Object.keys((r.deployments as object) ?? {}).length, align: 'right' },
       ]),
     )
+    return
+  }
+
+  if (sub === 'create') {
+    const envName = strFlag(flags, 'api-key-env') ?? 'UPSTREAM_API_KEY'
+    const apiKey = io.env[envName]?.trim()
+    if (!apiKey) throw new UsageError(`请先把上游 Key 放进环境变量 ${envName}`)
+    const deployments = requireFlag(flags, 'models').split(',').map((item) => {
+      const [model, upstreamModel] = item.split('=').map((x) => x.trim())
+      return { model, upstreamModel: upstreamModel || null }
+    })
+    const data = await client.request<unknown>('POST', '/channels', {
+      name: requireFlag(flags, 'name'),
+      protocol: requireFlag(flags, 'protocol'),
+      baseUrl: requireFlag(flags, 'base-url'),
+      apiKey,
+      deployments,
+      priority: intFlag(flags, 'priority') ?? 0,
+      weight: 1,
+      enabled: true,
+    })
+    printOutput(io, flags, data, () => `渠道 ${flags.name} 已创建`)
     return
   }
 

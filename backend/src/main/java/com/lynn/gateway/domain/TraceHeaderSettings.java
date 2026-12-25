@@ -19,7 +19,9 @@ public record TraceHeaderSettings(
         List<String> extraHeaders,
         boolean sessionAffinityEnabled) {
 
-    public static final List<String> DEFAULT_SESSION_HEADERS = List.of("X-Session-Id", "X-Conversation-Id");
+    /** 后两个分别由 Claude Code 与 Codex 自动携带。 */
+    public static final List<String> DEFAULT_SESSION_HEADERS = List.of(
+            "X-Session-Id", "X-Conversation-Id", "X-Claude-Code-Session-Id", "Session-Id");
     public static final String DEFAULT_TAG_PREFIX = "X-Tag-";
     public static final int MAX_SESSION_HEADERS = 10;
     public static final int MAX_EXTRA_HEADERS = 20;

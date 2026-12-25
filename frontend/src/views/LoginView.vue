@@ -17,8 +17,9 @@ async function login() {
   adminToken.set(token.value.trim())
   loading.value = true
   try {
-    await api('GET', '/models')
-    router.push('/stats')
+    // 还没有任何渠道说明是第一次用，直接带去配置
+    const channels = await api<unknown[]>('GET', '/channels')
+    router.push(channels.length ? '/stats' : '/setup')
   } catch {
     // api() 已经清掉 token 并提示了原因
   } finally {
