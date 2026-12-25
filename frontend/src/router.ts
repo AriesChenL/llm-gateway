@@ -51,12 +51,16 @@ const router = createRouter({
   ],
 })
 
+/** 带上原来的地址，登录后回到那里；默认首页不用带。 */
+const loginRoute = (from: string) => ({ path: '/login', query: from === '/stats' ? {} : { redirect: from } })
+
 router.beforeEach((to) => {
-  if (to.path !== '/login' && !adminToken.get()) return '/login'
+  if (to.path !== '/login' && !adminToken.get()) return loginRoute(to.fullPath)
 })
 
 setUnauthorizedHandler(() => {
-  void router.push('/login')
+  const { path, fullPath } = router.currentRoute.value
+  if (path !== '/login') void router.push(loginRoute(fullPath))
 })
 
 // 同步浏览器标签页标题，并在登录后浏览器空闲时预加载监控统计页（含 ECharts），切回看板时秒开
