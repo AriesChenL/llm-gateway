@@ -14,21 +14,19 @@ import java.net.SocketException;
 import java.net.UnknownHostException;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.List;
 import javax.net.SocketFactory;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import okhttp3.Authenticator;
-import okhttp3.ConnectionPool;
 import okhttp3.Credentials;
 import okhttp3.Dns;
 import okhttp3.OkHttpClient;
 import okhttp3.Response;
 
 /**
- * 统一的出站代理适配工具：为 OkHttp（及基于 OkHttp 的各厂商官方 SDK）统一接入
+ * 统一的出站代理适配工具：为 OkHttp统一接入
  * {@code http://}、{@code https://}、{@code socks5://}、{@code socks5h://} 代理及认证凭据。
  *
  * <ul>
@@ -84,21 +82,6 @@ public final class ProxySupport {
                 builder.socketFactory(new Socks5SocketFactory(proxy));
             }
         }
-    }
-
-    /** 构建独立连接池的 {@link OkHttpClient}（适用于各官方 SDK 的代理通道）。 */
-    public static OkHttpClient newOkHttpClient(ProxyConfig proxy, Duration connectTimeout,
-                                               Duration readTimeout, Duration writeTimeout,
-                                               boolean retryOnConnectionFailure) {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .retryOnConnectionFailure(retryOnConnectionFailure)
-                .connectTimeout(connectTimeout)
-                .readTimeout(readTimeout)
-                .writeTimeout(writeTimeout)
-                .callTimeout(Duration.ZERO)
-                .connectionPool(new ConnectionPool());
-        applyProxy(builder, proxy);
-        return builder.build();
     }
 
     /** 构造标准 HTTP Basic 代理认证器，并防 407 死循环。 */

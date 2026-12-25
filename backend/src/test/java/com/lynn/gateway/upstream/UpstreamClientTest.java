@@ -70,28 +70,4 @@ class UpstreamClientTest {
         assertThat(UpstreamClient.resolveUri("https://open.bigmodel.cn/api/paas/v4", "/chat/completions"))
                 .isEqualTo(URI.create("https://open.bigmodel.cn/api/paas/v4/chat/completions"));
     }
-
-    @Test
-    void normalizesSdkBaseUrlsWithoutDuplicatingOrWipingHost() {
-        assertThat(UpstreamUrls.normalizeOpenAiSdkBaseUrl("https://api.openai.com/"))
-                .isEqualTo("https://api.openai.com/v1");
-        assertThat(UpstreamUrls.normalizeOpenAiSdkBaseUrl("https://api.openai.com/v1/"))
-                .isEqualTo("https://api.openai.com/v1");
-        assertThat(UpstreamUrls.normalizeOpenAiSdkBaseUrl("https://generativelanguage.googleapis.com/v1beta/openai/"))
-                .isEqualTo("https://generativelanguage.googleapis.com/v1beta/openai");
-        assertThat(UpstreamUrls.normalizeOpenAiSdkBaseUrl("https://open.bigmodel.cn/api/paas/v4"))
-                .isEqualTo("https://open.bigmodel.cn/api/paas/v4");
-
-        assertThat(UpstreamUrls.stripTrailingV1("https://api.anthropic.com/v1/"))
-                .isEqualTo("https://api.anthropic.com");
-        assertThat(UpstreamUrls.stripTrailingV1("https://api.anthropic.com"))
-                .isEqualTo("https://api.anthropic.com");
-
-        assertThat(UpstreamUrls.stripGeminiVersionSuffix("https://generativelanguage.googleapis.com/v1beta/"))
-                .isEqualTo("https://generativelanguage.googleapis.com");
-        assertThat(UpstreamUrls.stripGeminiVersionSuffix("https://generativelanguage.googleapis.com/v1"))
-                .isEqualTo("https://generativelanguage.googleapis.com");
-        assertThat(UpstreamUrls.stripGeminiVersionSuffix("https://generativelanguage.googleapis.com/"))
-                .isEqualTo("https://generativelanguage.googleapis.com");
-    }
 }

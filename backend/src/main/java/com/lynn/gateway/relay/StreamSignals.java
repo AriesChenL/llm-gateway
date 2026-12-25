@@ -3,11 +3,11 @@ package com.lynn.gateway.relay;
 import tools.jackson.databind.JsonNode;
 
 /** 识别三种入口协议的响应里的失败与正常结束标记。 */
-final class StreamSignals {
+public final class StreamSignals {
     private StreamSignals() {}
 
     /** 上游在 200 响应里报告的错误信息；没有报错返回 null。 */
-    static String errorOf(JsonNode node) {
+    public static String errorOf(JsonNode node) {
         if (node == null || !node.isObject()) return null;
         JsonNode error = node.path("error");
         if (error.isMissingNode() || error.isNull()) error = node.path("response").path("error");

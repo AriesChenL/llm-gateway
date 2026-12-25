@@ -1,6 +1,9 @@
 package com.lynn.gateway.protocol;
 
 import com.lynn.gateway.domain.Usage;
+import com.lynn.gateway.protocol.ir.CanonicalMessage;
+import com.lynn.gateway.protocol.ir.CanonicalRequest;
+import com.lynn.gateway.protocol.ir.ContentPart;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -60,5 +63,40 @@ public class DeepSeekChatAdapter extends AbstractOpenAiChatAdapter {
         usage.cacheWrite = Math.max(0, cacheWrite);
         usage.input = input;
         usage.output = u.path("completion_tokens").asLong(0);
+    }
+
+    /**
+     * 思考模式下带工具的请求必须回传此前每一轮的 {@code reasoning_content}，缺一轮就 400
+     * （https://api-docs.deepseek.com/guides/thinking_mode）；凑不齐时改为关闭思考。
+     */
+    @Override
+    protected boolean echoesReasoning(CanonicalRequest request) {
+        return !request.tools().isEmpty() && !thinkingDisabled(request);
+    }
+
+    private static boolean thinkingDisabled(CanonicalRequest request) {
+        if ("none".equals(request.options().reasoningEffort())) return true;
+        return !request.tools().isEmpty() && request.messages().stream()
+                .filter(m -> m.role() == CanonicalMessage.Role.ASSISTANT)
+                .anyMatch(m -> m.parts().stream().noneMatch(ContentPart.ReasoningPart.class::isInstance));
+    }
+
+    @Override
+    protected void applyOptions(ObjectNode body, CanonicalRequest request) {
+        applyJsonObjectOnly(body, request);
+        if (thinkingDisabled(request)) {
+            body.putObject("thinking").put("type", "disabled");
+        } else if (request.options().reasoningEffort() != null) {
+            body.put("reasoning_effort", switch (request.options().reasoningEffort()) {
+                case "minimal", "low" -> "low";
+                case "max" -> "max";
+                default -> "high";
+            });
+        }
+    }
+
+    @Override
+    protected void encodeFile(ObjectNode target, ContentPart.FilePart file) {
+        throw MediaParts.unsupported("files");
     }
 }

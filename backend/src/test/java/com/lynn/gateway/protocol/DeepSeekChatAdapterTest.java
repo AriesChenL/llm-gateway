@@ -99,7 +99,6 @@ class DeepSeekChatAdapterTest {
         events.addAll(decoder.decode(json.readTree("""
                 {"id":"ds-2","choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}],
                  "usage":{"prompt_tokens":50,"completion_tokens":10,"prompt_cache_hit_tokens":30,"prompt_cache_miss_tokens":20}}""")));
-        events.addAll(decoder.finish());
 
         StreamEncoder oaEnc = openai.newStreamEncoder("deepseek-r1");
         StringBuilder sse = new StringBuilder();

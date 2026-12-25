@@ -8,7 +8,4 @@ public interface StreamDecoder {
 
     List<CanonicalStreamEvent> decode(JsonNode event);
 
-    default List<CanonicalStreamEvent> finish() {
-        return List.of();
-    }
 }

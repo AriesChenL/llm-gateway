@@ -1,5 +1,6 @@
 package com.lynn.gateway.protocol;
 
+import com.lynn.gateway.common.Hashing;
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.protocol.ir.CanonicalMessage;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
@@ -22,6 +23,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
@@ -49,10 +51,9 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /** 允许在 IR extraParams 中向 Responses 上游透传的扩展键。 */
-    public static final Set<String> RESPONSES_EXTRA_KEYS = Set.of(
-            "previous_response_id", "parallel_tool_calls", "truncation", "store", "metadata",
-            "text", "include", "service_tier", "max_tool_calls", "user", "prompt_cache_key",
-            "safety_identifier", "background", "conversation", "prompt", "top_logprobs");
+    private static final Set<String> RESPONSES_EXTRA_KEYS = Set.of(
+            "truncation", "store", "metadata", "include", "service_tier", "max_tool_calls", "user", "prompt_cache_key",
+            "safety_identifier", "top_logprobs");
 
     @Override
     public Protocol protocol() {
@@ -189,6 +190,11 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public String upstreamErrorBody(int status, String message) {
+        return AbstractOpenAiChatAdapter.openAiErrorBody(status, message);
+    }
+
+    @Override
     public String streamErrorFrame(String type, String message) {
         ObjectNode event = JsonNodeFactory.instance.objectNode()
                 .put("type", "error").put("code", type).put("message", message);
@@ -225,6 +231,12 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
 
     @Override
     public CanonicalRequest decodeRequest(ObjectNode body, String upstreamModel, boolean stream) {
+        // 历史存在 OpenAI 服务端，别的上游拿不到；丢掉它模型会在没有上文的情况下作答
+        for (String key : List.of("previous_response_id", "conversation", "prompt")) {
+            if (!body.path(key).isMissingNode() && !body.path(key).isNull()) {
+                throw MediaParts.unsupported(key + " (send the full input instead)");
+            }
+        }
         List<CanonicalMessage> systemMessages = new ArrayList<>();
         List<CanonicalMessage> messages = new ArrayList<>();
 
@@ -248,20 +260,13 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
 
         List<CanonicalTool> tools = new ArrayList<>();
+        boolean builtInOnly = false;
         for (JsonNode t : body.path("tools")) {
-            if (!t.isObject()) continue;
-            String toolType = t.path("type").asString("");
-            if (!toolType.isEmpty() && !"function".equals(toolType)) {
-                // 内置工具（web_search_preview / file_search 等）在跨协议 IR 中跳过；同协议直通路径已完整保留
-                continue;
-            }
-            // Responses API 为扁平格式 {type:"function", name, description, parameters}，同时兼容嵌套 function
-            JsonNode fn = !t.path("name").asString("").isEmpty() ? t : t.path("function");
-            String name = fn.path("name").asString("");
-            if (!name.isEmpty()) {
-                tools.add(new CanonicalTool(name, fn.path("description").asString(""), fn.get("parameters")));
-            }
+            int before = tools.size();
+            decodeTool(t, null, tools);
+            builtInOnly |= tools.size() == before;
         }
+        if (tools.isEmpty() && builtInOnly) throw MediaParts.unsupported("built-in tools");
 
         CanonicalToolChoice toolChoice = decodeToolChoice(body.get("tool_choice"));
         Double temperature = body.path("temperature").isNumber() ? body.get("temperature").asDouble() : null;
@@ -270,9 +275,6 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                 ? body.get("max_output_tokens").asInt() : null;
 
         Map<String, JsonNode> extraParams = new LinkedHashMap<>();
-        if (body.path("reasoning").isObject()) {
-            extraParams.put("reasoning", body.get("reasoning"));
-        }
         for (Map.Entry<String, JsonNode> e : body.properties()) {
             if (RESPONSES_EXTRA_KEYS.contains(e.getKey()) && !e.getValue().isNull()) {
                 extraParams.put(e.getKey(), e.getValue());
@@ -280,7 +282,60 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
         }
 
         return new CanonicalRequest(upstreamModel, stream, systemMessages, messages, tools, toolChoice,
-                temperature, topP, maxOutputTokens, List.of(), extraParams);
+                temperature, topP, maxOutputTokens, List.of(), extraParams, decodeOptions(body));
+    }
+
+    private static CanonicalRequest.Options decodeOptions(ObjectNode body) {
+        JsonNode format = body.path("text").path("format");
+        CanonicalRequest.ResponseFormat responseFormat = switch (format.path("type").asString("")) {
+            case "json_schema" -> new CanonicalRequest.ResponseFormat(format.path("name").asString("response"),
+                    format.get("schema"), format.path("strict").isBoolean() ? format.get("strict").asBoolean() : null);
+            case "json_object" -> new CanonicalRequest.ResponseFormat(null, null, null);
+            default -> null;
+        };
+        String effort = body.path("reasoning").path("effort").asString("");
+        JsonNode parallel = body.path("parallel_tool_calls");
+        return new CanonicalRequest.Options(responseFormat, effort.isEmpty() ? null : effort,
+                parallel.isBoolean() ? parallel.asBoolean() : null);
+    }
+
+    /** 其他协议只有普通函数：命名空间展平成带前缀的函数名，自由文本工具改写成单个字符串参数，返回时再还原。 */
+    private static void decodeTool(JsonNode t, String namespace, List<CanonicalTool> tools) {
+        String type = t.path("type").asString("function");
+        // Responses API 为扁平格式 {type:"function", name, ...}，同时兼容嵌套 function
+        JsonNode fn = t.path("function").isObject() ? t.path("function") : t;
+        String name = fn.path("name").asString("");
+        String description = fn.path("description").asString("");
+        switch (type) {
+            case "function" -> {
+                if (name.isEmpty()) return;
+                tools.add(new CanonicalTool(flatName(namespace, name), description, fn.get("parameters"),
+                        namespace == null ? null : new CanonicalTool.Origin(false, namespace, name)));
+            }
+            case "custom" -> {
+                if (name.isEmpty()) return;
+                String grammar = t.path("format").path("definition").asString("");
+                ObjectNode schema = JsonNodeFactory.instance.objectNode().put("type", "object");
+                schema.putObject("properties").putObject("input").put("type", "string")
+                        .put("description", grammar.isEmpty() ? "The raw text input of the tool."
+                                : "The raw text input of the tool. It must match this grammar:\n" + grammar);
+                schema.putArray("required").add("input");
+                tools.add(new CanonicalTool(flatName(namespace, name), description, schema,
+                        new CanonicalTool.Origin(true, namespace, name)));
+            }
+            case "namespace" -> {
+                for (JsonNode nested : t.path("tools")) decodeTool(nested, name, tools);
+            }
+            default -> {
+                // web_search 等内置工具只有 OpenAI 服务端能执行；与函数一起声明时忽略，由模型改用其他工具
+            }
+        }
+    }
+
+    private static String flatName(String namespace, String name) {
+        if (namespace == null || namespace.isEmpty()) return name;
+        String flat = namespace + "__" + name;
+        return flat.length() <= 64 ? flat : flat.substring(0, 51) + "_" + Hashing.sha256Hex(flat).substring(0, 12);
     }
 
     // ---------- IR 编码：CanonicalRequest → OpenAI Responses 请求 ----------
@@ -354,14 +409,23 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
             }
         }
 
-        JsonNode reasoning = request.extraParams().get("reasoning");
-        if (reasoning != null && reasoning.isObject()) {
-            body.set("reasoning", reasoning.deepCopy());
-        } else {
-            JsonNode reasoningEffort = request.extraParams().get("reasoning_effort");
-            if (reasoningEffort != null && reasoningEffort.isString() && !reasoningEffort.asString("").isEmpty()) {
-                body.putObject("reasoning").put("effort", reasoningEffort.asString());
+        CanonicalRequest.Options options = request.options();
+        if (options.reasoningEffort() != null) {
+            body.putObject("reasoning").put("effort", options.reasoningEffort());
+        }
+        if (options.responseFormat() != null) {
+            CanonicalRequest.ResponseFormat requested = options.responseFormat();
+            ObjectNode format = body.putObject("text").putObject("format");
+            if (requested.schema() == null) {
+                format.put("type", "json_object");
+            } else {
+                format.put("type", "json_schema").put("name", requested.name() == null ? "response" : requested.name());
+                format.set("schema", requested.schema());
+                if (requested.strict() != null) format.put("strict", requested.strict());
             }
+        }
+        if (options.parallelToolCalls() != null && !request.tools().isEmpty()) {
+            body.put("parallel_tool_calls", options.parallelToolCalls());
         }
 
         for (Map.Entry<String, JsonNode> e : request.extraParams().entrySet()) {
@@ -441,6 +505,11 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
 
     @Override
     public ObjectNode encodeResponse(CanonicalResponse response) {
+        return encodeResponse(response, List.of());
+    }
+
+    @Override
+    public ObjectNode encodeResponse(CanonicalResponse response, List<CanonicalTool> tools) {
         String id = response.id() != null && !response.id().isEmpty() ? response.id() : "resp_" + shortId();
         String status = toResponsesStatus(response.stopReason());
 
@@ -490,17 +559,38 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
             partObj.putArray("annotations");
         }
         for (ContentPart.ToolCallPart tc : toolCalls) {
-            outputArr.addObject()
-                    .put("id", "fc_" + shortId())
-                    .put("type", "function_call")
-                    .put("status", "completed")
-                    .put("call_id", tc.id() != null && !tc.id().isEmpty() ? tc.id() : "call_" + shortId())
-                    .put("name", tc.name())
-                    .put("arguments", AbstractOpenAiChatAdapter.stringifyArguments(tc.arguments()));
+            outputArr.add(toolCallItem(originOf(tools, tc.name()), "fc_" + shortId(),
+                    firstNonEmpty(tc.id(), "call_" + shortId()), tc.name(),
+                    AbstractOpenAiChatAdapter.stringifyArguments(tc.arguments()), "completed"));
         }
 
         root.set("usage", encodeResponsesUsage(response.usage()));
         return root;
+    }
+
+    private static CanonicalTool.Origin originOf(List<CanonicalTool> tools, String flatName) {
+        return tools.stream().filter(t -> t.name().equals(flatName)).map(CanonicalTool::origin)
+                .filter(Objects::nonNull).findFirst().orElse(null);
+    }
+
+    /** 按工具声明时的原始形态输出调用条目；{@code arguments} 为空表示还没开始。 */
+    private static ObjectNode toolCallItem(CanonicalTool.Origin origin, String itemId, String callId, String name,
+                                           String arguments, String status) {
+        boolean custom = origin != null && origin.custom();
+        ObjectNode item = JsonNodeFactory.instance.objectNode()
+                .put("id", custom ? "ctc_" + itemId.substring(itemId.indexOf('_') + 1) : itemId)
+                .put("type", custom ? "custom_tool_call" : "function_call")
+                .put("status", status)
+                .put("call_id", callId)
+                .put("name", origin == null ? name : origin.name());
+        if (origin != null && origin.namespace() != null) item.put("namespace", origin.namespace());
+        return custom ? item.put("input", customInput(arguments)) : item.put("arguments", arguments);
+    }
+
+    private static String customInput(String arguments) {
+        if (arguments.isEmpty()) return "";
+        JsonNode args = parseArgumentsJson(arguments);
+        return args.path("input").isString() ? args.get("input").asString() : arguments;
     }
 
     // ---------- IR 流式解码与编码 ----------
@@ -512,7 +602,12 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
 
     @Override
     public StreamEncoder newStreamEncoder(String externalModel) {
-        return new ResponsesStreamEncoder(externalModel);
+        return new ResponsesStreamEncoder(externalModel, List.of());
+    }
+
+    @Override
+    public StreamEncoder newStreamEncoder(String externalModel, List<CanonicalTool> tools) {
+        return new ResponsesStreamEncoder(externalModel, tools);
     }
 
     private final class ResponsesStreamDecoder implements StreamDecoder {
@@ -650,13 +745,6 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
             return out;
         }
 
-        @Override
-        public List<CanonicalStreamEvent> finish() {
-            if (finished) return List.of();
-            finished = true;
-            return List.of(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
-        }
-
         private void ensureStarted(List<CanonicalStreamEvent> out, String responseId) {
             if (started) return;
             started = true;
@@ -696,6 +784,8 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
         private enum OpenKind { NONE, REASONING, MESSAGE, FUNCTION_CALL }
 
         private final String externalModel;
+        private final List<CanonicalTool> tools;
+        private CanonicalTool.Origin openOrigin;
         private final long createdAt = Instant.now().getEpochSecond();
         private final List<ObjectNode> completedItems = new ArrayList<>();
         private final StringBuilder openText = new StringBuilder();
@@ -713,8 +803,9 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
         private StopReason stopReason = StopReason.STOP;
         private CanonicalUsage lastUsage = CanonicalUsage.EMPTY;
 
-        private ResponsesStreamEncoder(String externalModel) {
+        private ResponsesStreamEncoder(String externalModel, List<CanonicalTool> tools) {
             this.externalModel = externalModel;
+            this.tools = tools;
         }
 
         @Override
@@ -770,6 +861,7 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                         openFunctionCallItem(frames, delta.index(), delta.id(), delta.name());
                     }
                     openText.append(delta.argumentsDelta());
+                    if (openOrigin != null && openOrigin.custom()) break; // 参数是 JSON 包装，收齐后才能取出原文
                     ObjectNode ev = baseEvent("response.function_call_arguments.delta")
                             .put("item_id", openItemId)
                             .put("output_index", openOutputIndex)
@@ -782,11 +874,13 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                     openFunctionCallItem(frames, tc.index(), tc.id(), tc.name());
                     String argsJson = AbstractOpenAiChatAdapter.stringifyArguments(tc.arguments());
                     openText.append(argsJson);
-                    ObjectNode ev = baseEvent("response.function_call_arguments.delta")
-                            .put("item_id", openItemId)
-                            .put("output_index", openOutputIndex)
-                            .put("delta", argsJson);
-                    frames.add(sse("response.function_call_arguments.delta", ev));
+                    if (openOrigin == null || !openOrigin.custom()) {
+                        ObjectNode ev = baseEvent("response.function_call_arguments.delta")
+                                .put("item_id", openItemId)
+                                .put("output_index", openOutputIndex)
+                                .put("delta", argsJson);
+                        frames.add(sse("response.function_call_arguments.delta", ev));
+                    }
                     closeCurrentItem(frames);
                 }
                 case CanonicalStreamEvent.UsageDelta usage -> this.lastUsage = usage.usage();
@@ -879,15 +973,11 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
             openToolIndex = toolIndex;
             openCallId = firstNonEmpty(callId, "call_" + shortId());
             openToolName = name != null ? name : "";
+            openOrigin = originOf(tools, openToolName);
             openText.setLength(0);
 
-            ObjectNode item = JsonNodeFactory.instance.objectNode()
-                    .put("id", openItemId)
-                    .put("type", "function_call")
-                    .put("status", "in_progress")
-                    .put("call_id", openCallId)
-                    .put("name", openToolName)
-                    .put("arguments", "");
+            ObjectNode item = toolCallItem(openOrigin, openItemId, openCallId, openToolName, "", "in_progress");
+            openItemId = item.get("id").asString();
             ObjectNode added = baseEvent("response.output_item.added").put("output_index", openOutputIndex);
             added.set("item", item);
             frames.add(sse("response.output_item.added", added));
@@ -955,19 +1045,20 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                 }
                 case FUNCTION_CALL -> {
                     String args = fullText.isEmpty() ? "{}" : fullText;
-                    ObjectNode argsDone = baseEvent("response.function_call_arguments.done")
-                            .put("item_id", openItemId)
-                            .put("output_index", openOutputIndex)
-                            .put("arguments", args);
-                    frames.add(sse("response.function_call_arguments.done", argsDone));
-
-                    ObjectNode item = JsonNodeFactory.instance.objectNode()
-                            .put("id", openItemId)
-                            .put("type", "function_call")
-                            .put("status", "completed")
-                            .put("call_id", openCallId)
-                            .put("name", openToolName)
-                            .put("arguments", args);
+                    ObjectNode item = toolCallItem(openOrigin, openItemId, openCallId, openToolName, args, "completed");
+                    if (openOrigin != null && openOrigin.custom()) {
+                        String input = item.get("input").asString();
+                        frames.add(sse("response.custom_tool_call_input.delta",
+                                baseEvent("response.custom_tool_call_input.delta").put("item_id", openItemId)
+                                        .put("output_index", openOutputIndex).put("delta", input)));
+                        frames.add(sse("response.custom_tool_call_input.done",
+                                baseEvent("response.custom_tool_call_input.done").put("item_id", openItemId)
+                                        .put("output_index", openOutputIndex).put("input", input)));
+                    } else {
+                        frames.add(sse("response.function_call_arguments.done",
+                                baseEvent("response.function_call_arguments.done").put("item_id", openItemId)
+                                        .put("output_index", openOutputIndex).put("arguments", args)));
+                    }
                     completedItems.add(item);
 
                     ObjectNode itemDone = baseEvent("response.output_item.done").put("output_index", openOutputIndex);
@@ -1030,18 +1121,22 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
             case "function_call" -> {
                 String callId = firstNonEmpty(item.path("call_id").asString(""),
                         item.path("id").asString(""), "call_" + shortId());
-                String name = item.path("name").asString("");
+                String name = flatName(item.path("namespace").asString(null), item.path("name").asString(""));
                 JsonNode argsNode = item.get("arguments");
                 JsonNode args = argsNode != null && argsNode.isObject()
                         ? argsNode : parseArgumentsJson(argsNode == null ? "" : argsNode.asString(""));
                 appendAssistantParts(messages, List.of(new ContentPart.ToolCallPart(callId, name, args)));
             }
-            case "function_call_output" -> {
-                String callId = item.path("call_id").asString("");
-                String name = item.path("name").asString("");
-                String output = extractTextContent(item.get("output"));
+            case "custom_tool_call" -> appendAssistantParts(messages, List.of(new ContentPart.ToolCallPart(
+                    item.path("call_id").asString(""),
+                    flatName(item.path("namespace").asString(null), item.path("name").asString("")),
+                    JsonNodeFactory.instance.objectNode().put("input", item.path("input").asString("")))));
+            case "function_call_output", "custom_tool_call_output" -> {
+                JsonNode output = item.get("output");
+                List<ContentPart> content = output != null && output.isObject()
+                        ? List.of(new ContentPart.TextPart(output.toString())) : decodeMessageContent(output);
                 messages.add(new CanonicalMessage(CanonicalMessage.Role.TOOL, List.of(
-                        new ContentPart.ToolResultPart(callId, name.isEmpty() ? null : name, output, false))));
+                        new ContentPart.ToolResultPart(item.path("call_id").asString(""), null, content, false))));
             }
             case "reasoning" -> {
                 String reasoningText = extractReasoningItemText(item);
@@ -1055,7 +1150,8 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                     case "system", "developer" -> {
                         String text = extractTextContent(item.get("content"));
                         if (!text.isEmpty()) {
-                            systemMessages.add(new CanonicalMessage(CanonicalMessage.Role.SYSTEM,
+                            // 对话开始后的 developer 消息留在原位，提前会打乱上下文和缓存前缀
+                            (messages.isEmpty() ? systemMessages : messages).add(new CanonicalMessage(CanonicalMessage.Role.SYSTEM,
                                     List.of(new ContentPart.TextPart(text))));
                         }
                     }
@@ -1120,8 +1216,11 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                         JsonNode imgNode = part.get("image_url");
                         String url = imgNode == null ? "" : imgNode.isString()
                                 ? imgNode.asString("") : imgNode.path("url").asString("");
-                        if (!url.isEmpty()) parts.add(parseImageUrl(url));
+                        if (!url.isEmpty()) parts.add(MediaParts.image(url));
                     }
+                    case "input_file" -> parts.add(MediaParts.file(part.path("file_data").asString(""),
+                            part.path("file_url").asString(""), part.path("filename").asString(null)));
+                    case "input_audio" -> throw MediaParts.unsupported("audio input");
                     default -> {}
                 }
             }
@@ -1143,9 +1242,11 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
             inputArr.addObject().put("type", "message").put("role", "user").put("content", text);
             return;
         }
-        ObjectNode userMsg = inputArr.addObject().put("type", "message").put("role", "user");
-        ArrayNode contentArr = userMsg.putArray("content");
-        for (ContentPart part : regular) {
+        encodeInputContent(inputArr.addObject().put("type", "message").put("role", "user").putArray("content"), regular);
+    }
+
+    private static void encodeInputContent(ArrayNode contentArr, List<ContentPart> parts) {
+        for (ContentPart part : parts) {
             switch (part) {
                 case ContentPart.TextPart t -> contentArr.addObject()
                         .put("type", "input_text")
@@ -1158,6 +1259,11 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                                 .put("image_url", url)
                                 .put("detail", "auto");
                     }
+                }
+                case ContentPart.FilePart file -> {
+                    ObjectNode node = contentArr.addObject().put("type", "input_file");
+                    if (file.url() != null) node.put("file_url", file.url());
+                    else node.put("filename", file.filename() != null ? file.filename() : "file.pdf").put("file_data", file.dataUri());
                 }
                 default -> {}
             }
@@ -1183,28 +1289,18 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
         for (ContentPart.ToolCallPart tc : toolCalls) {
             inputArr.addObject()
                     .put("type", "function_call")
-                    .put("call_id", tc.id() != null && !tc.id().isEmpty() ? tc.id() : "call_" + shortId())
+                    .put("call_id", ToolCallIds.forUpstream(tc.id()))
                     .put("name", tc.name())
                     .put("arguments", AbstractOpenAiChatAdapter.stringifyArguments(tc.arguments()));
         }
     }
 
     private static void encodeFunctionCallOutput(ArrayNode inputArr, ContentPart.ToolResultPart tr) {
-        inputArr.addObject()
+        ObjectNode item = inputArr.addObject()
                 .put("type", "function_call_output")
-                .put("call_id", tr.toolCallId() != null ? tr.toolCallId() : "")
-                .put("output", tr.content());
-    }
-
-    private static ContentPart.ImagePart parseImageUrl(String url) {
-        if (url.startsWith("data:")) {
-            int comma = url.indexOf(',');
-            int semi = url.indexOf(";base64,");
-            if (semi > 5 && comma == semi + 7) {
-                return new ContentPart.ImagePart(url.substring(5, semi), url.substring(comma + 1), null);
-            }
-        }
-        return new ContentPart.ImagePart(null, null, url);
+                .put("call_id", ToolCallIds.forUpstream(tr.toolCallId()));
+        if (tr.media().isEmpty()) item.put("output", tr.text());
+        else encodeInputContent(item.putArray("output"), tr.content());
     }
 
     private static String extractReasoningItemText(JsonNode item) {
@@ -1254,9 +1350,9 @@ public class OpenAiResponsesAdapter implements ProtocolAdapter {
                 default -> null;
             };
         }
-        if (node.isObject() && "function".equals(node.path("type").asString(""))) {
+        if (node.isObject() && Set.of("function", "custom").contains(node.path("type").asString(""))) {
             String name = firstNonEmpty(node.path("name").asString(""), node.path("function").path("name").asString(""));
-            if (!name.isEmpty()) return CanonicalToolChoice.specific(name);
+            if (!name.isEmpty()) return CanonicalToolChoice.specific(flatName(node.path("namespace").asString(null), name));
         }
         return null;
     }

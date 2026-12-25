@@ -131,26 +131,6 @@ public class TraceDiagnostics {
         return text.substring(0, cut) + "... [" + text.length() + " chars]";
     }
 
-    /**
-     * 从跨协议 SDK 路径发往上游的 {@link CanonicalRequest} 采集前缀指纹与脱敏快照。
-     * 优先通过目标渠道的 {@link ProtocolAdapter#encodeRequest(CanonicalRequest)} 生成协议原生 JSON，
-     * 保证与直通路径的哈希算法、消息计数与预览格式完全一致。
-     */
-    public TracePrefixSnapshot captureUpstream(ProtocolAdapter upstreamAdapter, CanonicalRequest upstreamRequest) {
-        if (upstreamRequest == null) return TracePrefixSnapshot.EMPTY;
-        if (upstreamAdapter != null) {
-            try {
-                ObjectNode encoded = upstreamAdapter.encodeRequest(upstreamRequest);
-                if (encoded != null) {
-                    return extractFromBody(upstreamAdapter.protocol(), encoded);
-                }
-            } catch (RuntimeException e) {
-                log.debug("failed to encode upstream request preview for {}: {}", upstreamAdapter.id(), e.getMessage());
-            }
-        }
-        return extractFromCanonical(upstreamRequest);
-    }
-
     private TracePrefixSnapshot extractFromBody(Protocol protocol, ObjectNode body) {
         ExtractedPrefix extracted = switch (protocol) {
             case OPENAI_RESPONSES -> extractResponses(body);
@@ -172,26 +152,6 @@ public class TraceDiagnostics {
         String preview = properties.storeRequestPreview() ? buildPreview(body) : null;
 
         return new TracePrefixSnapshot(systemHash, prefixHash, extracted.messageCount(), preview);
-    }
-
-    private TracePrefixSnapshot extractFromCanonical(CanonicalRequest req) {
-        String systemCanonical = req.joinedSystemText();
-        String systemHash = systemCanonical.isEmpty() ? null : shortSha256(systemCanonical);
-
-        ObjectNode firstNode = null;
-        if (!req.messages().isEmpty()) {
-            CanonicalMessage first = req.messages().getFirst();
-            firstNode = JsonNodeFactory.instance.objectNode();
-            firstNode.put("role", first.role().name().toLowerCase());
-            ArrayNode parts = firstNode.putArray("parts");
-            for (ContentPart part : first.parts()) {
-                parts.add(part.toString());
-            }
-        }
-        String toolsCanonical = req.tools().isEmpty() ? "" : req.tools().toString();
-        String prefixHash = buildPrefixHash(toolsCanonical, systemCanonical, firstNode);
-        int msgCount = req.systemMessages().size() + req.messages().size();
-        return new TracePrefixSnapshot(systemHash, prefixHash, msgCount, null);
     }
 
     private ExtractedPrefix extractOpenAiChat(ObjectNode body) {

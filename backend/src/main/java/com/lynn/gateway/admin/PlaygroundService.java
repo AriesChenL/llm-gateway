@@ -44,6 +44,7 @@ import com.lynn.gateway.relay.ChannelExecutionSupport;
 import com.lynn.gateway.relay.ClientDisconnectedException;
 import com.lynn.gateway.relay.FallbackRequestSanitizer;
 import com.lynn.gateway.relay.ResponseStreamer;
+import com.lynn.gateway.relay.StreamSignals;
 import com.lynn.gateway.relay.UpstreamStreamException;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.RequestLogRepository;
@@ -51,9 +52,6 @@ import com.lynn.gateway.routing.ChannelSelector;
 import com.lynn.gateway.routing.FallbackRoutePlanner;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamResponse;
-import com.lynn.gateway.upstream.sdk.SdkInvocationException;
-import com.lynn.gateway.upstream.sdk.VendorSdkExecutor;
-import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -88,7 +86,7 @@ import tools.jackson.databind.node.ObjectNode;
  * 管理端 Playground（模型调试台）核心服务：
  * <ul>
  *   <li>经 {@link ProtocolRegistry} 与 {@link ProtocolAdapter} 多态构造各入口协议标准请求体，新增协议无需修改本类</li>
- *   <li>完整复用网关路由策略（亲和哈希、熔断跳过与自动故障切换）、同协议直通与跨协议官方 SDK 适配、渠道独立代理与单价计费</li>
+ *   <li>完整复用网关路由策略（亲和哈希、熔断跳过与自动故障切换）、同协议直通与跨协议转换、渠道独立代理与单价计费</li>
  *   <li>支持流式（SSE 实时推送 {@code meta} / {@code chunk} / {@code done} / {@code error}）与非流式全链路观测</li>
  *   <li>将每次调试记录安全落库到 {@code request_logs}（不扣用户余额），返回可直达「请求 Trace」页的 {@code x-trace-id}</li>
  * </ul>
@@ -106,7 +104,6 @@ public class PlaygroundService {
     private final ChannelSelector selector;
     private final ChannelHealth health;
     private final ProtocolRegistry protocols;
-    private final VendorSdkRegistry sdkRegistry;
     private final UpstreamClient upstream;
     private final PricingPolicy pricing;
     private final RequestLogRepository requestLogs;
@@ -119,7 +116,6 @@ public class PlaygroundService {
                              ChannelSelector selector,
                              ChannelHealth health,
                              ProtocolRegistry protocols,
-                             VendorSdkRegistry sdkRegistry,
                              UpstreamClient upstream,
                              PricingPolicy pricing,
                              RequestLogRepository requestLogs,
@@ -130,7 +126,6 @@ public class PlaygroundService {
         this.selector = selector;
         this.health = health;
         this.protocols = protocols;
-        this.sdkRegistry = sdkRegistry;
         this.upstream = upstream;
         this.pricing = pricing;
         this.requestLogs = requestLogs;
@@ -144,12 +139,11 @@ public class PlaygroundService {
                       ChannelSelector selector,
                       ChannelHealth health,
                       ProtocolRegistry protocols,
-                      VendorSdkRegistry sdkRegistry,
                       UpstreamClient upstream,
                       PricingPolicy pricing,
                       RequestLogRepository requestLogs,
                       JsonMapper json) {
-        this(catalog, channelRepo, selector, health, protocols, sdkRegistry, upstream, pricing, requestLogs,
+        this(catalog, channelRepo, selector, health, protocols, upstream, pricing, requestLogs,
                 new TraceDiagnostics(TraceProperties.defaults(), json), json);
     }
 
@@ -274,9 +268,9 @@ public class PlaygroundService {
                             ? FallbackRequestSanitizer.sanitizePassthroughBody(
                                     upstreamAdapter.protocol(), ingressBody, channelSwitched, isFallback).body()
                             : ingressBody;
-                    outcome = executePassthrough(
-                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                            candidateModel, upstreamModel, effectiveBody, stream, skipBreaker,
+                    outcome = execute(
+                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel, candidateModel, upstreamModel,
+                            upstreamAdapter.preparePassthroughBody(effectiveBody, upstreamModel, stream), stream, skipBreaker,
                             attemptInfos, domainAttempts, prefixSnapshotRef, sink);
                 } else {
                     CanonicalRequest decodedIr = decodedIrByModel.computeIfAbsent(
@@ -285,9 +279,9 @@ public class PlaygroundService {
                             ? FallbackRequestSanitizer.sanitizeCanonicalRequest(
                                     decodedIr, upstreamAdapter.protocol(), channelSwitched, isFallback)
                             : decodedIr;
-                    outcome = executeSdk(
-                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel,
-                            candidateModel, upstreamModel, effectiveIr, stream, skipBreaker,
+                    outcome = execute(
+                            traceIdStr, startNanos, ingressAdapter, upstreamAdapter, channel, candidateModel, upstreamModel,
+                            upstreamAdapter.encodeRequest(effectiveIr.withModel(upstreamModel)), stream, skipBreaker,
                             attemptInfos, domainAttempts, prefixSnapshotRef, sink);
                 }
             } catch (ClientDisconnectedException e) {
@@ -489,16 +483,16 @@ public class PlaygroundService {
                 traceIdStr, stored, requestInfo, responseInfo, routing, new TimingInfo(null, totalMs)));
     }
 
-    // ---------- 同协议直通路径 ----------
+    // ---------- 调用上游（同协议直通与跨协议转换共用） ----------
 
-    private ChannelOutcome executePassthrough(String traceIdStr,
+    private ChannelOutcome execute(String traceIdStr,
                                               long overallStartNanos,
                                               ProtocolAdapter ingressAdapter,
                                               ProtocolAdapter upstreamAdapter,
                                               Channel channel,
                                               String canonicalModel,
                                               String upstreamModel,
-                                              ObjectNode ingressBody,
+                                              ObjectNode outgoingBody,
                                               boolean stream,
                                               boolean directChannel,
                                               List<AttemptInfo> attemptInfos,
@@ -506,7 +500,6 @@ public class PlaygroundService {
                                               AtomicReference<TracePrefixSnapshot> prefixSnapshotRef,
                                               EventSink sink) throws ClientDisconnectedException {
         long attemptStart = System.nanoTime();
-        ObjectNode outgoingBody = upstreamAdapter.preparePassthroughBody(ingressBody, upstreamModel, stream);
         prefixSnapshotRef.set(traceDiagnostics.captureBody(upstreamAdapter, outgoingBody));
 
         UpstreamResponse res;
@@ -648,10 +641,11 @@ public class PlaygroundService {
         String rawText = new String(bodyBytes, StandardCharsets.UTF_8);
         JsonNode bodyNode = parseJsonOrText(rawText);
         CanonicalResponse canonical = bodyNode.isObject()
-                ? ingressAdapter.decodeResponse(bodyNode, canonicalModel)
+                ? upstreamAdapter.decodeResponse(bodyNode, canonicalModel)
                 : new CanonicalResponse("", canonicalModel, List.of(new ContentPart.TextPart(rawText)),
                         StopReason.STOP, CanonicalUsage.EMPTY);
 
+        if (!ingressAdapter.id().equals(upstreamAdapter.id())) bodyNode = ingressAdapter.encodeResponse(canonical);
         AssistantInfo assistant = extractAssistantInfo(canonical, ingressAdapter, bodyNode);
         ResponseInfo responseInfo = new ResponseInfo(status, responseHeaders, bodyNode, List.of());
         return new ChannelOutcome.Succeeded(responseInfo, canonical.usage(), assistant, ttftMs);
@@ -672,7 +666,9 @@ public class PlaygroundService {
                                                    List<Attempt> domainAttempts,
                                                    EventSink sink) throws ClientDisconnectedException {
         PlaygroundStreamAccumulator acc = new PlaygroundStreamAccumulator(canonicalModel, ingressAdapter, json);
-        StreamDecoder decoder = ingressAdapter.newStreamDecoder(canonicalModel);
+        StreamDecoder decoder = upstreamAdapter.newStreamDecoder(canonicalModel);
+        StreamEncoder encoder = ingressAdapter.id().equals(upstreamAdapter.id())
+                ? null : ingressAdapter.newStreamEncoder(canonicalModel);
         List<SseEvent> rawEvents = new ArrayList<>();
         AtomicInteger sseIndex = new AtomicInteger(0);
         AtomicReference<Integer> ttftRef = new AtomicReference<>(null);
@@ -688,7 +684,7 @@ public class PlaygroundService {
                     if (!dataBuf.isEmpty()) {
                         dispatchPassthroughSseEvent(
                                 currentEvent, dataBuf.toString(), overallStartNanos,
-                                ttftRef, sseIndex, rawEvents, decoder, acc, sink);
+                                ttftRef, sseIndex, rawEvents, decoder, encoder, acc, sink);
                         dataBuf.setLength(0);
                         currentEvent = null;
                     }
@@ -707,10 +703,13 @@ public class PlaygroundService {
             if (!dataBuf.isEmpty()) {
                 dispatchPassthroughSseEvent(
                         currentEvent, dataBuf.toString(), overallStartNanos,
-                        ttftRef, sseIndex, rawEvents, decoder, acc, sink);
+                        ttftRef, sseIndex, rawEvents, decoder, encoder, acc, sink);
             }
-            for (CanonicalStreamEvent ev : decoder.finish()) {
-                acc.accept(ev);
+            if (!acc.finished()) {
+                throw new UpstreamStreamException("upstream closed the stream before it finished", false);
+            }
+            if (encoder != null) {
+                emitEncodedFrames(encoder.finish(), "", "", overallStartNanos, ttftRef, sseIndex, rawEvents, sink);
             }
 
             Duration lat = ChannelExecutionSupport.elapsedSince(attemptStart);
@@ -749,8 +748,13 @@ public class PlaygroundService {
                                              AtomicInteger sseIndex,
                                              List<SseEvent> rawEvents,
                                              StreamDecoder decoder,
+                                             StreamEncoder encoder,
                                              PlaygroundStreamAccumulator acc,
-                                             EventSink sink) throws ClientDisconnectedException {
+                                             EventSink sink) throws ClientDisconnectedException, UpstreamStreamException {
+        if (encoder != null) {
+            translateSseEvent(dataStr, overallStartNanos, ttftRef, sseIndex, rawEvents, decoder, encoder, acc, sink);
+            return;
+        }
         long elapsed = ChannelExecutionSupport.elapsedMs(overallStartNanos);
         ttftRef.compareAndSet(null, (int) elapsed);
         SseEvent sseEvent = new SseEvent(sseIndex.incrementAndGet(), elapsed, eventName, dataStr);
@@ -779,118 +783,25 @@ public class PlaygroundService {
         sink.onChunk(new ChunkEvent(frameText.toString(), frameReasoning.toString(), sseEvent));
     }
 
-    // ---------- 跨协议官方 SDK 路径 ----------
-
-    private ChannelOutcome executeSdk(String traceIdStr,
-                                      long overallStartNanos,
-                                      ProtocolAdapter ingressAdapter,
-                                      ProtocolAdapter upstreamAdapter,
-                                      Channel channel,
-                                      String canonicalModel,
-                                      String upstreamModel,
-                                      CanonicalRequest decodedIr,
-                                      boolean stream,
-                                      boolean directChannel,
-                                      List<AttemptInfo> attemptInfos,
-                                      List<Attempt> domainAttempts,
-                                      AtomicReference<TracePrefixSnapshot> prefixSnapshotRef,
-                                      EventSink sink) throws ClientDisconnectedException {
-        long attemptStart = System.nanoTime();
-        VendorSdkExecutor sdk = sdkRegistry.require(upstreamAdapter.protocol());
-        CanonicalRequest upstreamRequest = decodedIr.withModel(upstreamModel);
-        prefixSnapshotRef.set(traceDiagnostics.captureUpstream(upstreamAdapter, upstreamRequest));
-
-        if (!stream) {
-            try {
-                CanonicalResponse canonicalRes = sdk.complete(channel, upstreamRequest, null);
-                Duration lat = ChannelExecutionSupport.elapsedSince(attemptStart);
-                int ttftMs = (int) ChannelExecutionSupport.elapsedMs(overallStartNanos);
-                if (!directChannel) {
-                    health.record(CallOutcome.response(channel.id(), 200, null, null, lat));
-                }
-                recordAttempt(attemptInfos, domainAttempts, channel, upstreamAdapter, upstreamModel, 200, lat, null);
-
-                CanonicalResponse externalRes = new CanonicalResponse(
-                        canonicalRes.id(), canonicalModel, canonicalRes.content(),
-                        canonicalRes.stopReason(), canonicalRes.usage());
-                ObjectNode encoded = ingressAdapter.encodeResponse(externalRes);
-                Map<String, String> headers = new LinkedHashMap<>();
-                headers.put("content-type", "application/json");
-                headers.put("x-trace-id", traceIdStr);
-                ResponseInfo responseInfo = new ResponseInfo(200, headers, encoded, List.of());
-                AssistantInfo assistant = extractAssistantInfo(externalRes, ingressAdapter, encoded);
-                return new ChannelOutcome.Succeeded(responseInfo, externalRes.usage(), assistant, ttftMs);
-            } catch (SdkInvocationException e) {
-                return handleSdkException(traceIdStr, ingressAdapter, upstreamAdapter, channel, upstreamModel,
-                        directChannel, e, attemptStart, attemptInfos, domainAttempts);
-            } catch (RuntimeException e) {
-                if (!directChannel) health.release(channel.id());
-                throw e;
-            }
-        }
-
-        // 跨协议流式 SDK
-        PlaygroundStreamAccumulator acc = new PlaygroundStreamAccumulator(canonicalModel, ingressAdapter, json);
-        StreamEncoder encoder = ingressAdapter.newStreamEncoder(canonicalModel);
-        List<SseEvent> rawEvents = new ArrayList<>();
-        AtomicInteger sseIndex = new AtomicInteger(0);
-        AtomicReference<Integer> ttftRef = new AtomicReference<>(null);
-
-        try {
-            sdk.stream(channel, upstreamRequest, null, event -> {
-                acc.accept(event);
-                String pendingText = event instanceof CanonicalStreamEvent.TextDelta(String text) ? text : "";
-                String pendingReasoning = event instanceof CanonicalStreamEvent.ReasoningDelta(String text) ? text : "";
-                List<String> frames = encoder.encode(event);
-                emitEncodedFrames(frames, pendingText, pendingReasoning, overallStartNanos, ttftRef, sseIndex, rawEvents, sink);
-            });
-            emitEncodedFrames(encoder.finish(), "", "", overallStartNanos, ttftRef, sseIndex, rawEvents, sink);
-
-            Duration lat = ChannelExecutionSupport.elapsedSince(attemptStart);
-            if (!directChannel) {
-                health.record(CallOutcome.response(channel.id(), 200, null, null, lat));
-            }
-            recordAttempt(attemptInfos, domainAttempts, channel, upstreamAdapter, upstreamModel, 200, lat, null);
-
-            CanonicalResponse merged = acc.toCanonicalResponse();
-            ObjectNode mergedBody = ingressAdapter.encodeResponse(merged);
-            Map<String, String> headers = new LinkedHashMap<>();
-            headers.put("content-type", "text/event-stream; charset=utf-8");
-            headers.put("x-trace-id", traceIdStr);
-            ResponseInfo responseInfo = new ResponseInfo(200, headers, mergedBody, List.copyOf(rawEvents));
-            return new ChannelOutcome.Succeeded(responseInfo, acc.usage(), acc.toAssistantInfo(), ttftRef.get());
-        } catch (ClientDisconnectedException | RuntimeException e) {
-            if (!directChannel) health.release(channel.id());
-            throw e;
-        } catch (SdkInvocationException e) {
-            if (!rawEvents.isEmpty()) {
-                Duration lat = ChannelExecutionSupport.elapsedSince(attemptStart);
-                if (!directChannel) {
-                    health.record(CallOutcome.failed(channel.id(), CallOutcome.Failure.STREAM_BROKEN, e.getMessage(), lat));
-                }
-                recordAttempt(attemptInfos, domainAttempts, channel, upstreamAdapter, upstreamModel, 200, lat, e.getMessage());
-                Map<String, String> headers = Map.of("content-type", "text/event-stream; charset=utf-8", "x-trace-id", traceIdStr);
-                FailureDetail detail = new FailureDetail(502, "upstream_stream_error",
-                        "上游流式传输中断：" + e.getMessage(), e.errorBody().isBlank() ? e.getMessage() : e.errorBody(),
-                        new ResponseInfo(200, headers, textNode(e.getMessage()), List.copyOf(rawEvents)),
-                        channel, upstreamModel, ttftRef.get(), acc.usage());
-                return new ChannelOutcome.TerminalFailure(detail);
-            }
-            return handleSdkException(traceIdStr, ingressAdapter, upstreamAdapter, channel, upstreamModel,
-                    directChannel, e, attemptStart, attemptInfos, domainAttempts);
-        } catch (IOException e) {
-            Duration lat = ChannelExecutionSupport.elapsedSince(attemptStart);
-            if (!directChannel) {
-                health.record(CallOutcome.failed(channel.id(), CallOutcome.Failure.STREAM_BROKEN, e.getMessage(), lat));
-            }
-            recordAttempt(attemptInfos, domainAttempts, channel, upstreamAdapter, upstreamModel, 0, lat, e.toString());
-            FailureDetail detail = new FailureDetail(502, "upstream_stream_error",
-                    "上游流式 IO 异常：" + e.getMessage(), e.toString(),
-                    errorResponseSnapshot(502, traceIdStr, e.toString(), List.copyOf(rawEvents)),
-                    channel, upstreamModel, ttftRef.get(), acc.usage());
-            return (!directChannel && rawEvents.isEmpty())
-                    ? new ChannelOutcome.FailoverFailure(detail)
-                    : new ChannelOutcome.TerminalFailure(detail);
+    /** 跨协议：上游事件解码后编码成入口协议的帧再展示，与生产转发看到的内容一致。 */
+    private void translateSseEvent(String dataStr,
+                                   long overallStartNanos,
+                                   AtomicReference<Integer> ttftRef,
+                                   AtomicInteger sseIndex,
+                                   List<SseEvent> rawEvents,
+                                   StreamDecoder decoder,
+                                   StreamEncoder encoder,
+                                   PlaygroundStreamAccumulator acc,
+                                   EventSink sink) throws ClientDisconnectedException, UpstreamStreamException {
+        JsonNode node = parseJsonOrText(dataStr);
+        if (!node.isObject()) return;
+        String error = StreamSignals.errorOf(node);
+        if (error != null) throw new UpstreamStreamException("upstream reported an error: " + error, false);
+        for (CanonicalStreamEvent event : decoder.decode(node)) {
+            acc.accept(event);
+            String text = event instanceof CanonicalStreamEvent.TextDelta(String t) ? t : "";
+            String reasoning = event instanceof CanonicalStreamEvent.ReasoningDelta(String t) ? t : "";
+            emitEncodedFrames(encoder.encode(event), text, reasoning, overallStartNanos, ttftRef, sseIndex, rawEvents, sink);
         }
     }
 
@@ -913,48 +824,6 @@ public class PlaygroundService {
             boolean isLast = i == nonEmpty.size() - 1;
             sink.onChunk(new ChunkEvent(isLast ? pendingText : "", isLast ? pendingReasoning : "", sseEvent));
         }
-    }
-
-    private ChannelOutcome handleSdkException(String traceIdStr,
-                                              ProtocolAdapter ingressAdapter,
-                                              ProtocolAdapter upstreamAdapter,
-                                              Channel channel,
-                                              String upstreamModel,
-                                              boolean directChannel,
-                                              SdkInvocationException e,
-                                              long attemptStart,
-                                              List<AttemptInfo> attemptInfos,
-                                              List<Attempt> domainAttempts) {
-        Duration lat = ChannelExecutionSupport.elapsedSince(attemptStart);
-        if (!e.isHttpError()) {
-            CallOutcome.Failure failure = e.failure() != null ? e.failure() : CallOutcome.Failure.CONNECT;
-            if (!directChannel) {
-                health.record(CallOutcome.failed(channel.id(), failure, e.getMessage(), lat));
-            }
-            recordAttempt(attemptInfos, domainAttempts, channel, upstreamAdapter, upstreamModel, 0, lat, e.getMessage());
-            String msg = failure == CallOutcome.Failure.TIMEOUT
-                    ? "上游 SDK 请求超时：" + e.getMessage()
-                    : "无法连接上游渠道「" + channel.name() + "」：" + e.getMessage();
-            FailureDetail detail = new FailureDetail(502, "upstream_connection_error", msg, e.getMessage(),
-                    errorResponseSnapshot(502, traceIdStr, e.getMessage(), List.of()),
-                    channel, upstreamModel, null, CanonicalUsage.EMPTY);
-            return directChannel ? new ChannelOutcome.TerminalFailure(detail) : new ChannelOutcome.FailoverFailure(detail);
-        }
-
-        int status = e.statusCode();
-        String rawBody = e.errorBody();
-        String extracted = upstreamAdapter.extractErrorMessage(rawBody.getBytes(StandardCharsets.UTF_8));
-        ChannelExecutionSupport.HttpErrorDisposition disp = ChannelExecutionSupport.recordHttpError(
-                health, channel.id(), status, rawBody, e.retryAfter(), lat, !directChannel);
-
-        recordAttempt(attemptInfos, domainAttempts, channel, upstreamAdapter, upstreamModel, status, lat, rawBody);
-        ResponseInfo errResp = errorResponseSnapshot(status, traceIdStr,
-                ingressAdapter.errorBody("upstream_error", extracted), List.of());
-        FailureDetail detail = new FailureDetail(status, "upstream_error", extracted,
-                rawBody.isBlank() ? extracted : rawBody, errResp, channel, upstreamModel, null, CanonicalUsage.EMPTY);
-        return disp.shouldFailover()
-                ? new ChannelOutcome.FailoverFailure(detail)
-                : new ChannelOutcome.TerminalFailure(detail);
     }
 
     // ---------- IR 构造、用量计费与 Trace 落库 ----------

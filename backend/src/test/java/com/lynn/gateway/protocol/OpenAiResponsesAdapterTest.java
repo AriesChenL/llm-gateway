@@ -69,7 +69,7 @@ class OpenAiResponsesAdapterTest {
         assertThat(ir.maxTokens()).isEqualTo(512);
         assertThat(ir.temperature()).isEqualTo(0.3);
         assertThat(ir.topP()).isEqualTo(0.9);
-        assertThat(ir.extraParams().get("reasoning").path("effort").asString()).isEqualTo("high");
+        assertThat(ir.options().reasoningEffort()).isEqualTo("high");
 
         // 编码回 Responses 格式：保持扁平 tools、扁平 tool_choice、instructions、max_output_tokens 与 reasoning
         ObjectNode encodedResponses = responses.encodeRequest(ir);
@@ -82,7 +82,6 @@ class OpenAiResponsesAdapterTest {
         assertThat(encodedResponses.path("tool_choice").path("type").asString()).isEqualTo("function");
         assertThat(encodedResponses.path("tool_choice").path("name").asString()).isEqualTo("get_weather");
         assertThat(encodedResponses.path("reasoning").path("effort").asString()).isEqualTo("high");
-        assertThat(encodedResponses.path("reasoning").path("summary").asString()).isEqualTo("concise");
 
         // 跨协议编码到 OpenAI Chat Completions：转为嵌套 function 工具，并将 reasoning.effort 转为 reasoning_effort 且不泄漏 reasoning 对象
         ObjectNode encodedChat = openaiChat.encodeRequest(ir);
@@ -124,7 +123,7 @@ class OpenAiResponsesAdapterTest {
         assertThat(ir.messages().get(2).role()).isEqualTo(CanonicalMessage.Role.TOOL);
         ContentPart.ToolResultPart tr = (ContentPart.ToolResultPart) ir.messages().get(2).parts().getFirst();
         assertThat(tr.toolCallId()).isEqualTo("call_abc");
-        assertThat(tr.content()).isEqualTo("{\"temp\":24}");
+        assertThat(tr.text()).isEqualTo("{\"temp\":24}");
 
         // 编码回 Responses input 数组：正确输出 input_text / input_image / assistant message / function_call / function_call_output
         ObjectNode encoded = responses.encodeRequest(ir);
@@ -147,7 +146,7 @@ class OpenAiResponsesAdapterTest {
         assertThat(encodedGemini.path("contents").get(2).path("parts").get(0).path("functionResponse").path("name").asString())
                 .isEqualTo("get_weather");
         ObjectNode encodedAnthropic = anthropic.encodeRequest(ir);
-        assertThat(encodedAnthropic.path("system").asString()).isEqualTo("Follow JSON rules.");
+        assertThat(encodedAnthropic.path("system").get(0).path("text").asString()).isEqualTo("Follow JSON rules.");
         assertThat(encodedAnthropic.path("messages").get(2).path("content").get(0).path("type").asString())
                 .isEqualTo("tool_result");
     }
@@ -298,7 +297,6 @@ class OpenAiResponsesAdapterTest {
         StreamDecoder decoder = responses.newStreamDecoder("gpt-4.1");
         List<CanonicalStreamEvent> events = new ArrayList<>();
         sseEvents.forEach(ev -> events.addAll(decoder.decode(ev)));
-        events.addAll(decoder.finish());
 
         assertThat(events).anyMatch(e -> e instanceof CanonicalStreamEvent.MessageStart ms && "resp_stream_1".equals(ms.id()));
         assertThat(events).anyMatch(e -> e instanceof CanonicalStreamEvent.ReasoningDelta(String text) && "Step 1".equals(text));
@@ -366,7 +364,6 @@ class OpenAiResponsesAdapterTest {
                 {"type":"response.created","response":{"id":"resp_fail","status":"in_progress"}}""")));
         events.addAll(decoder.decode(json.readTree("""
                 {"type":"response.failed","response":{"id":"resp_fail","status":"failed","error":{"code":"server_error","message":"boom"}}}""")));
-        events.addAll(decoder.finish());
 
         assertThat(events).anyMatch(e -> e instanceof CanonicalStreamEvent.MessageEnd(var stopReason) && stopReason == StopReason.OTHER);
     }

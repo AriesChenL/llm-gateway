@@ -4,18 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.lynn.gateway.domain.Channel;
+import com.lynn.gateway.protocol.AnthropicMessagesAdapter;
+import com.lynn.gateway.protocol.DeepSeekChatAdapter;
+import com.lynn.gateway.protocol.GeminiGenerateContentAdapter;
 import com.lynn.gateway.protocol.GlmChatAdapter;
 import com.lynn.gateway.protocol.OpenAiChatAdapter;
-import com.lynn.gateway.protocol.ir.CanonicalMessage;
-import com.lynn.gateway.protocol.ir.CanonicalRequest;
-import com.lynn.gateway.protocol.ir.CanonicalResponse;
-import com.lynn.gateway.protocol.ir.ContentPart;
-import com.lynn.gateway.upstream.sdk.AnthropicSdkExecutor;
-import com.lynn.gateway.upstream.sdk.DeepSeekSdkExecutor;
-import com.lynn.gateway.upstream.sdk.GeminiSdkExecutor;
-import com.lynn.gateway.upstream.sdk.GlmSdkExecutor;
-import com.lynn.gateway.upstream.sdk.OpenAiResponsesSdkExecutor;
-import com.lynn.gateway.upstream.sdk.OpenAiSdkExecutor;
+import com.lynn.gateway.protocol.OpenAiResponsesAdapter;
+import com.lynn.gateway.protocol.ProtocolAdapter;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.BufferedReader;
@@ -51,7 +46,7 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li>本地 Mock HTTP Proxy（支持 407 Basic 鉴权校验）+ Mock Upstream</li>
  *   <li>本地 Mock SOCKS5 / SOCKS5h Proxy（完整 RFC 1928 + RFC 1929 用户名/密码鉴权 + 远程域名解析）</li>
- *   <li>验证 {@link UpstreamClient}（非流式、流式 SSE、GET /models、响应头超时）与全部 6 套官方 SDK 均实际通过代理转发</li>
+ *   <li>验证 {@link UpstreamClient}（非流式、流式 SSE、GET /models、响应头超时）与全部 6 种协议均实际通过代理转发</li>
  * </ul>
  */
 class ProxyForwardingTest {
@@ -177,109 +172,28 @@ class ProxyForwardingTest {
     }
 
     @Test
-    void allSixOfficialSdkExecutorsRouteThroughChannelProxy() throws Exception {
+    void everyProtocolRoutesThroughTheChannelProxy() throws Exception {
         MockUpstream upstream = track(new MockUpstream());
-        MockHttpProxy httpProxy = track(new MockHttpProxy("sdkuser", "sdkpass"));
-        MockSocks5Proxy socksProxy = track(new MockSocks5Proxy("suser", "spass", upstream.port()));
-        String authHttpProxyUrl = httpProxy.urlWithAuth("sdkuser", "sdkpass");
-        String authSocks5Url = "socks5://suser:spass@127.0.0.1:" + socksProxy.port();
-
-        // 1. OpenAI Chat SDK
-        OpenAiSdkExecutor oaExec = new OpenAiSdkExecutor(props);
-        track(oaExec::close);
-        upstream.responseBody = """
-                {"id":"oa-p1","object":"chat.completion","created":1,"model":"gpt-4.1",
-                 "choices":[{"index":0,"message":{"role":"assistant","content":"oa-ok"},"finish_reason":"stop"}],
-                 "usage":{"prompt_tokens":5,"completion_tokens":2,"total_tokens":7}}""";
-        Channel oaCh = new Channel(10, "oa", "openai", upstream.url(), "sk-oa", authHttpProxyUrl, Map.of(), 10, 1);
-        CanonicalResponse oaRes = oaExec.complete(oaCh, sampleReq("gpt-4.1"), null);
-        assertThat(oaRes.content()).containsExactly(new ContentPart.TextPart("oa-ok"));
-        assertThat(httpProxy.authorizedPaths).contains("/v1/chat/completions");
-
-        // 2. OpenAI Responses SDK
-        OpenAiResponsesSdkExecutor respExec = new OpenAiResponsesSdkExecutor(props);
-        track(respExec::close);
-        upstream.responseBody = """
-                {"id":"resp-p1","object":"response","created_at":1,"status":"completed","model":"gpt-4.1",
-                 "output":[{"id":"m1","type":"message","role":"assistant","status":"completed",
-                            "content":[{"type":"output_text","text":"resp-ok","annotations":[]}]}],
-                 "usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}""";
-        Channel respCh = new Channel(11, "resp", "openai_responses", upstream.url(), "sk-r", authHttpProxyUrl, Map.of(), 10, 1);
-        CanonicalResponse respRes = respExec.complete(respCh, sampleReq("gpt-4.1"), null);
-        assertThat(respRes.content()).containsExactly(new ContentPart.TextPart("resp-ok"));
-        assertThat(httpProxy.authorizedPaths).contains("/v1/responses");
-
-        // 3. DeepSeek SDK
-        DeepSeekSdkExecutor dsExec = new DeepSeekSdkExecutor(props);
-        track(dsExec::close);
-        upstream.responseBody = """
-                {"id":"ds-p1","object":"chat.completion","created":1,"model":"deepseek-chat",
-                 "choices":[{"index":0,"message":{"role":"assistant","content":"ds-ok"},"finish_reason":"stop"}],
-                 "usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}""";
-        Channel dsCh = new Channel(12, "ds", "deepseek", upstream.url(), "sk-ds", authHttpProxyUrl, Map.of(), 10, 1);
-        CanonicalResponse dsRes = dsExec.complete(dsCh, sampleReq("deepseek-chat"), null);
-        assertThat(dsRes.content()).containsExactly(new ContentPart.TextPart("ds-ok"));
-        assertThat(httpProxy.authorizedPaths).contains("/chat/completions");
-
-        // 4. Anthropic SDK (同时实测 HTTP 代理与 SOCKS5 代理)
-        AnthropicSdkExecutor anExec = new AnthropicSdkExecutor(props);
-        track(anExec::close);
-        upstream.responseBody = """
-                {"id":"msg-p1","type":"message","role":"assistant","model":"claude-sonnet-4",
-                 "content":[{"type":"text","text":"claude-ok"}],"stop_reason":"end_turn","stop_sequence":null,
-                 "usage":{"input_tokens":6,"output_tokens":2}}""";
-        Channel anHttpCh = new Channel(13, "an-http", "anthropic", upstream.url(), "sk-ant", authHttpProxyUrl, Map.of(), 10, 1);
-        assertThat(anExec.complete(anHttpCh, sampleReq("claude-sonnet-4"), null).content())
-                .containsExactly(new ContentPart.TextPart("claude-ok"));
-        assertThat(httpProxy.authorizedPaths).contains("/v1/messages");
-
-        int socksBeforeAn = socksProxy.authenticatedCount.get();
-        Channel anSocksCh = new Channel(14, "an-socks", "anthropic", upstream.url(), "sk-ant", authSocks5Url, Map.of(), 10, 1);
-        assertThat(anExec.complete(anSocksCh, sampleReq("claude-sonnet-4"), null).content())
-                .containsExactly(new ContentPart.TextPart("claude-ok"));
-        assertThat(socksProxy.authenticatedCount.get()).isGreaterThan(socksBeforeAn);
-
-        // 5. Gemini SDK (同时实测 HTTP 代理与 SOCKS5 代理)
-        GeminiSdkExecutor gmExec = new GeminiSdkExecutor(props);
-        track(gmExec::close);
-        upstream.responseBody = """
-                {"responseId":"gm-p1","candidates":[{"content":{"role":"model","parts":[{"text":"gemini-ok"}]},"finishReason":"STOP"}],
-                 "usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3}}""";
-        Channel gmHttpCh = new Channel(15, "gm-http", "gemini", upstream.url(), "AIza-k", authHttpProxyUrl, Map.of(), 10, 1);
-        assertThat(gmExec.complete(gmHttpCh, sampleReq("gemini-2.5-pro"), null).content())
-                .containsExactly(new ContentPart.TextPart("gemini-ok"));
-        assertThat(httpProxy.authorizedPaths).contains("/v1beta/models/gemini-2.5-pro:generateContent");
-
-        int socksBeforeGm = socksProxy.authenticatedCount.get();
-        Channel gmSocksCh = new Channel(16, "gm-socks", "gemini", upstream.url(), "AIza-k", authSocks5Url, Map.of(), 10, 1);
-        assertThat(gmExec.complete(gmSocksCh, sampleReq("gemini-2.5-pro"), null).content())
-                .containsExactly(new ContentPart.TextPart("gemini-ok"));
-        assertThat(socksProxy.authenticatedCount.get()).isGreaterThan(socksBeforeGm);
-
-        // 6. GLM SDK (zai-sdk + UpstreamClient /models 均走代理)
-        UpstreamClient upstreamClient = new UpstreamClient(props);
-        track(upstreamClient::shutdown);
-        GlmSdkExecutor glmExec = new GlmSdkExecutor(props, upstreamClient, new GlmChatAdapter(), json);
-        track(glmExec::close);
-        upstream.responseBody = """
-                {"id":"glm-p1","created":1,"model":"glm-4.5",
-                 "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"glm-ok"}}],
-                 "usage":{"prompt_tokens":9,"completion_tokens":3,"total_tokens":12}}""";
-        Channel glmCh = new Channel(17, "glm", "glm", upstream.url() + "/api/paas/v4", "zhipu-k", authHttpProxyUrl, Map.of(), 10, 1);
-        assertThat(glmExec.complete(glmCh, sampleReq("glm-4.5"), null).content())
-                .containsExactly(new ContentPart.TextPart("glm-ok"));
-        assertThat(httpProxy.authorizedPaths).contains("/api/paas/v4/chat/completions");
-
-        upstream.responseBody = "{\"data\":[{\"id\":\"glm-4.5\"}]}";
-        assertThat(glmExec.listModels(glmCh)).containsExactly("glm-4.5");
-        assertThat(httpProxy.authorizedPaths).contains("/api/paas/v4/models");
-    }
-
-    private static CanonicalRequest sampleReq(String model) {
-        return new CanonicalRequest(
-                model, false, List.of(),
-                List.of(new CanonicalMessage(CanonicalMessage.Role.USER, List.of(new ContentPart.TextPart("ping")))),
-                List.of(), null, null, null, 32, List.of(), Map.of());
+        MockHttpProxy proxy = track(new MockHttpProxy("u", "p"));
+        UpstreamClient client = new UpstreamClient(props);
+        track(client::shutdown);
+        Map<ProtocolAdapter, String> paths = Map.of(
+                new OpenAiChatAdapter(), "/v1/chat/completions",
+                new OpenAiResponsesAdapter(), "/v1/responses",
+                new AnthropicMessagesAdapter(), "/v1/messages",
+                new GeminiGenerateContentAdapter(), "/v1beta/models/m:generateContent",
+                new DeepSeekChatAdapter(), "/chat/completions",
+                new GlmChatAdapter(), "/api/paas/v4/chat/completions");
+        for (var e : paths.entrySet()) {
+            ProtocolAdapter adapter = e.getKey();
+            String base = upstream.url() + (adapter instanceof GlmChatAdapter ? "/api/paas/v4" : "");
+            Channel ch = new Channel(1, adapter.id(), adapter.id(), base, "k", proxy.urlWithAuth("u", "p"), Map.of(), 10, 1);
+            UpstreamResponse res = client.sendPath(ch, adapter, adapter.upstreamPath("m", false),
+                    "{}".getBytes(StandardCharsets.UTF_8), false, null);
+            res.body().close();
+            assertThat(res.status()).as(adapter.id()).isEqualTo(200);
+            assertThat(proxy.authorizedPaths).as(adapter.id()).contains(e.getValue());
+        }
     }
 
     // ---------- 本地轻量 Mock Upstream ----------

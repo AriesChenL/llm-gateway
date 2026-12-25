@@ -51,7 +51,7 @@ public final class ResponseQualityInspector {
         }
     }
 
-    /** 检测统一 IR 非流式响应（SDK 路径）。 */
+    /** 检测统一 IR 非流式响应（跨协议）。 */
     public static InspectionResult inspectCanonical(CanonicalResponse response,
                                                     FallbackPolicy.FallbackTriggers triggers) {
         if (triggers == null || !triggers.needsResponseInspection()) {
@@ -284,7 +284,7 @@ public final class ResponseQualityInspector {
             return released;
         }
 
-        /** 处理 SDK 统一流式事件，若命中拒答立即抛出 {@link ResponseFallbackTriggeredException}。 */
+        /** 处理统一流式事件，若命中拒答立即抛出 {@link ResponseFallbackTriggeredException}。 */
         public void onCanonicalEvent(CanonicalStreamEvent event) {
             if (released || event == null) return;
             switch (event) {

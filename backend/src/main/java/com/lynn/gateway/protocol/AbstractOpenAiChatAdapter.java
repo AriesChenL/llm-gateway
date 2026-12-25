@@ -22,6 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -39,10 +40,11 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
 
     private static final Set<String> HANDLED_REQUEST_KEYS = Set.of(
             "model", "stream", "stream_options", "messages", "tools", "tool_choice",
-            "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop");
+            "temperature", "top_p", "max_tokens", "max_completion_tokens", "stop",
+            "response_format", "reasoning_effort", "parallel_tool_calls");
 
-    /** 仅属于 OpenAI Responses API 的字段，跨协议路由到 Chat Completions 时不直接透传（与 SDK 执行器共享）。 */
-    public static final Set<String> RESPONSES_ONLY_KEYS = Set.of(
+    /** 仅属于 OpenAI Responses API 的字段，跨协议路由到 Chat Completions 时不直接透传。 */
+    private static final Set<String> RESPONSES_ONLY_KEYS = Set.of(
             "reasoning", "previous_response_id", "instructions", "input", "max_output_tokens",
             "truncation", "include", "text", "max_tool_calls", "prompt_cache_key",
             "safety_identifier", "background", "conversation", "prompt");
@@ -116,6 +118,18 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public String upstreamErrorBody(int status, String message) {
+        return openAiErrorBody(status, message);
+    }
+
+    static String openAiErrorBody(int status, String message) {
+        ObjectNode root = JsonNodeFactory.instance.objectNode();
+        ObjectNode error = root.putObject("error").put("type", ProtocolAdapter.errorType(status)).put("message", message);
+        if (ProtocolAdapter.isContextOverflow(message)) error.put("code", "context_length_exceeded");
+        return root.toString();
+    }
+
+    @Override
     public String extractErrorMessage(byte[] body) {
         if (body == null || body.length == 0) return "upstream returned an error";
         String raw = new String(body, StandardCharsets.UTF_8).trim();
@@ -182,9 +196,8 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
                 case "tool" -> {
                     String toolCallId = m.path("tool_call_id").asString("");
                     String name = m.path("name").asString("");
-                    String content = extractTextContent(m.get("content"));
-                    messages.add(new CanonicalMessage(CanonicalMessage.Role.TOOL, List.of(
-                            new ContentPart.ToolResultPart(toolCallId, name.isEmpty() ? null : name, content, false))));
+                    messages.add(new CanonicalMessage(CanonicalMessage.Role.TOOL, List.of(new ContentPart.ToolResultPart(
+                            toolCallId, name.isEmpty() ? null : name, decodeUserContent(m.get("content")), false))));
                 }
                 default -> {
                     String text = extractTextContent(m.get("content"));
@@ -234,7 +247,24 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         }
 
         return new CanonicalRequest(upstreamModel, stream, systemMessages, messages, tools, toolChoice,
-                temperature, topP, maxTokens, stopSequences, extraParams);
+                temperature, topP, maxTokens, stopSequences, extraParams, decodeOptions(body));
+    }
+
+    private static CanonicalRequest.Options decodeOptions(ObjectNode body) {
+        JsonNode format = body.path("response_format");
+        CanonicalRequest.ResponseFormat responseFormat = switch (format.path("type").asString("")) {
+            case "json_schema" -> {
+                JsonNode js = format.path("json_schema");
+                yield new CanonicalRequest.ResponseFormat(js.path("name").asString("response"), js.get("schema"),
+                        js.path("strict").isBoolean() ? js.get("strict").asBoolean() : null);
+            }
+            case "json_object" -> new CanonicalRequest.ResponseFormat(null, null, null);
+            default -> null;
+        };
+        String effort = body.path("reasoning_effort").asString("");
+        JsonNode parallel = body.path("parallel_tool_calls");
+        return new CanonicalRequest.Options(responseFormat, effort.isEmpty() ? null : effort,
+                parallel.isBoolean() ? parallel.asBoolean() : null);
     }
 
     // ---------- IR 编码：CanonicalRequest → OpenAI Chat Completions 请求 ----------
@@ -245,13 +275,6 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         for (Map.Entry<String, JsonNode> e : request.extraParams().entrySet()) {
             String key = e.getKey();
             JsonNode val = e.getValue();
-            if ("reasoning".equals(key) && val != null && val.isObject()) {
-                String effort = val.path("effort").asString("");
-                if (!effort.isEmpty() && !request.extraParams().containsKey("reasoning_effort")) {
-                    body.put("reasoning_effort", effort);
-                }
-                continue;
-            }
             if (RESPONSES_ONLY_KEYS.contains(key)) continue;
             body.set(key, val);
         }
@@ -271,30 +294,44 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
             }
         }
 
+        boolean withReasoning = echoesReasoning(request);
+        List<ContentPart> toolMedia = new ArrayList<>();
         for (CanonicalMessage msg : request.messages()) {
+            List<ContentPart> regular = new ArrayList<>();
+            for (ContentPart part : msg.parts()) {
+                if (part instanceof ContentPart.ToolResultPart tr) {
+                    ObjectNode tm = messagesArr.addObject().put("role", "tool")
+                            .put("tool_call_id", ToolCallIds.forUpstream(tr.toolCallId()));
+                    if (tr.name() != null && !tr.name().isEmpty()) tm.put("name", tr.name());
+                    tm.put("content", tr.text().isEmpty() && !tr.media().isEmpty() ? "(see the attached content below)" : tr.text());
+                    toolMedia.addAll(tr.media());
+                } else {
+                    regular.add(part);
+                }
+            }
+            if (regular.isEmpty() && msg.role() != CanonicalMessage.Role.ASSISTANT) continue;
             switch (msg.role()) {
                 case SYSTEM -> {
-                    String text = msg.joinedText();
-                    if (!text.isEmpty()) messagesArr.addObject().put("role", "system").put("content", text);
+                    addUserMessage(messagesArr, takeAll(toolMedia));
+                    messagesArr.addObject().put("role", "system").put("content", msg.joinedText());
                 }
-                case USER -> encodeUserMessage(messagesArr, msg);
-                case ASSISTANT -> encodeAssistantMessage(messagesArr, msg);
-                case TOOL -> {
-                    for (ContentPart part : msg.parts()) {
-                        if (part instanceof ContentPart.ToolResultPart tr) {
-                            ObjectNode tm = messagesArr.addObject().put("role", "tool");
-                            if (tr.toolCallId() != null) tm.put("tool_call_id", tr.toolCallId());
-                            if (tr.name() != null && !tr.name().isEmpty()) tm.put("name", tr.name());
-                            tm.put("content", tr.content());
-                        }
-                    }
+                case ASSISTANT -> {
+                    addUserMessage(messagesArr, takeAll(toolMedia));
+                    encodeAssistantMessage(messagesArr, msg, withReasoning);
+                }
+                default -> {
+                    // tool 消息只能放文本，工具返回的图片与文件并入紧随其后的 user 消息
+                    List<ContentPart> content = takeAll(toolMedia);
+                    content.addAll(regular);
+                    addUserMessage(messagesArr, content);
                 }
             }
         }
+        addUserMessage(messagesArr, takeAll(toolMedia));
 
         if (request.temperature() != null) body.put("temperature", request.temperature());
         if (request.topP() != null) body.put("top_p", request.topP());
-        if (request.maxTokens() != null) body.put("max_tokens", request.maxTokens());
+        if (request.maxTokens() != null) body.put(maxTokensField(request.model()), request.maxTokens());
         if (!request.stopSequences().isEmpty()) {
             if (request.stopSequences().size() == 1) {
                 body.put("stop", request.stopSequences().getFirst());
@@ -330,8 +367,55 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
             }
         }
 
+        applyOptions(body, request);
         prepare(body, request.stream());
         return body;
+    }
+
+    /** 历史里的思考过程要不要随 assistant 消息一起发回上游。 */
+    protected boolean echoesReasoning(CanonicalRequest request) {
+        return false;
+    }
+
+    protected String maxTokensField(String model) {
+        return "max_tokens";
+    }
+
+    /** 写入结构化输出、推理强度等可选能力；各家写法不同的由子类覆盖。 */
+    protected void applyOptions(ObjectNode body, CanonicalRequest request) {
+        CanonicalRequest.Options options = request.options();
+        CanonicalRequest.ResponseFormat format = options.responseFormat();
+        if (format != null && format.schema() != null) {
+            ObjectNode schema = body.putObject("response_format").put("type", "json_schema").putObject("json_schema")
+                    .put("name", format.name() == null || format.name().isEmpty() ? "response" : format.name());
+            schema.set("schema", format.schema());
+            if (format.strict() != null) schema.put("strict", format.strict());
+        } else if (format != null) {
+            body.putObject("response_format").put("type", "json_object");
+        }
+        if (options.reasoningEffort() != null) body.put("reasoning_effort", options.reasoningEffort());
+        if (options.parallelToolCalls() != null && !request.tools().isEmpty()) {
+            body.put("parallel_tool_calls", options.parallelToolCalls());
+        }
+    }
+
+    /** 只支持 json_object 的上游：把 schema 写进系统提示，尽量让输出仍符合要求。 */
+    protected static void applyJsonObjectOnly(ObjectNode body, CanonicalRequest request) {
+        CanonicalRequest.ResponseFormat format = request.options().responseFormat();
+        if (format == null) return;
+        body.putObject("response_format").put("type", "json_object");
+        ((ArrayNode) body.get("messages")).insertObject(0).put("role", "system").put("content", jsonInstruction(format));
+    }
+
+    static String jsonInstruction(CanonicalRequest.ResponseFormat format) {
+        String base = "Respond with a single valid JSON object and nothing else.";
+        return format.schema() == null ? base : base + " It must conform to this JSON Schema:\n" + format.schema();
+    }
+
+    private static List<ContentPart> takeAll(List<ContentPart> parts) {
+        List<ContentPart> taken = new ArrayList<>(parts);
+        parts.clear();
+        return taken;
     }
 
     // ---------- IR 解码：OpenAI Chat Completions 非流式响应 → CanonicalResponse ----------
@@ -449,6 +533,7 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         private final String externalModel;
         private final Map<Integer, String> toolIds = new HashMap<>();
         private final Map<Integer, String> toolNames = new HashMap<>();
+        private int lastToolIndex;
         private boolean started;
         private boolean finished;
         private boolean sawToolCalls;
@@ -482,13 +567,13 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
                     for (JsonNode tc : delta.path("tool_calls")) {
                         if (!tc.isObject()) continue;
                         sawToolCalls = true;
-                        int index = tc.path("index").asInt(0);
                         String id = tc.path("id").asString("");
+                        int index = toolIndex(tc, id);
                         JsonNode fn = tc.path("function");
                         String name = fn.path("name").asString("");
-                        if (!id.isEmpty()) toolIds.put(index, id);
-                        if (!name.isEmpty()) toolNames.put(index, name);
-                        if (!id.isEmpty() || !name.isEmpty()) {
+                        if (!id.isEmpty()) toolIds.putIfAbsent(index, id);
+                        // 有的上游每帧都重复带 id 和 name，只在第一次出现时开始一个新调用
+                        if (!name.isEmpty() && toolNames.putIfAbsent(index, name) == null) {
                             String resolvedId = toolIds.computeIfAbsent(index, _ -> "call_" + shortId());
                             out.add(new CanonicalStreamEvent.ToolCallStart(index, resolvedId, toolNames.getOrDefault(index, "")));
                         }
@@ -515,11 +600,11 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
             return out;
         }
 
-        @Override
-        public List<CanonicalStreamEvent> finish() {
-            if (finished) return List.of();
-            finished = true;
-            return List.of(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
+        /** 少数兼容上游不带 index：id 变了就是下一个调用。 */
+        private int toolIndex(JsonNode tc, String id) {
+            if (tc.path("index").isNumber()) return lastToolIndex = tc.get("index").asInt();
+            if (!id.isEmpty() && !id.equals(toolIds.get(lastToolIndex)) && !toolIds.isEmpty()) lastToolIndex++;
+            return lastToolIndex;
         }
     }
 
@@ -527,6 +612,8 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         private final String externalModel;
         private final long created = Instant.now().getEpochSecond();
         private String id = "chatcmpl-" + shortId();
+        /** 已开始但还没收到任何参数的工具调用；结束时补 {}，否则客户端解析空字符串会报错。 */
+        private final Set<Integer> toolsWithoutArgs = new TreeSet<>();
         private boolean roleSent;
         private boolean endSent;
         private boolean doneSent;
@@ -561,6 +648,7 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
                     }
                 }
                 case CanonicalStreamEvent.ToolCallStart start -> {
+                    toolsWithoutArgs.add(start.index());
                     ObjectNode d = JsonNodeFactory.instance.objectNode();
                     attachRoleIfNeeded(d);
                     ArrayNode arr = d.putArray("tool_calls");
@@ -572,12 +660,8 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
                     frames.add(chunkFrame(d, null));
                 }
                 case CanonicalStreamEvent.ToolCallArgsDelta delta -> {
-                    ObjectNode d = JsonNodeFactory.instance.objectNode();
-                    attachRoleIfNeeded(d);
-                    ArrayNode arr = d.putArray("tool_calls");
-                    ObjectNode tc = arr.addObject().put("index", delta.index());
-                    tc.putObject("function").put("arguments", delta.argumentsDelta());
-                    frames.add(chunkFrame(d, null));
+                    toolsWithoutArgs.remove(delta.index());
+                    frames.add(argumentsFrame(delta.index(), delta.argumentsDelta()));
                 }
                 case CanonicalStreamEvent.ToolCallComplete tc -> {
                     ObjectNode d = JsonNodeFactory.instance.objectNode();
@@ -595,10 +679,7 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
                 case CanonicalStreamEvent.UsageDelta usage -> this.lastUsage = usage.usage();
                 case CanonicalStreamEvent.MessageEnd end -> {
                     this.pendingStop = end.stopReason();
-                    if (!endSent) {
-                        endSent = true;
-                        frames.add(chunkFrame(JsonNodeFactory.instance.objectNode(), toOpenAiFinishReason(pendingStop)));
-                    }
+                    if (!endSent) end(frames);
                 }
             }
             return frames;
@@ -608,10 +689,7 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         public List<String> finish() {
             if (doneSent) return List.of();
             List<String> frames = new ArrayList<>();
-            if (!endSent) {
-                endSent = true;
-                frames.add(chunkFrame(JsonNodeFactory.instance.objectNode(), toOpenAiFinishReason(pendingStop)));
-            }
+            if (!endSent) end(frames);
             if (lastUsage != null) {
                 ObjectNode usageChunk = baseChunk();
                 usageChunk.putArray("choices");
@@ -621,6 +699,19 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
             doneSent = true;
             frames.add("data: [DONE]\n\n");
             return frames;
+        }
+
+        private void end(List<String> frames) {
+            endSent = true;
+            for (int index : toolsWithoutArgs) frames.add(argumentsFrame(index, "{}"));
+            frames.add(chunkFrame(JsonNodeFactory.instance.objectNode(), toOpenAiFinishReason(pendingStop)));
+        }
+
+        private String argumentsFrame(int index, String arguments) {
+            ObjectNode d = JsonNodeFactory.instance.objectNode();
+            attachRoleIfNeeded(d);
+            d.putArray("tool_calls").addObject().put("index", index).putObject("function").put("arguments", arguments);
+            return chunkFrame(d, null);
         }
 
         private void attachRoleIfNeeded(ObjectNode delta) {
@@ -650,47 +741,41 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
 
     // ---------- 辅助方法 ----------
 
-    private static void encodeUserMessage(ArrayNode messagesArr, CanonicalMessage msg) {
-        List<ContentPart> regular = new ArrayList<>();
-        for (ContentPart part : msg.parts()) {
-            if (part instanceof ContentPart.ToolResultPart tr) {
-                ObjectNode tm = messagesArr.addObject().put("role", "tool");
-                if (tr.toolCallId() != null) tm.put("tool_call_id", tr.toolCallId());
-                if (tr.name() != null && !tr.name().isEmpty()) tm.put("name", tr.name());
-                tm.put("content", tr.content());
-            } else {
-                regular.add(part);
-            }
-        }
-        if (regular.isEmpty()) return;
-        if (regular.size() == 1 && regular.getFirst() instanceof ContentPart.TextPart(String text)) {
+    private void addUserMessage(ArrayNode messagesArr, List<ContentPart> parts) {
+        if (parts.isEmpty()) return;
+        if (parts.size() == 1 && parts.getFirst() instanceof ContentPart.TextPart(String text)) {
             messagesArr.addObject().put("role", "user").put("content", text);
             return;
         }
-        ObjectNode userMsg = messagesArr.addObject().put("role", "user");
-        ArrayNode contentArr = userMsg.putArray("content");
-        for (ContentPart part : regular) {
+        ArrayNode contentArr = messagesArr.addObject().put("role", "user").putArray("content");
+        for (ContentPart part : parts) {
             switch (part) {
                 case ContentPart.TextPart t -> contentArr.addObject().put("type", "text").put("text", t.text());
                 case ContentPart.ImagePart img -> {
                     String url = img.resolveUrl();
-                    if (url != null && !url.isEmpty()) {
-                        contentArr.addObject().put("type", "image_url").putObject("image_url").put("url", url);
-                    }
+                    if (url != null) contentArr.addObject().put("type", "image_url").putObject("image_url").put("url", url);
                 }
+                case ContentPart.FilePart file -> encodeFile(contentArr.addObject().put("type", "file").putObject("file"), file);
                 default -> {}
             }
         }
     }
 
-    private static void encodeAssistantMessage(ArrayNode messagesArr, CanonicalMessage msg) {
+    protected void encodeFile(ObjectNode target, ContentPart.FilePart file) {
+        if (file.base64Data() == null) throw MediaParts.unsupported("files given by URL");
+        target.put("filename", file.filename() != null ? file.filename() : "file.pdf").put("file_data", file.dataUri());
+    }
+
+    private static void encodeAssistantMessage(ArrayNode messagesArr, CanonicalMessage msg, boolean withReasoning) {
         StringBuilder text = new StringBuilder();
+        StringBuilder reasoning = new StringBuilder();
         List<ContentPart.ToolCallPart> toolCalls = new ArrayList<>();
         for (ContentPart part : msg.parts()) {
             switch (part) {
                 case ContentPart.TextPart t -> text.append(t.text());
                 case ContentPart.ToolCallPart tc -> toolCalls.add(tc);
-                default -> {} // 历史推理文本不回传给上游，符合 DeepSeek / OpenAI 规范
+                case ContentPart.ReasoningPart rp -> reasoning.append(rp.text());
+                default -> {}
             }
         }
         ObjectNode am = messagesArr.addObject().put("role", "assistant");
@@ -699,11 +784,12 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         } else {
             am.put("content", text.toString());
         }
+        if (withReasoning) am.put("reasoning_content", reasoning.toString());
         if (!toolCalls.isEmpty()) {
             ArrayNode tcArr = am.putArray("tool_calls");
             for (ContentPart.ToolCallPart tc : toolCalls) {
                 ObjectNode tcNode = tcArr.addObject()
-                        .put("id", tc.id() != null && !tc.id().isEmpty() ? tc.id() : "call_" + shortId())
+                        .put("id", ToolCallIds.forUpstream(tc.id()))
                         .put("type", "function");
                 tcNode.putObject("function")
                         .put("name", tc.name())
@@ -721,30 +807,24 @@ public abstract class AbstractOpenAiChatAdapter implements ProtocolAdapter {
         }
         if (content.isArray()) {
             for (JsonNode block : content) {
-                String type = block.path("type").asString("");
-                if ("text".equals(type)) {
-                    parts.add(new ContentPart.TextPart(block.path("text").asString("")));
-                } else if ("image_url".equals(type)) {
-                    JsonNode img = block.path("image_url");
-                    String url = img.isString() ? img.asString("") : img.path("url").asString("");
-                    if (!url.isEmpty()) parts.add(parseImageUrl(url));
+                switch (block.path("type").asString("")) {
+                    case "text" -> parts.add(new ContentPart.TextPart(block.path("text").asString("")));
+                    case "image_url" -> {
+                        JsonNode img = block.path("image_url");
+                        String url = img.isString() ? img.asString("") : img.path("url").asString("");
+                        if (!url.isEmpty()) parts.add(MediaParts.image(url));
+                    }
+                    case "file" -> {
+                        JsonNode file = block.path("file");
+                        parts.add(MediaParts.file(file.path("file_data").asString(""), file.path("file_url").asString(""),
+                                file.path("filename").asString(null)));
+                    }
+                    case "input_audio" -> throw MediaParts.unsupported("audio input");
+                    default -> {}
                 }
             }
         }
         return parts;
-    }
-
-    private static ContentPart.ImagePart parseImageUrl(String url) {
-        if (url.startsWith("data:")) {
-            int comma = url.indexOf(',');
-            int semi = url.indexOf(";base64,");
-            if (semi > 5 && comma == semi + 7) {
-                String mime = url.substring(5, semi);
-                String data = url.substring(comma + 1);
-                return new ContentPart.ImagePart(mime, data, null);
-            }
-        }
-        return new ContentPart.ImagePart(null, null, url);
     }
 
     private static String extractTextContent(JsonNode content) {

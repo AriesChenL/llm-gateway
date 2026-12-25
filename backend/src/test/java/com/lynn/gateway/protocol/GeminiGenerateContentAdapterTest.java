@@ -124,9 +124,8 @@ class GeminiGenerateContentAdapterTest {
         assertThat(genCfg.path("maxOutputTokens").asInt()).isEqualTo(512);
         assertThat(genCfg.path("stopSequences").get(0).asString()).isEqualTo("END");
 
-        JsonNode params = encoded.path("tools").get(0).path("functionDeclarations").get(0).path("parameters");
-        assertThat(params.has("$schema")).isFalse();
-        assertThat(params.has("additionalProperties")).isFalse();
+        JsonNode params = encoded.path("tools").get(0).path("functionDeclarations").get(0).path("parametersJsonSchema");
+        assertThat(params.path("additionalProperties").asBoolean(true)).isFalse();
         assertThat(params.path("properties").path("city").path("type").asString()).isEqualTo("string");
         assertThat(encoded.path("toolConfig").path("functionCallingConfig").path("mode").asString()).isEqualTo("ANY");
         assertThat(encoded.path("toolConfig").path("functionCallingConfig").path("allowedFunctionNames").get(0).asString())
@@ -198,7 +197,6 @@ class GeminiGenerateContentAdapterTest {
         StreamDecoder decoder = gemini.newStreamDecoder("gemini-2.5-pro");
         List<CanonicalStreamEvent> events = new ArrayList<>();
         chunks.forEach(c -> events.addAll(decoder.decode(c)));
-        events.addAll(decoder.finish());
 
         StreamEncoder oaEncoder = openai.newStreamEncoder("gemini-2.5-pro");
         StringBuilder oaSse = new StringBuilder();

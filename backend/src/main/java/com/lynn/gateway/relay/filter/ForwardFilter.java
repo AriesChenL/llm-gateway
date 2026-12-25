@@ -19,7 +19,6 @@ import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
 import com.lynn.gateway.protocol.embedding.EmbeddingRegistry;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
-import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.relay.ChannelExecutionSupport;
 import com.lynn.gateway.relay.FallbackRequestSanitizer;
 import com.lynn.gateway.relay.FilterOrder;
@@ -27,22 +26,19 @@ import com.lynn.gateway.relay.RelayChain;
 import com.lynn.gateway.relay.RelayContext;
 import com.lynn.gateway.relay.RelayFilter;
 import com.lynn.gateway.relay.ResponseFallbackTriggeredException;
-import com.lynn.gateway.relay.ResponseQualityInspector;
 import com.lynn.gateway.relay.ResponseStreamer;
 import com.lynn.gateway.relay.UpstreamStreamException;
 import com.lynn.gateway.routing.FallbackRoutePlanner;
 import com.lynn.gateway.routing.FallbackTriggerMatcher;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamResponse;
-import com.lynn.gateway.upstream.sdk.SdkInvocationException;
-import com.lynn.gateway.upstream.sdk.VendorSdkExecutor;
-import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -57,7 +53,7 @@ import tools.jackson.databind.node.ObjectNode;
  * <ul>
  *   <li>入口协议与目标渠道协议一致（如 OpenAI Chat → OpenAI Chat、OpenAI Responses → OpenAI Responses、
  *       Anthropic → Anthropic）时，走零损耗直通路径</li>
- *   <li>跨协议或原生厂商渠道经统一 IR 调用各自厂商官方 Java SDK（{@link VendorSdkRegistry}）完成双向适配</li>
+ *   <li>跨协议时经统一 IR（{@link CanonicalRequest}）转成上游协议，响应再转回入口协议</li>
  *   <li>支持自定义混合节点（指定渠道 + 模型 / 模型自动选渠道）、按步忽略熔断、错误类型过滤，
  *       以及在响应提交前检测空响应与模型拒答并无感知切换下一步</li>
  * </ul>
@@ -78,7 +74,6 @@ public class ForwardFilter implements RelayFilter {
     private final ResponseStreamer streamer;
     private final ProtocolRegistry protocols;
     private final EmbeddingRegistry embeddings;
-    private final VendorSdkRegistry sdkRegistry;
     private final TraceDiagnostics traceDiagnostics;
     private final StoredTraceHeaderSettings headerSettings;
     private final BillingService billing;
@@ -86,7 +81,7 @@ public class ForwardFilter implements RelayFilter {
 
     public ForwardFilter(FallbackRoutePlanner planner, ChannelHealth health,
                          UpstreamClient upstream, ResponseStreamer streamer, ProtocolRegistry protocols,
-                         EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry,
+                         EmbeddingRegistry embeddings,
                          TraceDiagnostics traceDiagnostics, StoredTraceHeaderSettings headerSettings,
                          BillingService billing, JsonMapper json) {
         this.planner = planner;
@@ -95,7 +90,6 @@ public class ForwardFilter implements RelayFilter {
         this.streamer = streamer;
         this.protocols = protocols;
         this.embeddings = embeddings;
-        this.sdkRegistry = sdkRegistry;
         this.traceDiagnostics = traceDiagnostics;
         this.headerSettings = headerSettings;
         this.billing = billing;
@@ -178,11 +172,8 @@ public class ForwardFilter implements RelayFilter {
                 if (embAdapter != null) {
                     done = tryEmbeddingChannel(ctx, channel, upstreamAdapter, embAdapter,
                             exec, permit, attemptModel, fallbackReasonRef.get());
-                } else if (sameProtocol) {
-                    done = tryPassthroughChannel(ctx, channel, upstreamAdapter, exec, permit,
-                            hasMoreCandidates, applySanitize, channelSwitched, modelSwitched, attemptModel, fallbackReasonRef);
                 } else {
-                    done = trySdkChannel(ctx, channel, upstreamAdapter, decodedIr, exec, permit,
+                    done = tryChatChannel(ctx, channel, upstreamAdapter, decodedIr, exec, permit,
                             hasMoreCandidates, applySanitize, channelSwitched, modelSwitched, attemptModel, fallbackReasonRef);
                 }
                 if (done) return;
@@ -300,31 +291,66 @@ public class ForwardFilter implements RelayFilter {
         return raw.length() <= 256 ? raw : raw.substring(0, 256);
     }
 
-    /** 同协议直通调用。 */
-    private boolean tryPassthroughChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
-                                          FallbackRoutePlanner.StepExecution exec, ChannelPermit permit,
-                                          boolean hasMoreCandidates, boolean applySanitize,
-                                          boolean channelSwitched, boolean modelSwitched, String attemptModel,
-                                          AtomicReference<String> fallbackReasonRef) throws IOException {
+    /** 对话请求：{@code decodedIr} 为 null 表示同协议直通，否则经统一 IR 转成上游协议。 */
+    private boolean tryChatChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
+                                   CanonicalRequest decodedIr, FallbackRoutePlanner.StepExecution exec,
+                                   ChannelPermit permit, boolean hasMoreCandidates, boolean applySanitize,
+                                   boolean channelSwitched, boolean modelSwitched, String attemptModel,
+                                   AtomicReference<String> fallbackReasonRef) throws IOException {
         long started = System.nanoTime();
-        String candidateModel = exec.candidateModel();
-        String upstreamModel = channel.upstreamModel(candidateModel);
-        ObjectNode outgoingBody = upstreamAdapter.preparePassthroughBody(ctx.body(), upstreamModel, ctx.stream());
+        String upstreamModel = channel.upstreamModel(exec.candidateModel());
+        CanonicalRequest upstreamRequest = null;
+        ObjectNode outgoingBody;
         HttpServletRequest upstreamClientReq = ctx.request();
-        if (applySanitize) {
-            outgoingBody = FallbackRequestSanitizer.sanitizePassthroughBody(
-                    upstreamAdapter.protocol(), outgoingBody, channelSwitched, modelSwitched).body();
-            upstreamClientReq = FallbackRequestSanitizer.sanitizeClientRequest(
-                    upstreamAdapter.protocol(), ctx.request(), channelSwitched, modelSwitched);
+        if (decodedIr == null) {
+            outgoingBody = upstreamAdapter.preparePassthroughBody(ctx.body(), upstreamModel, ctx.stream());
+            if (applySanitize) {
+                outgoingBody = FallbackRequestSanitizer.sanitizePassthroughBody(
+                        upstreamAdapter.protocol(), outgoingBody, channelSwitched, modelSwitched).body();
+                upstreamClientReq = FallbackRequestSanitizer.sanitizeClientRequest(
+                        upstreamAdapter.protocol(), ctx.request(), channelSwitched, modelSwitched);
+            }
+        } else {
+            upstreamRequest = decodedIr.withModel(upstreamModel);
+            if (applySanitize) {
+                upstreamRequest = FallbackRequestSanitizer.sanitizeCanonicalRequest(
+                        upstreamRequest, upstreamAdapter.protocol(), channelSwitched, modelSwitched);
+            }
+            outgoingBody = upstreamAdapter.encodeRequest(upstreamRequest);
         }
         final ObjectNode snapshotBody = outgoingBody;
         ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureBody(upstreamAdapter, snapshotBody));
-        String relativePath = upstreamAdapter.upstreamPath(upstreamModel, ctx.stream());
-        UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter, relativePath, outgoingBody,
+        UpstreamResponse res = sendHttpChannel(ctx, channel, upstreamAdapter,
+                upstreamAdapter.upstreamPath(upstreamModel, ctx.stream()), outgoingBody,
                 ctx.stream(), started, permit, exec.triggers(), attemptModel, upstreamClientReq);
         if (res == null) return false;
-        return finishPassthroughChannel(ctx, channel, upstreamAdapter, res, upstreamModel, started,
-                exec, permit, hasMoreCandidates, attemptModel, fallbackReasonRef);
+        int status = res.status();
+        if (status >= 400) {
+            return handleError(ctx, channel, upstreamAdapter, res, upstreamModel, started,
+                    exec, permit, attemptModel, fallbackReasonRef.get());
+        }
+
+        AtomicBoolean committed = new AtomicBoolean(false);
+        Runnable commit = commitOnce(ctx, channel, exec, permit, upstreamModel, status, started, attemptModel,
+                fallbackReasonRef.get(), committed);
+        try {
+            if (upstreamRequest == null) {
+                streamer.relay(ctx, upstreamAdapter, res, exec.candidateModel(), exec.triggers(), hasMoreCandidates, commit);
+            } else {
+                streamer.translate(ctx, upstreamAdapter, res, upstreamRequest, exec.candidateModel(),
+                        exec.triggers(), hasMoreCandidates, commit);
+            }
+            permit.record(CallOutcome.response(channel.id(), status, null, null, ChannelExecutionSupport.elapsedSince(started)));
+            return true;
+        } catch (ResponseFallbackTriggeredException e) {
+            // 内容质量（空响应/拒答）降级不算渠道宕机，记录原因后切换下一节点
+            Duration lat = ChannelExecutionSupport.elapsedSince(started);
+            ctx.attempted(new Attempt(channel.id(), status, e.detail(), lat.toMillis(), attemptModel));
+            fallbackReasonRef.set(e.fallbackReasonCode());
+            return false;
+        } catch (UpstreamStreamException e) {
+            return failedMidResponse(ctx, channel, exec, permit, started, committed.get(), attemptModel, e);
+        }
     }
 
     private UpstreamResponse sendHttpChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
@@ -351,122 +377,6 @@ public class ForwardFilter implements RelayFilter {
         } catch (RuntimeException e) {
             throw e;
         }
-    }
-
-    private boolean finishPassthroughChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
-                                             UpstreamResponse res, String upstreamModel, long started,
-                                             FallbackRoutePlanner.StepExecution exec, ChannelPermit permit,
-                                             boolean hasMoreCandidates, String attemptModel,
-                                             AtomicReference<String> fallbackReasonRef) throws IOException {
-        int status = res.status();
-        if (status >= 400) {
-            return handleError(ctx, channel, upstreamAdapter, res, upstreamModel, started,
-                    exec, permit, attemptModel, fallbackReasonRef.get());
-        }
-
-        AtomicBoolean committed = new AtomicBoolean(false);
-        try {
-            streamer.relay(ctx, upstreamAdapter, res, exec.candidateModel(), exec.triggers(), hasMoreCandidates,
-                    commitOnce(ctx, channel, exec, permit, upstreamModel, status, started, attemptModel,
-                            fallbackReasonRef.get(), committed));
-            permit.record(CallOutcome.response(channel.id(), status, null, null, ChannelExecutionSupport.elapsedSince(started)));
-            return true;
-        } catch (ResponseFallbackTriggeredException e) {
-            // 内容质量（空响应/拒答）降级不算渠道宕机，记录原因后切换下一节点
-            Duration lat = ChannelExecutionSupport.elapsedSince(started);
-            ctx.attempted(new Attempt(channel.id(), status, e.detail(), lat.toMillis(), attemptModel));
-            fallbackReasonRef.set(e.fallbackReasonCode());
-            return false;
-        } catch (UpstreamStreamException e) {
-            return failedMidResponse(ctx, channel, exec, permit, started, committed.get(), attemptModel, e);
-        }
-    }
-
-    /** 通过目标厂商官方 Java SDK 调用上游并经统一 IR 双向适配。 */
-    private boolean trySdkChannel(RelayContext ctx, Channel channel, ProtocolAdapter upstreamAdapter,
-                                  CanonicalRequest canonicalRequest, FallbackRoutePlanner.StepExecution exec,
-                                  ChannelPermit permit, boolean hasMoreCandidates, boolean applySanitize,
-                                  boolean channelSwitched, boolean modelSwitched, String attemptModel,
-                                  AtomicReference<String> fallbackReasonRef) throws IOException {
-        long started = System.nanoTime();
-        String candidateModel = exec.candidateModel();
-        String upstreamModel = channel.upstreamModel(candidateModel);
-        VendorSdkExecutor sdk = sdkRegistry.require(upstreamAdapter.protocol());
-        CanonicalRequest upstreamRequest = canonicalRequest.withModel(upstreamModel);
-        HttpServletRequest upstreamClientReq = ctx.request();
-        if (applySanitize) {
-            upstreamRequest = FallbackRequestSanitizer.sanitizeCanonicalRequest(
-                    upstreamRequest, upstreamAdapter.protocol(), channelSwitched, modelSwitched);
-            upstreamClientReq = FallbackRequestSanitizer.sanitizeClientRequest(
-                    upstreamAdapter.protocol(), ctx.request(), channelSwitched, modelSwitched);
-        }
-        final CanonicalRequest snapshotRequest = upstreamRequest;
-        ctx.deferPrefixSnapshot(() -> traceDiagnostics.captureUpstream(upstreamAdapter, snapshotRequest));
-        AtomicBoolean committed = new AtomicBoolean(false);
-        Runnable commit = commitOnce(ctx, channel, exec, permit, upstreamModel, 200, started, attemptModel,
-                fallbackReasonRef.get(), committed);
-        try {
-            if (ctx.stream()) {
-                streamer.streamFromSdk(ctx, sdk, channel, upstreamRequest, candidateModel,
-                        exec.triggers(), hasMoreCandidates, upstreamClientReq, commit);
-                commit.run(); // 上游一帧都没给时补记
-            } else {
-                CanonicalResponse canonicalRes = sdk.complete(channel, upstreamRequest, upstreamClientReq);
-                if (hasMoreCandidates && exec.triggers() != null && exec.triggers().needsResponseInspection()) {
-                    ResponseQualityInspector.InspectionResult check =
-                            ResponseQualityInspector.inspectCanonical(canonicalRes, exec.triggers());
-                    if (check.rejected()) {
-                        throw new ResponseFallbackTriggeredException(check.fallbackReasonCode(), check.detail());
-                    }
-                }
-                commit.run();
-                streamer.writeCanonicalResponse(ctx, canonicalRes);
-            }
-            permit.record(CallOutcome.response(channel.id(), 200, null, null, ChannelExecutionSupport.elapsedSince(started)));
-            return true;
-        } catch (ResponseFallbackTriggeredException e) {
-            Duration lat = ChannelExecutionSupport.elapsedSince(started);
-            ctx.attempted(new Attempt(channel.id(), 200, e.detail(), lat.toMillis(), attemptModel));
-            fallbackReasonRef.set(e.fallbackReasonCode());
-            return false;
-        } catch (SdkInvocationException e) {
-            return handleSdkError(ctx, channel, upstreamModel, e, started,
-                    exec, permit, attemptModel, fallbackReasonRef.get());
-        } catch (UpstreamStreamException e) {
-            return failedMidResponse(ctx, channel, exec, permit, started, committed.get(), attemptModel, e);
-        }
-    }
-
-    private boolean handleSdkError(RelayContext ctx, Channel channel, String upstreamModel,
-                                   SdkInvocationException e, long started,
-                                   FallbackRoutePlanner.StepExecution exec, ChannelPermit permit,
-                                   String attemptModel, String fallbackReason) throws IOException {
-        Duration lat = ChannelExecutionSupport.elapsedSince(started);
-        if (!e.isHttpError()) {
-            CallOutcome.Failure failure = e.failure() != null ? e.failure() : CallOutcome.Failure.CONNECT;
-            permit.record(CallOutcome.failed(channel.id(), failure, e.getMessage(), lat));
-            ctx.attempted(new Attempt(channel.id(), 0, e.getMessage(), lat.toMillis(), attemptModel));
-            if (!FallbackTriggerMatcher.shouldFallbackOnIoFailure(exec.triggers(), failure)) {
-                throw new GatewayException(502, "upstream_error",
-                        "upstream failed (" + failure + ") and did not match fallback triggers, trace " + ctx.traceId());
-            }
-            return false;
-        }
-        int status = e.statusCode();
-        String snippet = e.errorBody();
-        CallOutcome outcome = CallOutcome.response(channel.id(), status, snippet, e.retryAfter(), lat);
-        Optional<Trip> trip = permit.record(outcome);
-        boolean defaultFailover = outcome.channelFault() || trip.isPresent();
-        ctx.attempted(new Attempt(channel.id(), status, snippet, lat.toMillis(), attemptModel));
-        if (FallbackTriggerMatcher.shouldFallbackOnHttpError(exec.triggers(), status, trip.isPresent(), defaultFailover)) {
-            return false;
-        }
-
-        commitFallbackIfNeeded(ctx, exec.candidateModel(), exec.candidatePrice(), exec.isFallbackModel(), fallbackReason);
-        setFallbackHeaderIfNeeded(ctx);
-        ctx.servedBy(channel.id(), upstreamModel, status, channel.priceMultiplier());
-        streamer.writeSdkClientError(ctx, status, snippet);
-        return true;
     }
 
     /** 上游返回 4xx/5xx：交给熔断器与自定义触发条件共同判断，命中降级条件就切下一步，否则返回给调用方。 */
@@ -503,6 +413,10 @@ public class ForwardFilter implements RelayFilter {
         commitFallbackIfNeeded(ctx, exec.candidateModel(), exec.candidatePrice(), exec.isFallbackModel(), fallbackReason);
         setFallbackHeaderIfNeeded(ctx);
         ctx.servedBy(channel.id(), upstreamModel, status, channel.priceMultiplier());
+        // 客户端靠这两个头决定等多久、要不要重试
+        for (String name : List.of("retry-after", "x-should-retry")) {
+            if (res.header(name) != null) ctx.response().setHeader(name, res.header(name));
+        }
         String contentType = res.header("content-type");
         streamer.relayError(ctx, upstreamAdapter, status, contentType != null ? contentType : "application/json", body);
         return true;

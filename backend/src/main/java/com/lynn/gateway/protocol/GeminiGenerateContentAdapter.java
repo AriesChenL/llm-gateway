@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -40,6 +41,10 @@ import tools.jackson.databind.node.ObjectNode;
 public class GeminiGenerateContentAdapter implements ProtocolAdapter {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String MODELS_PREFIX = "models/";
+    /** 3 之前的模型：不校验思考签名，也不认 thinkingLevel。 */
+    private static final Pattern LEGACY_MODEL = Pattern.compile("gemini-[12](\\.|-)");
+    /** 历史里的调用来自其他模型、没有签名时，官方允许的占位值。 */
+    private static final String PLACEHOLDER_SIGNATURE = "skip_thought_signature_validator";
 
     @Override
     public Protocol protocol() {
@@ -187,27 +192,36 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
         }
 
         Map<String, String> toolCallNames = request.toolCallNames();
+        boolean needsSignature = !LEGACY_MODEL.matcher(request.model()).find();
         ArrayNode contents = body.putArray("contents");
         String lastRole = null;
         ArrayNode lastParts = null;
+        List<ObjectNode> toolMedia = new ArrayList<>();
 
         for (CanonicalMessage msg : request.messages()) {
-            if (msg.role() == CanonicalMessage.Role.SYSTEM) continue;
+            // 中途的系统提醒没有对应角色，按 user 内容发送
             String geminiRole = msg.role() == CanonicalMessage.Role.ASSISTANT ? "model" : "user";
-            List<ObjectNode> encodedParts = encodeMessageParts(msg, toolCallNames);
+            boolean onlyToolResults = msg.parts().stream().allMatch(ContentPart.ToolResultPart.class::isInstance);
+            if (!toolMedia.isEmpty() && !onlyToolResults) {
+                // 并行调用的结果必须连续，图片等到全部结果之后再放
+                toolMedia.forEach(lastParts::add);
+                toolMedia.clear();
+            }
+            List<ObjectNode> encodedParts = encodeMessageParts(msg, toolCallNames, needsSignature, toolMedia);
             if (encodedParts.isEmpty()) continue;
 
             // Gemini 要求连续同角色消息（如多路并行 tool_result）合并在同一 content 项的 parts 内
-            if (geminiRole.equals(lastRole)) {
-                encodedParts.forEach(lastParts::add);
-            } else {
-                ObjectNode contentObj = contents.addObject().put("role", geminiRole);
-                ArrayNode partsArr = contentObj.putArray("parts");
-                encodedParts.forEach(partsArr::add);
+            if (!geminiRole.equals(lastRole)) {
+                lastParts = contents.addObject().put("role", geminiRole).putArray("parts");
                 lastRole = geminiRole;
-                lastParts = partsArr;
+            }
+            encodedParts.forEach(lastParts::add);
+            if (!onlyToolResults) {
+                toolMedia.forEach(lastParts::add);
+                toolMedia.clear();
             }
         }
+        if (!toolMedia.isEmpty()) toolMedia.forEach(lastParts::add);
 
         if (contents.isEmpty()) {
             contents.addObject().put("role", "user").putArray("parts").addObject().put("text", "");
@@ -227,7 +241,7 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
                     fn.put("description", tool.description());
                 }
                 if (tool.parametersSchema() != null && !tool.parametersSchema().isNull()) {
-                    fn.set("parameters", sanitizeGeminiSchema(tool.parametersSchema()));
+                    fn.set("parametersJsonSchema", tool.parametersSchema());
                 }
             }
         }
@@ -275,8 +289,7 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
                 } else if (part.path("functionCall").isObject()) {
                     hasToolCalls = true;
                     JsonNode fc = part.get("functionCall");
-                    String callId = fc.path("id").asString("");
-                    if (callId.isEmpty()) callId = "call_" + shortId();
+                    String callId = callId(part);
                     String name = fc.path("name").asString("");
                     JsonNode args = fc.path("args").isObject()
                             ? fc.get("args") : JsonNodeFactory.instance.objectNode();
@@ -285,6 +298,7 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
             }
         }
 
+        if (!candidate.isObject() && node.path("promptFeedback").has("blockReason")) finishReason = "SAFETY";
         StopReason stopReason = mapGeminiFinishReason(finishReason, hasToolCalls);
         return new CanonicalResponse(id, externalModel, parts, stopReason, readCanonicalUsage(node));
     }
@@ -331,8 +345,7 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
                     } else if (part.path("functionCall").isObject()) {
                         sawToolCalls = true;
                         JsonNode fc = part.get("functionCall");
-                        String callId = fc.path("id").asString("");
-                        if (callId.isEmpty()) callId = "call_" + shortId();
+                        String callId = callId(part);
                         String name = fc.path("name").asString("");
                         JsonNode args = fc.path("args").isObject()
                                 ? fc.get("args") : JsonNodeFactory.instance.objectNode();
@@ -347,25 +360,30 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
                 out.add(new CanonicalStreamEvent.UsageDelta(readCanonicalUsage(event)));
             }
 
+            // 提示词被拦截时没有 candidates，也就没有 finishReason
+            if (finishReason.isEmpty() && !event.path("promptFeedback").path("blockReason").asString("").isEmpty()) {
+                finishReason = "SAFETY";
+            }
             if (!finishReason.isEmpty() && !finished) {
                 finished = true;
                 out.add(new CanonicalStreamEvent.MessageEnd(mapGeminiFinishReason(finishReason, sawToolCalls)));
             }
             return out;
         }
-
-        @Override
-        public List<CanonicalStreamEvent> finish() {
-            if (finished) return List.of();
-            finished = true;
-            return List.of(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
-        }
     }
 
     // ---------- 辅助方法 ----------
 
-    private static List<ObjectNode> encodeMessageParts(CanonicalMessage msg, Map<String, String> toolCallNames) {
+    /** 签名编码进调用 id，由客户端原样带回；并行调用只有第一个带签名。 */
+    private static String callId(JsonNode part) {
+        String id = part.path("functionCall").path("id").asString("");
+        return ToolCallIds.withSignature(id.isEmpty() ? "call_" + shortId() : id, part.path("thoughtSignature").asString(""));
+    }
+
+    private static List<ObjectNode> encodeMessageParts(CanonicalMessage msg, Map<String, String> toolCallNames,
+                                                       boolean needsSignature, List<ObjectNode> toolMedia) {
         List<ObjectNode> result = new ArrayList<>();
+        boolean firstCall = true;
         for (ContentPart part : msg.parts()) {
             switch (part) {
                 case ContentPart.TextPart t -> {
@@ -373,47 +391,54 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
                         result.add(JsonNodeFactory.instance.objectNode().put("text", t.text()));
                     }
                 }
-                case ContentPart.ReasoningPart ignored -> {
+                case ContentPart.ReasoningPart _ -> {
                     // 不把历史思考过程作为普通文本回灌给 Gemini
                 }
-                case ContentPart.ImagePart img -> {
-                    if (img.base64Data() != null && !img.base64Data().isEmpty()) {
-                        ObjectNode node = JsonNodeFactory.instance.objectNode();
-                        node.putObject("inlineData")
-                                .put("mimeType", img.mimeType() != null && !img.mimeType().isEmpty() ? img.mimeType() : "image/png")
-                                .put("data", img.base64Data());
-                        result.add(node);
-                    } else if (img.url() != null && !img.url().isEmpty()) {
-                        ObjectNode node = JsonNodeFactory.instance.objectNode();
-                        node.putObject("fileData")
-                                .put("mimeType", img.mimeType() != null && !img.mimeType().isEmpty() ? img.mimeType() : "image/jpeg")
-                                .put("fileUri", img.url());
-                        result.add(node);
-                    }
-                }
+                case ContentPart.ImagePart _, ContentPart.FilePart _ -> result.add(encodeMedia(part));
                 case ContentPart.ToolCallPart tc -> {
                     ObjectNode node = JsonNodeFactory.instance.objectNode();
                     ObjectNode fc = node.putObject("functionCall").put("name", tc.name());
                     fc.set("args", tc.arguments() != null && tc.arguments().isObject()
                             ? tc.arguments() : JsonNodeFactory.instance.objectNode());
+                    String signature = ToolCallIds.signatureOf(tc.id());
+                    if (signature == null && firstCall && needsSignature) signature = PLACEHOLDER_SIGNATURE;
+                    if (signature != null) node.put("thoughtSignature", signature);
+                    firstCall = false;
                     result.add(node);
                 }
                 case ContentPart.ToolResultPart tr -> {
                     String fnName = tr.name();
-                    if ((fnName == null || fnName.isEmpty()) && tr.toolCallId() != null) {
-                        fnName = toolCallNames.get(tr.toolCallId());
-                    }
-                    if (fnName == null || fnName.isEmpty()) {
-                        fnName = tr.toolCallId() != null && !tr.toolCallId().isEmpty() ? tr.toolCallId() : "tool";
-                    }
+                    if (fnName == null || fnName.isEmpty()) fnName = toolCallNames.get(tr.toolCallId());
+                    if (fnName == null || fnName.isEmpty()) fnName = "tool";
                     ObjectNode node = JsonNodeFactory.instance.objectNode();
-                    ObjectNode fr = node.putObject("functionResponse").put("name", fnName);
-                    fr.set("response", buildFunctionResponseObject(tr.content(), tr.isError()));
+                    node.putObject("functionResponse").put("name", fnName)
+                            .set("response", buildFunctionResponseObject(tr.text(), tr.isError()));
                     result.add(node);
+                    for (ContentPart media : tr.media()) toolMedia.add(encodeMedia(media));
                 }
             }
         }
         return result;
+    }
+
+    private static ObjectNode encodeMedia(ContentPart part) {
+        ObjectNode node = JsonNodeFactory.instance.objectNode();
+        String mime;
+        String data;
+        String url;
+        if (part instanceof ContentPart.FilePart file) {
+            mime = file.mimeType();
+            data = file.base64Data();
+            url = file.url();
+        } else {
+            ContentPart.ImagePart img = (ContentPart.ImagePart) part;
+            mime = img.mimeType() != null && !img.mimeType().isEmpty() ? img.mimeType() : img.url() != null ? "image/jpeg" : "image/png";
+            data = img.base64Data();
+            url = img.url();
+        }
+        if (data != null && !data.isEmpty()) node.putObject("inlineData").put("mimeType", mime).put("data", data);
+        else node.putObject("fileData").put("mimeType", mime).put("fileUri", url);
+        return node;
     }
 
     /** Gemini functionResponse.response 必须是 JSON Object（google.protobuf.Struct）。 */
@@ -441,29 +466,37 @@ public class GeminiGenerateContentAdapter implements ProtocolAdapter {
             ArrayNode stops = cfg.putArray("stopSequences");
             req.stopSequences().forEach(stops::add);
         }
+        CanonicalRequest.ResponseFormat format = req.options().responseFormat();
+        if (format != null) {
+            cfg.put("responseMimeType", "application/json");
+            if (format.schema() != null) cfg.set("responseJsonSchema", format.schema());
+        }
+        if (req.options().reasoningEffort() != null) {
+            applyThinking(cfg.putObject("thinkingConfig"), req.model(), req.options().reasoningEffort());
+        }
         return cfg.isEmpty() ? null : cfg;
     }
 
-    /** 清理 Gemini OpenAPI Schema 子集不接受的顶层元数据键（$schema、additionalProperties）。 */
-    private static JsonNode sanitizeGeminiSchema(JsonNode schema) {
-        if (schema == null || !schema.isObject()) return schema;
-        ObjectNode clean = JsonNodeFactory.instance.objectNode();
-        for (Map.Entry<String, JsonNode> e : schema.properties()) {
-            String key = e.getKey();
-            if ("$schema".equals(key) || "additionalProperties".equals(key)) continue;
-            JsonNode val = e.getValue();
-            if ("properties".equals(key) && val.isObject()) {
-                ObjectNode props = clean.putObject("properties");
-                for (Map.Entry<String, JsonNode> prop : val.properties()) {
-                    props.set(prop.getKey(), sanitizeGeminiSchema(prop.getValue()));
-                }
-            } else if ("items".equals(key) && val.isObject()) {
-                clean.set("items", sanitizeGeminiSchema(val));
-            } else {
-                clean.set(key, val);
-            }
+    /** Gemini 3 起用 thinkingLevel，2.5 用 thinkingBudget，两者混用或用错都会报错。 */
+    private static void applyThinking(ObjectNode cfg, String model, String effort) {
+        boolean pro = model.contains("pro");
+        if (LEGACY_MODEL.matcher(model).find()) {
+            cfg.put("thinkingBudget", switch (effort) {
+                case "none" -> pro ? 128 : 0; // Pro 不能完全关闭
+                case "minimal" -> 512;
+                case "low" -> 1024;
+                case "medium" -> 8192;
+                default -> 24576;
+            });
+        } else {
+            cfg.put("thinkingLevel", switch (effort) {
+                case "none", "minimal" -> pro ? "LOW" : "MINIMAL";
+                case "low" -> "LOW";
+                case "medium" -> model.contains("gemini-3-pro") ? "HIGH" : "MEDIUM";
+                default -> "HIGH";
+            });
         }
-        return clean;
+        if (!"none".equals(effort)) cfg.put("includeThoughts", true);
     }
 
     private static boolean supportsGenerateContent(JsonNode modelNode) {
