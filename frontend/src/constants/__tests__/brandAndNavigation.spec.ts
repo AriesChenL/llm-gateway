@@ -32,11 +32,11 @@ describe('brand constants & page title formatting', () => {
 })
 
 describe('navigation single source of truth', () => {
-  it('defines 3 groups and 15 unique routes with consistent icons', () => {
+  it('defines 3 groups and 16 unique routes with consistent icons', () => {
     expect(NAV_GROUPS.map((g) => g.label)).toEqual(['观测', '路由', '访问'])
-    expect(NAV_ITEMS).toHaveLength(15)
-    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(15)
-    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(15)
+    expect(NAV_ITEMS).toHaveLength(16)
+    expect(new Set(NAV_ITEMS.map((item) => item.path)).size).toBe(16)
+    expect(new Set(NAV_ITEMS.map((item) => item.id)).size).toBe(16)
 
     const byPath = Object.fromEntries(NAV_ITEMS.map((item) => [item.path, item]))
     expect(byPath['/sessions']?.icon).toBe(PhChatsCircle)

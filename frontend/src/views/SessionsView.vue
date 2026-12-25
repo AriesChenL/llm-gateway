@@ -49,7 +49,7 @@ const tagFilter = ref('')
 const range = ref<RangeKey>('7d')
 
 const headerSettings = ref<TraceHeaderSettings>({
-  sessionHeaders: ['X-Session-Id', 'X-Conversation-Id'],
+  sessionHeaders: ['X-Session-Id', 'X-Conversation-Id', 'X-Claude-Code-Session-Id', 'Session-Id'],
   tagPrefix: 'X-Tag-',
   extraHeaders: [],
   sessionAffinityEnabled: true,
@@ -261,7 +261,7 @@ function sessionSpan(s: SessionSummary): string {
       <EmptyState
         v-else-if="!items.length"
         title="暂无已归类的会话记录"
-        description="调用方在请求头携带 X-Session-Id（或自定义配置的 Session Header）后，这里会自动按会话聚合每次 ReAct 对话。"
+        description="Claude Code 与 Codex 会自动归类；其他客户端在请求头带上 X-Session-Id（或自定义的 Session Header）即可。"
       >
         <el-button type="primary" @click="settingsOpen = true">查看 / 配置 Header 接入示例</el-button>
       </EmptyState>

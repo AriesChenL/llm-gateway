@@ -20,6 +20,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.cache.CacheManager;
+import org.springframework.cache.caffeine.CaffeineCacheManager;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -71,6 +73,7 @@ class RedisModeSpringIntegrationTest {
     @Autowired AlertCooldownStore alertCooldownStore;
     @Autowired ClusterBroadcaster clusterBroadcaster;
     @Autowired JsonMapper json;
+    @Autowired CacheManager caches;
 
     @Test
     void wiresRedisBackendsAndReportsRedisHealthUp() throws Exception {
@@ -90,5 +93,31 @@ class RedisModeSpringIntegrationTest {
         JsonNode root = json.readTree(res.body());
         assertThat(root.path("status").asString()).isEqualTo("UP");
         assertThat(root.path("components").path("gatewayRedis").path("status").asString()).isEqualTo("UP");
+    }
+
+    /** 只检查装配不够：目录缓存曾被自动换成 Redis 缓存，组件全部就绪，但每个请求都是 500。 */
+    @Test
+    void requestsActuallyGoThroughInRedisMode() throws Exception {
+        assertThat(caches).isInstanceOf(CaffeineCacheManager.class);
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            long user = admin(http, "/admin/users", "{\"name\":\"u\"}").path("id").asLong();
+            String key = admin(http, "/admin/users/" + user + "/keys", "{\"name\":\"k\",\"rpmLimit\":10}").path("key").asString();
+            for (int i = 0; i < 2; i++) { // 第二次走缓存
+                HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/v1/chat/completions"))
+                        .header("Authorization", "Bearer " + key)
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"model\":\"nope\",\"messages\":[]}")).build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertThat(res.statusCode()).as(res.body()).isEqualTo(404);
+                assertThat(res.body()).contains("not");
+            }
+        }
+    }
+
+    private JsonNode admin(HttpClient http, String path, String body) throws Exception {
+        HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer admin-token-for-redis-tests").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(res.statusCode()).as(res.body()).isEqualTo(200);
+        return json.readTree(res.body());
     }
 }

@@ -89,6 +89,11 @@ llmgw models set-fallback claude-sonnet-4-6 \
   --on-empty \
   --on-refusal
 
+# 新增模型与上游渠道（上游 Key 只从环境变量读取，不要写在命令里）
+llmgw models set deepseek-chat --input 0.28 --output 0.42 --cache-read 0.028
+UPSTREAM_API_KEY=... llmgw channels create --name deepseek --protocol deepseek \
+  --base-url https://api.deepseek.com --models deepseek-chat
+
 # 清空自定义降级策略，恢复默认同模型故障转移
 llmgw models clear-fallback claude-sonnet-4-6
 ```
