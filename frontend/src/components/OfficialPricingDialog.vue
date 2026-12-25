@@ -430,9 +430,9 @@ async function syncUnpricedCatalog() {
   gap: 4px;
   height: 26px;
   padding: 0 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--surface-card);
+  border-radius: 9999px;
+  border: 0;
+  background: var(--fill);
   color: var(--text-secondary);
   font-size: 12px;
   font-family: inherit;
@@ -440,12 +440,11 @@ async function syncUnpricedCatalog() {
   transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 .op-chip-btn:hover {
-  border-color: var(--accent-border);
   color: var(--accent);
-  background: var(--accent-soft);
+  background: var(--fill-hover);
 }
 .op-chip-btn.muted {
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 .op-selected-count {
   font-size: 12px;
@@ -500,14 +499,14 @@ async function syncUnpricedCatalog() {
   color: var(--text-primary);
 }
 .op-provider {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 9999px;
   background: var(--surface-recessed);
   color: var(--text-secondary);
 }
 .op-hot {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 9999px;
   background: var(--accent-soft);
@@ -515,7 +514,7 @@ async function syncUnpricedCatalog() {
   font-weight: 500;
 }
 .op-ctx {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   background: var(--surface-card-nested);
@@ -523,7 +522,7 @@ async function syncUnpricedCatalog() {
   color: var(--text-tertiary);
 }
 .op-alias {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);
@@ -541,7 +540,7 @@ async function syncUnpricedCatalog() {
   margin-left: 8px;
 }
 .op-or-id {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
   flex: none;
 }
@@ -570,7 +569,7 @@ async function syncUnpricedCatalog() {
   gap: 4px;
 }
 .op-rule-pill {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 9999px;
   background: var(--accent-soft);

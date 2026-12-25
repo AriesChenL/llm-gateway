@@ -484,7 +484,7 @@ function openSessionReplay() {
   color: var(--warn-text);
 }
 .attempt-model {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--text-secondary);
@@ -502,7 +502,7 @@ function openSessionReplay() {
   padding: 2px 8px;
   border-radius: var(--r-sm);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   color: var(--accent);
@@ -515,6 +515,10 @@ function openSessionReplay() {
 .summary > div:hover .pin,
 .pin:focus-visible {
   opacity: 1;
+}
+/* 触屏没有悬停，直接显示 */
+@media (hover: none) {
+  .pin { opacity: 1; }
 }
 
 .usage {
@@ -634,7 +638,7 @@ function openSessionReplay() {
 .prefix-cell .sub {
   color: var(--text-tertiary);
   font-weight: 400;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .icon-copy {
@@ -697,7 +701,7 @@ function openSessionReplay() {
 }
 
 .trunc-tag {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--warn-text);
@@ -848,7 +852,7 @@ pre.error {
   flex-wrap: wrap;
 }
 .header-tag {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--accent-border);
@@ -873,7 +877,7 @@ pre.error {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text-tertiary);
 }

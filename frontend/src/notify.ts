@@ -6,7 +6,7 @@ const showing = new Map<string, { close: () => void }>()
 function show(type: 'success' | 'error' | 'warning', message: string) {
   showing.get(message)?.close()
   showing.set(message, ElNotification({
-    message, type, position: 'top-right', offset: 148, // 让出顶栏与页头右上角的操作按钮
+    message, type, position: 'bottom-right', offset: 24, // 右下角不会盖住筛选栏和操作按钮
     showClose: true,
     duration: type === 'success' ? 3000 : type === 'warning' ? 6000 : 0, customClass: `toast-${type}`,
     onClose: () => showing.delete(message),

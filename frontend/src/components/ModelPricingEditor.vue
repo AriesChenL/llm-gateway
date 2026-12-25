@@ -650,7 +650,7 @@ defineExpose({ load, validate, getPayload })
           <span class="enh-icon tier-icon"><PhSteps :size="14" weight="bold" /></span>
           <div class="enh-titles">
             <span class="enh-name">上下文长度阶梯</span>
-            <span class="enh-desc">按总 Prompt Token 长度自动分档（第 1 档同步为基础单价）</span>
+            <span class="enh-desc">输入越长，按不同档位计价</span>
           </div>
         </div>
         <el-switch v-model="lengthTierEnabled" aria-label="按输入长度分档定价" @change="onToggleLengthTiers(lengthTierEnabled)" />
@@ -879,7 +879,7 @@ defineExpose({ load, validate, getPayload })
 
         <div v-if="lengthTierEnabled && timeWindowEnabled" class="stack-note">
           <PhInfo :size="13" />
-          <span>叠加顺序：先按总 Prompt Token 长度计算阶梯单价，再叠加列表中首个命中的分时峰谷规则。</span>
+          <span>先按输入长度定价，再按第一个符合的时段调整。</span>
         </div>
         </div>
       </SmoothCollapse>
@@ -1059,7 +1059,7 @@ defineExpose({ load, validate, getPayload })
   color: var(--text-primary);
 }
 .unit-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
   border-radius: 9999px;
@@ -1223,7 +1223,7 @@ defineExpose({ load, validate, getPayload })
 }
 .count-hint {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   margin-left: 2px;
 }
 
@@ -1295,12 +1295,12 @@ defineExpose({ load, validate, getPayload })
 }
 .range-readonly-sub {
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   margin-left: 2px;
 }
 .cell-err {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--err-text);
   line-height: 1.3;
 }
@@ -1393,7 +1393,7 @@ defineExpose({ load, validate, getPayload })
   color: var(--text-tertiary);
 }
 .midnight-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 9999px;
@@ -1475,7 +1475,7 @@ defineExpose({ load, validate, getPayload })
   border: 1px solid var(--border-subtle);
   background: var(--surface-card-nested);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 140ms var(--ease-standard),
@@ -1509,7 +1509,7 @@ defineExpose({ load, validate, getPayload })
   gap: 4px;
 }
 .override-lbl {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .win-err {
@@ -1617,7 +1617,7 @@ defineExpose({ load, validate, getPayload })
   background: var(--surface-card);
   color: var(--text-tertiary);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   line-height: 1;
@@ -1650,8 +1650,8 @@ defineExpose({ load, validate, getPayload })
   transition: border-color 120ms var(--ease-quick), box-shadow 120ms var(--ease-quick);
 }
 .native-dt:focus {
-  border-color: var(--border-strong);
-  box-shadow: var(--accent-ring);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .sim-extra-row {
@@ -1702,7 +1702,7 @@ defineExpose({ load, validate, getPayload })
   flex-wrap: wrap;
 }
 .res-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
   border-radius: 9999px;
@@ -1721,7 +1721,7 @@ defineExpose({ load, validate, getPayload })
   color: var(--neutral-text);
 }
 .eval-clock {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .sim-total-block {
@@ -1757,11 +1757,11 @@ defineExpose({ load, validate, getPayload })
 }
 .bk-k {
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .bk-rate {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .bk-v {

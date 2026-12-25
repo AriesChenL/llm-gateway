@@ -210,7 +210,7 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
       <div class="kpi surface-card">
         <div class="kpi-head">
           <span class="kpi-title">用户总数</span>
-          <span class="kpi-icon tone-purple" aria-hidden="true"><PhUsers :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhUsers :size="18" /></span>
         </div>
         <div class="kpi-body">
           <span class="kpi-hero">{{ loaded ? fmtInt(stats.total) : '-' }}</span>
@@ -221,7 +221,7 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
       <div class="kpi surface-card">
         <div class="kpi-head">
           <span class="kpi-title">账户总余额</span>
-          <span class="kpi-icon tone-green" aria-hidden="true"><PhWallet :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhWallet :size="18" /></span>
         </div>
         <div class="kpi-body">
           <span class="kpi-hero">{{ loaded ? fmtMoney(stats.totalBalance) : '-' }}</span>
@@ -232,7 +232,7 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
       <button type="button" class="kpi surface-card kpi-btn" :class="{ active: statusFilter === 'alert' }" @click="toggleAlertFilter">
         <span class="kpi-head">
           <span class="kpi-title">余额预警</span>
-          <span class="kpi-icon tone-red" aria-hidden="true"><PhWarning :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhWarning :size="18" /></span>
         </span>
         <span class="kpi-body">
           <span class="kpi-hero" :class="{ bad: stats.overdue > 0, warn: stats.overdue === 0 && stats.low > 0 }">{{ loaded ? fmtInt(stats.alert) : '-' }}</span>
@@ -246,7 +246,7 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
       <div class="kpi surface-card">
         <div class="kpi-head">
           <span class="kpi-title">API Key 数</span>
-          <span class="kpi-icon tone-amber" aria-hidden="true"><PhKey :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhKey :size="18" /></span>
         </div>
         <div class="kpi-body">
           <span class="kpi-hero">{{ loaded ? fmtInt(stats.totalKeys) : '-' }}</span>
@@ -405,8 +405,8 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
 }
 
 .kpi-btn.active {
-  border-color: var(--primary-bg);
-  box-shadow: var(--accent-ring);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 
 .kpi-head {
@@ -425,6 +425,8 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
 }
 
 .kpi-icon {
+  background: var(--fill);
+  color: var(--text-secondary);
   width: 36px;
   height: 36px;
   border-radius: 10px;
@@ -432,11 +434,6 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
   place-items: center;
   flex: none;
 }
-
-.kpi-icon.tone-purple { background: var(--tone-purple-bg); color: var(--tone-purple-fg); }
-.kpi-icon.tone-green { background: var(--tone-green-bg); color: var(--tone-green-fg); }
-.kpi-icon.tone-red { background: var(--tone-red-bg); color: var(--tone-red-fg); }
-.kpi-icon.tone-amber { background: var(--tone-amber-bg); color: var(--tone-amber-fg); }
 
 .kpi-body {
   display: flex;
@@ -511,8 +508,8 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
   height: 26px;
   padding: 0 10px;
   border-radius: 9999px;
-  border: 1px solid var(--border-default);
-  background: var(--surface-card);
+  border: 0;
+  background: var(--fill);
   color: var(--text-primary);
   font-family: inherit;
   font-size: 12px;
@@ -520,8 +517,8 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
   cursor: pointer;
   transition: border-color 120ms var(--ease-quick), color 120ms var(--ease-quick), background-color 120ms var(--ease-quick);
 }
-.key-pill:hover { border-color: var(--border-strong); background: var(--surface-recessed); }
-.key-pill.empty { color: var(--text-tertiary); background: var(--surface-card-nested); border-color: var(--border-subtle); }
+.key-pill:hover { background: var(--fill-hover); }
+.key-pill.empty { color: var(--text-tertiary); }
 
 .time-cell { font-size: 13px; color: var(--text-secondary); }
 .nowrap { white-space: nowrap; }
@@ -559,7 +556,7 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
   transition: background-color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
 }
 .quick button:hover { background: var(--surface-card-nested); border-color: var(--border-strong); }
-.quick button.on { color: var(--primary-ink); background: var(--primary-bg); border-color: var(--primary-bg); }
+.quick button.on { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
 
 @media (max-width: 1360px) {
   .kpi-hero {
@@ -573,6 +570,8 @@ const openTraces = (u: User) => router.push({ path: '/logs', query: { userId: St
 }
 
 @media (max-width: 639px) {
-  .kpis { grid-template-columns: 1fr; }
+  .kpis { gap: 12px; }
+  .kpi { padding: 14px 16px; }
+  .kpi-icon { display: none; }
 }
 </style>

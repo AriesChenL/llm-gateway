@@ -376,7 +376,7 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
   gap: 4px;
   max-width: 100%;
   box-sizing: border-box;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   padding: 1px 6px;
   border-radius: var(--r-sm);

@@ -279,7 +279,7 @@ function onJumpBlur() {
 }
 
 .size-select :deep(.el-select__wrapper.is-focused) {
-  box-shadow: 0 0 0 1px var(--border-strong) inset, var(--accent-ring);
+  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px var(--accent-soft);
 }
 
 .size-select :deep(.el-select__selected-item) {
@@ -359,10 +359,6 @@ function onJumpBlur() {
   cursor: not-allowed;
 }
 
-.pg-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--accent-ring);
-}
 
 .ellipsis-btn {
   position: relative;
@@ -450,8 +446,8 @@ function onJumpBlur() {
 .jump-input:focus,
 .jump-input:focus-visible {
   outline: none;
-  border-color: var(--border-strong);
-  box-shadow: var(--accent-ring);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 /* 紧凑态（prop 或自身可用宽度 < 768px，侧栏占去的宽度也算在内） */

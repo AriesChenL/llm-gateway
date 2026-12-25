@@ -423,7 +423,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
                   v-if="row.pricingRules?.lengthTiers?.length && row.pricingRules?.timeWindows?.length"
                   class="pop-stack-foot"
                 >
-                  叠加规则：先按总 Prompt Token 长度命中阶梯，再叠加首个命中的分时窗口。
+                  先按输入长度定价，再按时段调整。
                 </div>
               </div>
             </el-popover>
@@ -476,18 +476,18 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
         <el-form-item label="调用别名">
           <el-select v-model="form.aliases" multiple filterable allow-create default-first-option :reserve-keyword="false"
             placeholder="输入别名按回车添加…" class="mono-input" style="width: 100%" aria-label="别名" />
-          <div class="form-hint">请求传入任意别名时，网关将自动映射至该对外模型并记录原请求名</div>
+          <div class="form-hint">用别名调用时，等同于调用这个模型</div>
         </el-form-item>
         <el-form-item label="降级链">
           <el-select v-model="form.fallbackModels" multiple filterable clearable :reserve-keyword="false"
             placeholder="可选，按顺序选择跨模型降级目标…" class="mono-input" style="width: 100%" aria-label="跨模型降级链">
             <el-option v-for="m in fallbackCandidates" :key="m" :value="m" :label="m" />
           </el-select>
-          <div class="form-hint">当前模型所有渠道失败或熔断时按顺序自动降级，按实际执行模型计费并在响应头返回 x-fallback-model</div>
+          <div class="form-hint">所有渠道都不可用时，按顺序换用这些模型，按实际使用的模型计费</div>
         </el-form-item>
         <el-form-item label="启用定价" class="priced-switch-item">
           <el-switch v-model="form.priced" />
-          <span class="switch-text">{{ form.priced ? '按每百万 Token（USD）计费，支持长度阶梯与分时峰谷' : '未定价的模型调用会被拒绝' }}</span>
+          <span class="switch-text">{{ form.priced ? '按每百万 Token 计费，可以按输入长度或时段设不同价格' : '未定价的模型调用会被拒绝' }}</span>
         </el-form-item>
       </el-form>
 
@@ -611,7 +611,7 @@ button.rule-badges { border: 0; padding: 0; background: none; cursor: pointer; }
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--accent);
@@ -667,7 +667,7 @@ button.rule-badges { border: 0; padding: 0; background: none; cursor: pointer; }
   height: 20px;
   padding: 0 7px;
   border-radius: 9999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 14px;
   white-space: nowrap;
@@ -757,7 +757,7 @@ button.rule-badges { border: 0; padding: 0; background: none; cursor: pointer; }
   color: var(--text-primary);
 }
 .pricing-rule-popover .pop-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 9999px;
@@ -792,7 +792,7 @@ button.rule-badges { border: 0; padding: 0; background: none; cursor: pointer; }
 }
 .pricing-rule-popover .pop-tier-head {
   font-family: var(--font-sans), sans-serif;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-tertiary);
   background: var(--surface-card-nested);
@@ -832,7 +832,7 @@ button.rule-badges { border: 0; padding: 0; background: none; cursor: pointer; }
   color: var(--text-secondary);
 }
 .pricing-rule-popover .pop-win-days {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .pricing-rule-popover .pop-mult {
@@ -843,13 +843,13 @@ button.rule-badges { border: 0; padding: 0; background: none; cursor: pointer; }
   color: var(--warn-text);
 }
 .pricing-rule-popover .pop-override {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ok-text);
 }
 .pricing-rule-popover .pop-stack-foot {
   padding-top: 8px;
   border-top: 1px dashed var(--border-default);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   line-height: 1.5;
 }

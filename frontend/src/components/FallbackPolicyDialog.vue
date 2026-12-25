@@ -70,8 +70,8 @@ const currentModel = computed(() => modelByName.value.get(selectedModelName.valu
 const hasExistingPolicy = computed(() => Boolean(currentModel.value?.fallbackPolicy))
 
 const ERROR_MODE_OPTIONS = [
-  { value: 'default', label: '复用全局故障转移（推荐）' },
-  { value: 'custom', label: '仅特定错误触发' },
+  { value: 'default', label: '渠道出错时（推荐）' },
+  { value: 'custom', label: '指定错误类型' },
 ] as const
 
 const STEP_MODE_OPTIONS = [
@@ -318,7 +318,7 @@ async function clearPolicy() {
     <div class="fb-body">
       <div class="fb-top-bar">
         <div class="fb-model-pick">
-          <span class="fb-label">目标对外模型</span>
+          <span class="fb-label">模型</span>
           <span v-if="lockedModel" class="locked-pill mono">{{ selectedModelName }}</span>
           <el-select
             v-else
@@ -352,7 +352,7 @@ async function clearPolicy() {
       <div class="info-strip">
         <PhInfo :size="14" />
         <span>
-          启用后将严格按下方步骤顺序执行，可自由混排「指定渠道 + 模型」与「模型自动选渠道」并突破同模型限制；跨模型命中后按实际执行模型计费，响应头返回 <code class="mono">x-fallback-model</code>。
+          按下面的顺序逐步尝试，成功就停。换了模型时，按实际使用的模型计费。
         </span>
       </div>
 
@@ -361,7 +361,7 @@ async function clearPolicy() {
         <div class="section-head">
           <div>
             <h3>执行与降级步骤</h3>
-            <p class="section-sub">第 1 步为首选路由，失败或命中降级条件时依次流转至下一步（最多 {{ MAX_FALLBACK_STEPS }} 步）</p>
+            <p class="section-sub">先用第 1 步，不行再换下一步，最多 {{ MAX_FALLBACK_STEPS }} 步</p>
           </div>
           <el-button size="small" @click="addStep" :disabled="steps.length >= MAX_FALLBACK_STEPS">
             <PhPlus :size="13" weight="bold" />添加步骤
@@ -449,7 +449,7 @@ async function clearPolicy() {
               <div v-else class="field-col auto-hint-box">
                 <label class="field-lbl">渠道选择策略</label>
                 <div class="auto-hint">
-                  按健康分层、优先级与会话亲和自动遍历 <span class="mono">{{ step.model || '所选模型' }}</span> 的全部启用渠道（自动跳过本请求已尝试过的渠道）
+                  按优先级尝试 <span class="mono">{{ step.model || '所选模型' }}</span> 的可用渠道，试过的不再重复
                 </div>
               </div>
             </div>
@@ -545,7 +545,7 @@ async function clearPolicy() {
         <div class="section-head">
           <div>
             <h3>默认降级触发条件</h3>
-            <p class="section-sub">未单独覆写条件的步骤统一沿用此配置</p>
+            <p class="section-sub">没有单独设置条件的步骤都用这里的设置</p>
           </div>
           <SegmentedControl
             :model-value="defaultTriggers.errorMode"
@@ -558,13 +558,13 @@ async function clearPolicy() {
         <div class="trigger-panel">
           <div v-if="defaultTriggers.errorMode === 'default'" class="default-mode-panel">
             <p class="mode-desc">
-              默认复用现有故障转移与熔断判定（网络故障、超时、断流、401/403、429、5xx 以及自定义熔断规则命中均自动切下一步）。
+              网络故障、超时、断流、401 / 403 / 429 / 5xx，或命中自定义熔断规则时，换下一步。
             </p>
             <el-checkbox
               :model-value="defaultTriggers.errorTypes.includes('client_error')"
               @change="toggleClientErrorInDefault(defaultTriggers, Boolean($event))"
             >
-              同时将 400 / 404 / 422 等上游客户端错误纳入降级（适合绕过单渠道不支持参数或上游策略拒绝）
+              400 / 404 / 422 也换下一步（适合某个渠道不支持部分参数时）
             </el-checkbox>
           </div>
 
@@ -586,14 +586,14 @@ async function clearPolicy() {
                   <span class="switch-card-title">空响应时降级</span>
                   <el-switch v-model="defaultTriggers.onEmptyResponse" aria-label="空响应时降级" />
                 </div>
-                <p class="switch-card-desc">上游返回 HTTP 200 但无任何非空正文且无工具调用时，自动切换至下一步。</p>
+                <p class="switch-card-desc">请求成功但没有任何内容时，换下一步。</p>
               </div>
               <div class="switch-card">
                 <div class="switch-card-head">
                   <span class="switch-card-title">拒答 / 安全拦截时降级</span>
                   <el-switch v-model="defaultTriggers.onRefusal" aria-label="拒答时降级" />
                 </div>
-                <p class="switch-card-desc">自动识别 <span class="mono">content_filter</span>、<span class="mono">refusal</span>、<span class="mono">SAFETY</span> 等协议级安全拦截标志。</p>
+                <p class="switch-card-desc">回复被上游的安全策略拦下时，换下一步。</p>
               </div>
             </div>
 
@@ -1015,7 +1015,7 @@ async function clearPolicy() {
   gap: 10px;
 }
 .opt-meta {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .dialog-footer {

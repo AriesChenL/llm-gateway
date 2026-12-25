@@ -191,6 +191,7 @@ async function finish() {
 .warn { color: var(--warn-text); }
 /* 说明占据左侧空位，按钮靠右 */
 .missing { margin-right: auto; align-self: center; }
+@media (max-width: 767px) { .actions { flex-wrap: wrap; } .missing { width: 100%; } }
 .key-row { display: flex; gap: 10px; align-items: center; }
 .key-row code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 8px 12px; border-radius: var(--r-md); background: var(--surface-recessed); }
 .actions { display: flex; justify-content: flex-end; gap: 10px; }

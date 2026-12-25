@@ -66,7 +66,7 @@ export const PROTOCOL_LIST: readonly ProtocolMeta[] = [
       useCase: '通用 SDK、Cursor / Cherry Studio 等主流客户端',
     },
     badgeTone: {
-      color: '#0c8a68',
+      color: '#0B7461',
       bg: 'rgba(16, 163, 127, 0.1)',
       border: 'rgba(16, 163, 127, 0.28)',
       darkColor: '#34d399',
@@ -114,7 +114,7 @@ export const PROTOCOL_LIST: readonly ProtocolMeta[] = [
       useCase: 'Claude Code、Anthropic 官方 SDK 与原生缓存透传',
     },
     badgeTone: {
-      color: '#b8522e',
+      color: '#A8441F',
       bg: 'rgba(217, 119, 87, 0.11)',
       border: 'rgba(217, 119, 87, 0.3)',
       darkColor: '#f59e7a',
@@ -233,7 +233,7 @@ export const PROTOCOL_LIST: readonly ProtocolMeta[] = [
     endpointPath: '/v1/systemone',
     supportsIngress: false,
     badgeTone: {
-      color: '#b45309',
+      color: '#9A4508',
       bg: 'rgba(180, 83, 9, 0.1)',
       border: 'rgba(180, 83, 9, 0.28)',
       darkColor: '#fbbf24',
@@ -334,7 +334,7 @@ const EXTRA_PROTOCOL_META: Readonly<Record<string, Omit<ProtocolMeta, 'id'> & { 
       useCase: '分类、路由、审核、打分：直接拿到选项与概率，不用解析文本',
     },
     badgeTone: {
-      color: '#b45309',
+      color: '#9A4508',
       bg: 'rgba(180, 83, 9, 0.1)',
       border: 'rgba(180, 83, 9, 0.28)',
       darkColor: '#fbbf24',

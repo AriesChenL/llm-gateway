@@ -393,7 +393,7 @@ function sessionSpan(s: SessionSummary): string {
   word-break: break-all;
 }
 .sid-user {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .tag-row {
@@ -403,7 +403,7 @@ function sessionSpan(s: SessionSummary): string {
   margin-top: 2px;
 }
 .tag-mini {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--accent-border);
@@ -422,7 +422,7 @@ function sessionSpan(s: SessionSummary): string {
   flex-wrap: wrap;
 }
 .model-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);

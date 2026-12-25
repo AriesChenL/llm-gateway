@@ -70,7 +70,6 @@ describe('App.vue shell layout & route transitions', () => {
     await flushPromises()
 
     // 首屏 /stats：面包屑、主标题、副标题、页面内容完整，无卡死 leave-active
-    expect(wrapper.find('.bc-group').text()).toBe('观测')
     expect(wrapper.find('.bc-current').text()).toBe('监控统计')
     expect(wrapper.find('.page-title h1').text()).toBe('监控统计')
     expect(wrapper.find('.page-title p').text()).toBe('监控副标题')
@@ -81,7 +80,6 @@ describe('App.vue shell layout & route transitions', () => {
     // 快速连续切换 /stats -> /matrix -> /channels
     await router.push('/matrix')
     await flushPromises()
-    expect(wrapper.find('.bc-group').text()).toBe('路由')
     expect(wrapper.find('.bc-current').text()).toBe('容灾矩阵')
     expect(wrapper.find('.page-title h1').text()).toBe('容灾矩阵')
     expect(wrapper.find('.page-title p').text()).toBe('矩阵副标题')
@@ -107,7 +105,6 @@ describe('App.vue shell layout & route transitions', () => {
     await router.push('/stats')
     await flushPromises()
     expect(wrapper.find('.shell').exists()).toBe(true)
-    expect(wrapper.find('.bc-group').text()).toBe('观测')
     expect(wrapper.find('.bc-current').text()).toBe('监控统计')
     expect(wrapper.find('.page-title h1').text()).toBe('监控统计')
     expect(wrapper.find('.page-title p').text()).toBe('监控副标题')

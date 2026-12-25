@@ -784,7 +784,7 @@ function openTrace() {
   line-height: 1.25;
 }
 .step-time {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   margin-top: 2px;
 }
@@ -1038,7 +1038,7 @@ function openTrace() {
 .route-cell:nth-child(odd) { border-right: 1px solid var(--border-subtle); }
 .route-cell:nth-child(n + 3) { border-top: 1px solid var(--border-subtle); }
 .route-cell dt {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
   margin-bottom: 4px;
 }
@@ -1066,7 +1066,7 @@ function openTrace() {
   font-size: 12px;
 }
 .proto-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 6px;
   border-radius: var(--r-xs);
   background: var(--surface-recessed);
@@ -1085,7 +1085,7 @@ function openTrace() {
   background: var(--surface-card-nested);
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1121,7 +1121,7 @@ function openTrace() {
 }
 .attempt-top .idx { color: var(--text-tertiary); }
 .attempt-top .cname { font-weight: 600; color: var(--text-primary); }
-.attempt-top .cproto { font-size: 11px; color: var(--text-tertiary); }
+.attempt-top .cproto { font-size: 12px; color: var(--text-tertiary); }
 .attempt-top .clat { margin-left: auto; color: var(--text-secondary); }
 .attempt-err {
   margin: 6px 0 0;
@@ -1176,7 +1176,7 @@ function openTrace() {
   background: var(--surface-card-nested);
 }
 .method-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 6px;
   border-radius: var(--r-xs);
@@ -1210,7 +1210,7 @@ function openTrace() {
 }
 .chip-k {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .chip-v {
@@ -1269,7 +1269,7 @@ function openTrace() {
 }
 .count-pill {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 9999px;
   background: var(--surface-recessed);

@@ -258,7 +258,7 @@ function openRow(row: ChannelModelRow) {
       <div class="kpi surface-card">
         <div class="kpi-head">
           <span class="kpi-title">请求数</span>
-          <span class="kpi-icon tone-purple" aria-hidden="true"><PhPulse :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhPulse :size="18" /></span>
         </div>
         <div class="kpi-body">
           <span class="kpi-hero">{{ kpi ? fmtInt(kpi.requests) : '-' }}</span>
@@ -277,7 +277,7 @@ function openRow(row: ChannelModelRow) {
       <div class="kpi surface-card">
         <div class="kpi-head">
           <span class="kpi-title">错误率</span>
-          <span class="kpi-icon tone-red" aria-hidden="true"><PhWarning :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhWarning :size="18" /></span>
         </div>
         <div class="kpi-body">
           <span class="kpi-hero" :class="{ bad: kpi && kpi.errorRate > 0.05 }">{{ kpi ? fmtPercent(kpi.errorRate) : '-' }}</span>
@@ -290,7 +290,7 @@ function openRow(row: ChannelModelRow) {
       <div class="kpi surface-card">
         <div class="kpi-head">
           <span class="kpi-title">缓存命中率</span>
-          <span class="kpi-icon tone-green" aria-hidden="true"><PhDatabase :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhDatabase :size="18" /></span>
         </div>
         <div class="kpi-body">
           <span class="kpi-hero">{{ kpi ? fmtPercent(kpi.cacheHitRate) : '-' }}</span>
@@ -306,7 +306,7 @@ function openRow(row: ChannelModelRow) {
       <div class="kpi surface-card">
         <div class="kpi-head">
           <span class="kpi-title">费用</span>
-          <span class="kpi-icon tone-amber" aria-hidden="true"><PhCoins :size="18" /></span>
+          <span class="kpi-icon" aria-hidden="true"><PhCoins :size="18" /></span>
         </div>
         <div class="kpi-body">
           <span class="kpi-hero kpi-money">
@@ -483,29 +483,14 @@ function openRow(row: ChannelModelRow) {
 }
 
 .kpi-icon {
+  background: var(--fill);
+  color: var(--text-secondary);
   width: 36px;
   height: 36px;
   border-radius: 10px;
   display: grid;
   place-items: center;
   flex: none;
-}
-
-.kpi-icon.tone-purple {
-  background: var(--tone-purple-bg);
-  color: var(--tone-purple-fg);
-}
-.kpi-icon.tone-red {
-  background: var(--tone-red-bg);
-  color: var(--tone-red-fg);
-}
-.kpi-icon.tone-green {
-  background: var(--tone-green-bg);
-  color: var(--tone-green-fg);
-}
-.kpi-icon.tone-amber {
-  background: var(--tone-amber-bg);
-  color: var(--tone-amber-fg);
 }
 
 .kpi-body {
@@ -781,8 +766,8 @@ function openRow(row: ChannelModelRow) {
 }
 
 @media (max-width: 639px) {
-  .kpis {
-    grid-template-columns: 1fr;
-  }
+  .kpis { gap: 12px; }
+  .kpi { padding: 14px 16px; }
+  .kpi-icon { display: none; }
 }
 </style>

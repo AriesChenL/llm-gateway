@@ -250,11 +250,6 @@ footer {
 .theme-btn:hover { border-color: var(--border-strong); }
 .theme-btn:active { transform: scale(0.94); }
 
-.theme-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--accent-ring);
-}
-
 .theme-btn .sun { color: var(--warn-dot); }
 .theme-btn .moon { color: var(--brand-accent); }
 

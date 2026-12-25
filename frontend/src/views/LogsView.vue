@@ -454,20 +454,18 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
   gap: 8px;
   height: 36px;
   padding: 0 14px;
-  border-radius: var(--r-md);
+  border-radius: 9999px;
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   color: var(--text-primary);
-  background: var(--surface-card);
-  border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-control);
+  background: var(--fill);
+  border: 0;
   transition: background-color 120ms var(--ease-quick), color 120ms var(--ease-quick), border-color 120ms var(--ease-quick);
 }
 .live:hover {
-  background: var(--surface-card-nested);
-  border-color: var(--border-strong);
+  background: var(--fill-hover);
 }
 .live .pulse {
   width: 7px;
@@ -478,8 +476,6 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 .live.on {
   color: var(--ok-text);
   background: var(--ok-bg);
-  border-color: var(--ok-border);
-  box-shadow: none;
 }
 .live.on .pulse {
   background: var(--ok-dot);

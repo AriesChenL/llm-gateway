@@ -312,7 +312,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   text-decoration: line-through;
 }
 .proto-tag {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid var(--border-default);
@@ -322,7 +322,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .ch-dot {
@@ -341,7 +341,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   background: var(--surface-card);
   color: var(--text-primary);
   border-radius: var(--r-xs);
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   cursor: pointer;
 }
@@ -371,7 +371,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .unpriced-tag {
@@ -393,7 +393,6 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
 }
 .cell-empty {
   color: var(--text-tertiary);
-  opacity: 0.45;
 }
 .cell-pill {
   display: flex;
@@ -425,7 +424,6 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   background: var(--surface-card-nested);
   border-color: var(--border-subtle);
   color: var(--text-tertiary);
-  opacity: 0.7;
 }
 .cell-up {
   font-size: 12px;
@@ -436,8 +434,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   white-space: nowrap;
 }
 .cell-state {
-  font-size: 11px;
-  opacity: 0.85;
+  font-size: 12px;
 }
 @media (max-width: 767px) {
   .sticky-col { min-width: 150px; max-width: 170px; }

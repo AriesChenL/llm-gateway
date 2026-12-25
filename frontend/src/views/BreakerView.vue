@@ -408,7 +408,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 .breaker-tab-pane { display: flex; flex-direction: column; gap: 16px; }
 .breaker-tabs { margin-top: -4px; }
 .tab-count {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 9999px;

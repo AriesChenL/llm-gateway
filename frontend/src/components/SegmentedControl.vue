@@ -169,9 +169,8 @@ defineExpose({ update })
   height: 36px;
   padding: 3px;
   box-sizing: border-box;
-  border-radius: var(--r-md);
-  background: var(--surface-recessed);
-  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  background: var(--fill);
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -181,7 +180,6 @@ defineExpose({ update })
 .seg-control.seg--sm {
   height: 30px;
   padding: 2px;
-  border-radius: 8px;
 }
 
 .seg-thumb {
@@ -189,9 +187,8 @@ defineExpose({ update })
   top: 3px;
   bottom: 3px;
   left: 0;
-  border-radius: calc(var(--r-md) - 3px);
-  background: var(--surface-card);
-  border: 1px solid var(--border-subtle);
+  border-radius: 9999px;
+  background: var(--segment-thumb);
   box-shadow: var(--shadow-control);
   box-sizing: border-box;
   pointer-events: none;
@@ -202,7 +199,6 @@ defineExpose({ update })
 .seg-control.seg--sm .seg-thumb {
   top: 2px;
   bottom: 2px;
-  border-radius: 6px;
 }
 
 .seg-thumb.is-ready {
@@ -221,9 +217,9 @@ defineExpose({ update })
   height: 100%;
   padding: 0 12px;
   border: 0;
-  border-radius: calc(var(--r-md) - 3px);
+  border-radius: 9999px;
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 400;
@@ -239,7 +235,6 @@ defineExpose({ update })
   padding: 0 10px;
   font-size: 12px;
   line-height: 16px;
-  border-radius: 6px;
 }
 
 .seg-option:hover:not(:disabled):not(.is-active) {
@@ -264,8 +259,7 @@ defineExpose({ update })
 }
 
 .seg-option:focus-visible {
-  outline: none;
-  box-shadow: var(--accent-ring);
+  outline-offset: -2px;
 }
 
 .seg-icon {

@@ -64,7 +64,7 @@ export const QUICK_PROMPTS: readonly QuickPromptPreset[] = [
   {
     id: 'cache',
     title: '测试多轮缓存命中',
-    desc: '自动填入 > 1,200 tokens 长上下文并连续追问，观察第 2 轮缓存读与命中率跃升',
+    desc: '填入一段长文本，再追问一轮，看第 2 轮能不能命中缓存',
     icon: PhFlask,
     fillSystem: true,
     prompt: '请用 3 条要点总结 [SEC-2] 中的路由亲和与 Prompt Caching 核心机制，每条不超过 40 字。',
@@ -80,7 +80,7 @@ export const QUICK_PROMPTS: readonly QuickPromptPreset[] = [
   {
     id: 'json',
     title: '测试结构化 JSON 输出',
-    desc: '要求严格 JSON 结构回复，在右侧检查器核对入口协议响应体与 Token 明细',
+    desc: '要求只回复 JSON，看模型是否照做',
     icon: PhCode,
     fillSystem: false,
     prompt: '请仅输出一段合法 JSON（不要额外解释），包含字段 service、protocols（数组，列出 openai、openai_responses、anthropic）、cacheBaseline（数字 0.75）与 summary（一句中文说明）。',
