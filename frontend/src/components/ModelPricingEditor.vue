@@ -1213,6 +1213,7 @@ defineExpose({ load, validate, getPayload })
 }
 .info-trigger:hover { color: var(--text-primary); }
 .tip-lines {
+  max-width: 320px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1227,6 +1228,9 @@ defineExpose({ load, validate, getPayload })
 
 /* 6 列阶梯表 */
 .tier-table {
+  overflow-x: auto;
+  padding: 2px; /* 给输入框的焦点描边留位置 */
+  margin: -2px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1237,6 +1241,7 @@ defineExpose({ load, validate, getPayload })
   grid-template-columns: minmax(156px, 1.55fr) repeat(4, minmax(76px, 1fr)) 26px;
   gap: 6px;
   align-items: start;
+  min-width: 520px;
 }
 .tier-head {
   font-size: 12px;
@@ -1797,10 +1802,6 @@ defineExpose({ load, validate, getPayload })
   color: var(--text-primary);
 }
 
-.mono-input :deep(.el-input__inner),
-.mono-input :deep(.el-select__selected-item) {
-  font-family: var(--font-mono);
-}
 
 @media (max-width: 640px) {
   .sim-inputs { grid-template-columns: 1fr 1fr; }

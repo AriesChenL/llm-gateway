@@ -22,6 +22,7 @@ const router = useRouter()
 const query = ref('')
 const active = ref(0)
 const input = ref<HTMLInputElement>()
+const list = ref<HTMLElement | null>(null)
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const go = (path: string, q: Record<string, string> = {}) => () => router.push({ path, query: q })
@@ -60,16 +61,18 @@ const isActiveTheme = (id: string) =>
 
 const commands = computed<Command[]>(() => {
   const q = query.value.trim()
-  const list: Command[] = []
+  const found: Command[] = []
   if (UUID.test(q)) {
-    list.push({ id: 'trace', label: `打开 Trace ${q.slice(0, 8)}…`, group: 'Trace', icon: PhMagnifyingGlass, keywords: '',
+    found.push({ id: 'trace', label: `打开 Trace ${q.slice(0, 8)}…`, group: 'Trace', icon: PhMagnifyingGlass, keywords: '',
       run: go('/logs', { traceId: q }) })
   }
   const needle = q.toLowerCase()
-  return [...list, ...base.filter((c) => !needle || c.label.toLowerCase().includes(needle) || c.keywords.toLowerCase().includes(needle))]
+  return [...found, ...base.filter((c) => !needle || c.label.toLowerCase().includes(needle) || c.keywords.toLowerCase().includes(needle))]
 })
 
 watch(query, () => { active.value = 0 })
+// 用方向键选到可见区以外时跟着滚
+watch(active, () => nextTick(() => list.value?.querySelector('.item.active')?.scrollIntoView?.({ block: 'nearest' })))
 watch(open, async (v) => {
   if (!v) return
   query.value = ''
@@ -115,7 +118,7 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
               @keydown="onInputKey" />
             <kbd>Esc</kbd>
           </div>
-          <ul class="list" role="listbox">
+          <ul ref="list" class="list" role="listbox">
             <template v-for="(c, i) in commands" :key="c.id">
               <li v-if="groupStart(i)" class="group">{{ c.group }}</li>
               <li role="option" :aria-selected="i === active" class="item" :class="{ active: i === active }"
@@ -131,7 +134,7 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
             <li v-if="!commands.length" class="empty">没有匹配的命令</li>
           </ul>
           <footer>
-            <kbd>↑</kbd><kbd>↓</kbd>导航<kbd>↵</kbd>执行<kbd>Esc</kbd>关闭
+            <span><kbd>↑</kbd><kbd>↓</kbd>导航</span><span><kbd>↵</kbd>执行</span><span><kbd>Esc</kbd>关闭</span>
             <span class="tip">粘贴 UUID 自动识别为 Trace ID</span>
           </footer>
         </div>
@@ -231,15 +234,15 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
 footer {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
   padding: 10px 16px;
   border-top: 1px solid var(--border-subtle);
   background: var(--surface-card-nested);
   font-size: 12px;
   color: var(--text-tertiary);
 }
-footer kbd + kbd { margin-left: -2px; }
-footer kbd:not(:first-child):not(kbd + kbd) { margin-left: 10px; }
+footer > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+@media (max-width: 767px) { footer .tip { display: none; } }
 .tip { margin-left: auto; }
 .palette-enter-active {
   transition: opacity 180ms var(--ease-enter);

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   PhBookOpenText,
+  PhList,
   PhMagnifyingGlass,
   PhMoon,
   PhShieldWarning,
@@ -32,6 +33,18 @@ const collapsed = ref<boolean>(
   typeof document !== 'undefined' && document.documentElement.classList.contains('sidebar-collapsed'),
 )
 
+/** 手机上侧栏改成浮层，由顶栏按钮打开；折叠状态只对桌面生效。 */
+const mobileQuery = window.matchMedia('(max-width: 767px)')
+const isMobile = ref(mobileQuery.matches)
+const mobileNavOpen = ref(false)
+const compact = computed(() => collapsed.value && !isMobile.value)
+const onMobileChange = (e: MediaQueryListEvent) => {
+  isMobile.value = e.matches
+  mobileNavOpen.value = false
+}
+mobileQuery.addEventListener('change', onMobileChange)
+onBeforeUnmount(() => mobileQuery.removeEventListener('change', onMobileChange))
+
 const {
   style: navPillStyle,
   ready: navPillReady,
@@ -44,7 +57,17 @@ const {
   axis: 'y',
 })
 
+watch(() => route.path, () => {
+  mobileNavOpen.value = false
+  // 菜单比屏幕高时，保证当前页的菜单项看得见
+  nextTick(() => navRef.value?.querySelector('.nav-item.active')?.scrollIntoView?.({ block: 'nearest' }))
+}, { immediate: true })
+
 function toggleSidebar() {
+  if (isMobile.value) {
+    mobileNavOpen.value = false
+    return
+  }
   collapsed.value = !collapsed.value
   document.documentElement.classList.toggle('sidebar-collapsed', collapsed.value)
   try {
@@ -93,13 +116,14 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
     <div v-if="currentRoute.path === '/login'" key="login" class="login-shell">
       <component :is="Component" v-if="Component" />
     </div>
-    <div v-else key="shell" class="shell" :class="{ 'is-collapsed': collapsed }">
+    <div v-else key="shell" class="shell" :class="{ 'is-collapsed': compact, 'nav-open': mobileNavOpen }" @keydown.esc="mobileNavOpen = false">
       <a class="skip-link" href="#main">跳到主要内容</a>
 
       <!-- 纯白/深墨可折叠左侧栏 -->
-      <aside class="sidebar" aria-label="侧边导航">
+      <div v-if="mobileNavOpen" class="nav-scrim" aria-hidden="true" @click="mobileNavOpen = false" />
+      <aside class="sidebar" aria-label="侧边导航" :inert="isMobile && !mobileNavOpen">
         <div class="brand-slot">
-          <div class="brand-card" :aria-hidden="collapsed || undefined" :inert="collapsed">
+          <div class="brand-card" :aria-hidden="compact || undefined" :inert="compact">
             <BrandLogo :size="32" />
             <div class="brand-text">
               <div class="brand-name">{{ APP_NAME }}</div>
@@ -112,7 +136,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
             </el-tooltip>
           </div>
 
-          <div class="brand-collapsed-wrap" :aria-hidden="!collapsed || undefined" :inert="!collapsed">
+          <div class="brand-collapsed-wrap" :aria-hidden="!compact || undefined" :inert="!compact">
             <el-tooltip content="展开侧边栏" placement="right" :show-after="150">
               <button type="button" class="brand-collapsed-btn" aria-label="展开侧边栏" @click="toggleSidebar">
                 <BrandLogo :size="32" class="collapsed-logo" />
@@ -137,7 +161,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
             <el-tooltip
               v-for="m in g.items"
               :key="m.path"
-              :disabled="!collapsed"
+              :disabled="!compact"
               :content="m.badge && gateway.brokenChannels ? `${m.label}（${gateway.brokenChannels} 个熔断中）` : m.label"
               placement="right"
               :show-after="120"
@@ -168,7 +192,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 
         <div class="foot">
           <!-- 第 1 行：深色模式平滑滑动开关 -->
-          <el-tooltip :disabled="!collapsed" :content="isDark ? '切换到浅色模式' : '切换到深色模式'" placement="right" :show-after="120">
+          <el-tooltip :disabled="!compact" :content="isDark ? '切换到浅色模式' : '切换到深色模式'" placement="right" :show-after="120">
             <button
               type="button"
               class="foot-row theme-row"
@@ -192,12 +216,12 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 
           <!-- 第 2 行：近 24 小时成功率 -->
           <el-tooltip
-            :disabled="!collapsed"
+            :disabled="!compact"
             :content="`近 24 小时成功率：${rate(gateway.successRate)}`"
             placement="right"
             :show-after="120"
           >
-            <div class="sidebar-status-row" :title="collapsed ? undefined : '近 24 小时请求成功率'">
+            <div class="sidebar-status-row" :title="compact ? undefined : '近 24 小时请求成功率'">
               <span class="status-dot-wrap" aria-hidden="true">
                 <span class="status-dot" :class="{ warn: gateway.successRate != null && gateway.successRate < 0.95 }" />
               </span>
@@ -207,7 +231,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
           </el-tooltip>
 
           <!-- 第 3 行：退出登录 -->
-          <el-tooltip :disabled="!collapsed" content="退出登录" placement="right" :show-after="120">
+          <el-tooltip :disabled="!compact" content="退出登录" placement="right" :show-after="120">
             <button type="button" class="foot-row logout-row" @click="logout">
               <span class="foot-ico-wrap" aria-hidden="true">
                 <PhSignOut :size="16" class="foot-ico" />
@@ -221,6 +245,9 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
       <!-- 右侧工作区：60px 全局顶栏 + 2400px 流式内容区 -->
       <div class="workspace">
         <header class="topbar">
+          <button type="button" class="topbar-icon-btn mobile-menu-btn" aria-label="打开导航" :aria-expanded="mobileNavOpen" @click="mobileNavOpen = true">
+            <PhList :size="20" />
+          </button>
           <div class="breadcrumb" aria-label="当前位置">
             <span v-if="currentGroup" class="bc-group">{{ currentGroup }}</span>
             <span v-if="currentGroup" class="bc-sep" aria-hidden="true">/</span>
@@ -228,7 +255,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
           </div>
 
           <div class="topbar-right">
-            <button type="button" class="global-search" @click="paletteOpen = true">
+            <button type="button" class="global-search" aria-label="搜索页面、操作或 Trace ID" @click="paletteOpen = true">
               <PhMagnifyingGlass :size="16" class="search-ico" />
               <span class="search-placeholder">搜索页面、操作或 Trace ID…</span>
               <kbd>{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
@@ -568,7 +595,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 38px;
+  height: 34px;
   padding: 0 13px;
   box-sizing: border-box;
   border-radius: var(--r-md);
@@ -789,7 +816,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   height: 22px;
   flex: none;
   border-radius: 999px;
-  background: var(--surface-recessed-strong);
+  background: var(--control-off);
   opacity: 1;
   transform: scale(1);
   transition: background-color var(--dur-base) var(--ease-standard),
@@ -1109,7 +1136,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .page-actions > * {
-  animation: actions-in var(--dur-fast) var(--ease-enter) both;
+  /* 只能用 backwards：用 both 会一直压住禁用按钮的半透明 */
+  animation: actions-in var(--dur-fast) var(--ease-enter) backwards;
 }
 
 @keyframes actions-in {
@@ -1197,6 +1225,68 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   }
   .global-search {
     width: 210px;
+  }
+}
+
+.mobile-menu-btn {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar {
+    position: fixed;
+    left: 0;
+    width: 264px;
+    z-index: 60;
+    transform: translateX(-100%);
+    transition: transform var(--dur-base) var(--ease-standard);
+  }
+  .shell.nav-open .sidebar {
+    transform: none;
+    box-shadow: var(--shadow-overlay);
+  }
+  .nav-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: var(--backdrop-scrim);
+  }
+  .topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .mobile-menu-btn {
+    display: grid;
+    flex: none;
+  }
+  .breadcrumb {
+    flex: 1;
+  }
+  .bc-group,
+  .bc-sep,
+  .global-search .search-placeholder,
+  .global-search kbd {
+    display: none;
+  }
+  .topbar-right {
+    gap: 4px;
+  }
+  .global-search {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+  }
+  .content {
+    padding: 16px 14px 28px;
+  }
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
   }
 }
 

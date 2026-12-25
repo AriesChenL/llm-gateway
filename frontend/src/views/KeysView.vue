@@ -289,26 +289,29 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="7" :rows="4" />
+    <EmptyState v-else-if="!rows.length && (search.trim() || userId)" title="没有匹配的密钥" description="换个关键词，或重置筛选后再试。">
+      <el-button @click="search = ''; userId = ''; onUserChange()">重置筛选</el-button>
+    </EmptyState>
     <EmptyState v-else-if="!rows.length" title="还没有密钥" description="给用户发一个 API Key，调用方用它访问网关；可以单独设置每分钟上限。">
       <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新建密钥</el-button>
     </EmptyState>
     <el-table v-else :data="pagedRows" border :fit="true" :row-class-name="rowClass"
       :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
       @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-      <el-table-column column-key="prefix" label="密钥" :width="colWidth('prefix')" min-width="184">
+      <el-table-column column-key="prefix" label="密钥" :width="colWidth('prefix')" min-width="180">
         <template #default="{ row }">
           <span class="prefix mono" :title="row.keySuffix ? `${row.keyPrefix}••••••••${row.keySuffix}` : `${row.keyPrefix}••••••••（系统仅保存哈希，不存储明文）`">
             <span>{{ row.keyPrefix }}</span><span class="mask">••••••••</span><span v-if="row.keySuffix">{{ row.keySuffix }}</span>
           </span>
         </template>
       </el-table-column>
-      <el-table-column column-key="name" label="备注" :width="colWidth('name')" min-width="190" show-overflow-tooltip>
+      <el-table-column column-key="name" label="备注" :width="colWidth('name')" min-width="120" show-overflow-tooltip>
         <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.name || '-' }}</span></template>
       </el-table-column>
-      <el-table-column column-key="userName" prop="userName" label="所属用户" :width="colWidth('userName')" min-width="180" show-overflow-tooltip>
+      <el-table-column column-key="userName" prop="userName" label="所属用户" :width="colWidth('userName')" min-width="104" show-overflow-tooltip>
         <template #default="{ row }"><span class="cell-ellipsis">{{ row.userName }}</span></template>
       </el-table-column>
-      <el-table-column column-key="rpmLimit" label="限流 / 预算 / 白名单" :width="colWidth('rpmLimit')" min-width="230">
+      <el-table-column column-key="rpmLimit" label="限流 / 预算 / 白名单" :width="colWidth('rpmLimit')" min-width="196">
         <template #default="{ row }">
           <div class="gov-cell">
             <div class="gov-tags">
@@ -321,7 +324,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
             </div>
             <div v-if="row.budgetUsd != null" class="budget-mini">
               <div class="budget-line num">
-                <span>{{ periodLabel(row.budgetPeriod) }} {{ fmtUsd(row.periodCost ?? 0) }} / {{ fmtUsd(row.budgetUsd) }}</span>
+                <span>{{ periodLabel(row.budgetPeriod) }} ${{ Number(row.periodCost ?? 0).toFixed(2) }} / {{ fmtUsd(row.budgetUsd) }}</span>
                 <span v-if="row.budgetFallbackModel" class="fb-mini mono" :title="`预算用尽自动降级到 ${row.budgetFallbackModel}`">→ {{ row.budgetFallbackModel }}</span>
               </div>
               <div class="budget-track">
@@ -332,7 +335,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="116">
+      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="98">
         <template #default="{ row }">
           <el-tooltip v-if="row.expiresAt" :content="`过期时间：${fmtTime(row.expiresAt)}`">
             <StatusBadge :kind="!row.enabled ? 'neutral' : isExpired(row) ? 'err' : 'ok'"
@@ -341,14 +344,14 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
           <StatusBadge v-else :kind="row.enabled ? 'ok' : 'neutral'" :label="row.enabled ? '启用' : '已停用'" />
         </template>
       </el-table-column>
-      <el-table-column column-key="lastUsedAt" label="最近使用" :width="colWidth('lastUsedAt')" min-width="112">
+      <el-table-column column-key="lastUsedAt" label="最近使用" :width="colWidth('lastUsedAt')" min-width="108">
         <template #default="{ row }">
           <el-tooltip v-if="row.lastUsedAt" :content="fmtTime(row.lastUsedAt)"><span class="time-cell nowrap">{{ fmtAgo(row.lastUsedAt) }}</span></el-tooltip>
           <span v-else class="muted nowrap">从未使用</span>
         </template>
       </el-table-column>
-      <el-table-column column-key="usage24h" label="近 24 小时用量 / 花费" :width="colWidth('usage24h')" min-width="196" align="right" header-align="right">
-        <template #default="{ row }"><span class="usage-cell nowrap"><span class="num">{{ fmtInt(row.requests24h) }} 次 · </span><Money :value="row.cost24h" /></span></template>
+      <el-table-column column-key="usage24h" label="近 24 小时" :width="colWidth('usage24h')" min-width="128" align="right" header-align="right">
+        <template #default="{ row }"><div class="num-col num"><Money :value="row.cost24h" /><small>{{ fmtInt(row.requests24h) }} 次</small></div></template>
       </el-table-column>
       <el-table-column column-key="actions" label="操作" width="192" align="right" header-align="right" fixed="right" :resizable="false">
         <template #default="{ row }">
@@ -392,7 +395,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
         <el-form-item label="备注">
           <el-input v-model="form.name" placeholder="可选，比如 Claude Code / CI 专用" />
         </el-form-item>
-        <el-form-item label="RPM 限流">
+        <el-form-item label="RPM 限流" prop="rpmLimit">
           <el-switch v-model="form.limited" />
           <template v-if="form.limited">
             <el-input-number v-model="form.rpmLimit" :min="1" :step="10" style="margin-left: 10px" />
@@ -408,7 +411,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
           </template>
           <span v-else class="switch-text">不限</span>
         </el-form-item>
-        <el-form-item label="周期预算" prop="budgetUsd">
+        <el-form-item label="周期预算">
           <el-switch v-model="form.budgetEnabled" />
           <span class="switch-text">{{ form.budgetEnabled ? '免费模型与 /v1/models 始终豁免拦截' : '不限（仅受所属用户余额限制）' }}</span>
         </el-form-item>
@@ -448,11 +451,12 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       :model-value="!!created"
       width="min(620px, calc(100vw - 32px))"
       :close-on-click-modal="false"
+      :close-on-press-escape="false"
       @close="created = null"
     >
       <template #header><span class="el-dialog__title created-title"><PhCheckCircle :size="18" />密钥已创建</span></template>
       <template v-if="created">
-        <div class="once">
+        <div class="warn-box">
           <PhShieldWarning :size="16" />
           <span><b>请立即复制并妥善保存：</b>此明文密钥仅在此刻展示一次，关闭窗口后系统只保留前缀，将无法再次查看完整密钥。</span>
         </div>
@@ -508,7 +512,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 </template>
 
 <style scoped>
-.w-search { width: 240px; }
+.w-search { width: 260px; }
 .w-user { width: 140px; }
 .primary-cell {
   font-size: 14px;
@@ -540,7 +544,6 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
   margin: 0 1px;
 }
 .nowrap { white-space: nowrap; }
-.usage-cell { display: inline-flex; align-items: baseline; justify-content: flex-end; font-size: 13px; }
 .switch-text { margin-left: 10px; font-size: 13px; color: var(--text-secondary); }
 .gov-cell { display: flex; flex-direction: column; gap: 5px; }
 .gov-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
@@ -561,9 +564,8 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 .budget-mini { display: flex; flex-direction: column; gap: 3px; }
 .budget-line {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  gap: 1px;
   font-size: 12px;
   color: var(--text-secondary);
 }
@@ -573,7 +575,6 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 110px;
 }
 .budget-track {
   height: 4px;
@@ -593,18 +594,6 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 .budget-inputs .unit { font-size: 12px; color: var(--text-tertiary); }
 .created-title { display: inline-flex; align-items: center; gap: 7px; }
 .created-title svg { color: var(--ok-dot); }
-.once {
-  display: flex;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--warn-text);
-  background: var(--warn-bg);
-  border: 1px solid var(--warn-border);
-}
-.once svg { flex: none; margin-top: 2px; }
 .new-key {
   display: flex;
   align-items: center;

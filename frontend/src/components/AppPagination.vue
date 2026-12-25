@@ -211,6 +211,7 @@ function onJumpBlur() {
 
 <style scoped>
 .app-pagination {
+  container: pagination / inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -453,7 +454,7 @@ function onJumpBlur() {
   box-shadow: var(--accent-ring);
 }
 
-/* 紧凑态（prop 或视口 < 768px） */
+/* 紧凑态（prop 或自身可用宽度 < 768px，侧栏占去的宽度也算在内） */
 .app-pagination.is-compact .summary-full {
   display: none;
 }
@@ -471,7 +472,7 @@ function onJumpBlur() {
   display: inline-flex;
 }
 
-@media (max-width: 767px) {
+@container pagination (max-width: 767px) {
   .summary-full {
     display: none;
   }

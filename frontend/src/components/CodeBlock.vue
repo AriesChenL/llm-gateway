@@ -380,6 +380,8 @@ async function onCopy() {
 
 .code-pre code {
   display: block;
+  width: max-content; /* 横向滚到头时保留右侧留白 */
+  min-width: 100%;
   white-space: pre;
   font-family: inherit;
 }

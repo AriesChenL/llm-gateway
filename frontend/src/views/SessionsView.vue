@@ -234,11 +234,11 @@ function sessionSpan(s: SessionSummary): string {
         </div>
       </div>
 
-      <div class="filter-bar">
+      <div class="panel-toolbar">
         <el-input v-model="search" placeholder="搜索 Session ID 或标签值…" clearable class="f-search">
           <template #prefix><PhMagnifyingGlass :size="14" /></template>
         </el-input>
-        <el-input v-model="tagFilter" placeholder="按标签筛选，如 agent=researcher" clearable class="f-tag mono-input" />
+        <el-input v-model="tagFilter" placeholder="标签，如 agent=planner" clearable class="f-tag mono-input" />
         <el-select v-model="modelFilter" clearable filterable placeholder="按模型筛选" class="f-sel">
           <el-option v-for="m in lookups.models" :key="m" :value="m" :label="m" />
         </el-select>
@@ -299,31 +299,31 @@ function sessionSpan(s: SessionSummary): string {
           </template>
         </el-table-column>
 
-        <el-table-column label="输入 / 缓存读 / 输出" width="184" align="right" header-align="right">
+        <el-table-column label="输入 / 输出" width="190" align="right" header-align="right">
           <template #default="{ row }: { row: SessionSummary }">
             <div class="num-col">
-              <span class="num mono">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.outputTokens) }}</span>
-              <small class="num muted">缓存命中 {{ row.cacheHitRate == null ? '—' : fmtPercent(row.cacheHitRate) }}</small>
+              <span class="num mono">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.outputTokens) }}</span>
+              <small class="num">缓存读 {{ fmtInt(row.cacheReadTokens) }}<template v-if="row.cacheHitRate != null"> · {{ fmtPercent(row.cacheHitRate) }}</template></small>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="总费用" width="106" align="right" header-align="right">
+        <el-table-column label="总费用" width="126" align="right" header-align="right">
           <template #default="{ row }: { row: SessionSummary }">
             <Money :value="row.totalCost" />
           </template>
         </el-table-column>
 
-        <el-table-column label="最近活跃 / 跨度" width="148" align="right" header-align="right">
+        <el-table-column label="最近活跃 / 跨度" width="152" align="right" header-align="right">
           <template #default="{ row }: { row: SessionSummary }">
             <div class="num-col">
               <span class="num">{{ fmtShortTime(row.lastAt) }}</span>
-              <small class="num muted">跨度 {{ sessionSpan(row) }}</small>
+              <small class="num">跨度 {{ sessionSpan(row) }}</small>
             </div>
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="116" align="right" header-align="right" fixed="right">
+        <el-table-column label="操作" width="148" align="right" header-align="right" fixed="right">
           <template #default="{ row }: { row: SessionSummary }">
             <div class="table-ops" @click.stop>
               <button type="button" class="op-btn" @click="openSession(row.sessionId)">回溯</button>
@@ -372,48 +372,11 @@ function sessionSpan(s: SessionSummary): string {
   flex-direction: column;
   gap: 16px;
 }
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-@media (max-width: 960px) {
-  .kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.kpi-card {
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.kpi-label {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-.kpi-value {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--text-primary);
-  line-height: 1.2;
-}
-.kpi-sub {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
 .f-search {
   width: 240px;
 }
 .f-tag {
-  width: 210px;
+  width: 220px;
 }
 .f-sel {
   width: 170px;
@@ -468,15 +431,5 @@ function sessionSpan(s: SessionSummary): string {
   border: 1px solid var(--border-subtle);
   background: var(--surface-card-nested);
   color: var(--text-secondary);
-}
-.num-col {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-}
-.muted {
-  font-size: 11px;
-  color: var(--text-tertiary);
 }
 </style>

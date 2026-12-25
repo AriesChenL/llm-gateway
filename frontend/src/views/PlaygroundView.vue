@@ -1057,8 +1057,8 @@ function goChannels() {
 }
 
 .model-select {
-  width: 210px;
-  flex: 1 1 180px;
+  width: 150px;
+  flex: 1 1 130px;
   max-width: 260px;
 }
 .model-select :deep(.el-select__selected-item) {
@@ -1067,13 +1067,13 @@ function goChannels() {
 }
 
 .proto-select {
-  width: 170px;
-  flex: 0 1 170px;
+  width: 128px;
+  flex: 0 1 128px;
 }
 
 .channel-select {
-  width: 165px;
-  flex: 0 1 175px;
+  width: 108px;
+  flex: 0 1 108px;
 }
 
 .opt-row {
@@ -1177,6 +1177,8 @@ function goChannels() {
 
 /* 高级参数折叠面板 */
 .advanced-box {
+  max-height: 40vh;
+  overflow-y: auto;
   padding: 12px 20px 14px;
   border-top: 1px solid var(--border-subtle);
   background: var(--surface-card-nested);
@@ -1219,7 +1221,7 @@ function goChannels() {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 @media (max-width: 760px) {
   .param-grid {

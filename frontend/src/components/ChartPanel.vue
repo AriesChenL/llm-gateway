@@ -45,10 +45,10 @@ const palette = computed(() => (isDark.value ? DARK : LIGHT))
 
 const option = computed(() => {
   const dark = isDark.value
-  const axis = dark ? '#6B7280' : '#8C93A1'
+  const axis = dark ? '#8B95A5' : '#667085'
   const grid = dark ? 'rgba(255,255,255,0.06)' : '#F0F2F5'
   const ink = dark ? '#F3F4F6' : '#111318'
-  const ink3 = dark ? '#6B7280' : '#8C93A1'
+  const ink3 = dark ? '#8B95A5' : '#667085'
   const gap = dark ? '#14171F' : '#FFFFFF'
   const fmt = props.valueFormat ?? ((v: number) => v.toLocaleString('en-US'))
   const stacked = props.series.filter((s) => s.stack)
@@ -158,6 +158,8 @@ function onClick(p: { seriesName?: string; dataIndex?: number }) {
 
 <style scoped>
 .chart-panel {
+  display: flex;
+  flex-direction: column;
   padding: 18px 20px 14px;
   min-width: 0;
 }
@@ -210,6 +212,8 @@ header {
 }
 
 .chart {
+  flex: 1 1 236px;
+  min-height: 236px;
   height: 236px;
   margin-top: 8px;
 }

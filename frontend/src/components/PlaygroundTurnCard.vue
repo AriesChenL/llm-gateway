@@ -235,10 +235,6 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.turn-group:not(.is-streaming) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 240px;
-}
 
 .msg-meta {
   display: flex;

@@ -13,10 +13,19 @@ import { refreshHealth } from '../health'
 import { toast } from '../notify'
 import { hasActiveFallbackPolicy } from '../utils/fallback'
 import EmptyState from '../components/EmptyState.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 
 type RiskFilter = 'all' | 'unavailable' | 'degraded' | 'single_point' | 'healthy'
+
+const RISK_OPTIONS: { value: RiskFilter; label: string }[] = [
+  { value: 'all', label: '全部' },
+  { value: 'unavailable', label: '不可用' },
+  { value: 'degraded', label: '仅偏慢' },
+  { value: 'single_point', label: '单点风险' },
+  { value: 'healthy', label: '高可用' },
+]
 
 const loading = ref(true)
 const matrix = ref<ResilienceMatrixView | null>(null)
@@ -82,7 +91,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   const parts = [`渠道：${ch.name}`, `上游模型：${cell.upstreamModel}`, `状态：${CELL_LABEL[cell.status]}`]
   if (cell.p90TtftMs != null) parts.push(`P90 首字耗时：${cell.p90TtftMs} ms`)
   if (cell.reason) parts.push(`说明：${cell.reason}`)
-  return parts.join(' · ')
+  return parts.join('\n')
 }
 </script>
 
@@ -122,14 +131,8 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
           <h2>模型 × 渠道实时覆盖矩阵</h2>
           <span class="toolbar-count num">显示 {{ filteredRows.length }} / {{ matrix?.rows.length ?? 0 }} 个模型</span>
         </div>
-        <div class="toolbar-filters">
-          <div class="risk-pills" role="tablist" aria-label="按容灾风险筛选">
-            <button type="button" class="pill-btn" :class="{ active: riskFilter === 'all' }" @click="riskFilter = 'all'">全部</button>
-            <button type="button" class="pill-btn" :class="{ active: riskFilter === 'unavailable' }" @click="riskFilter = 'unavailable'">不可用</button>
-            <button type="button" class="pill-btn" :class="{ active: riskFilter === 'degraded' }" @click="riskFilter = 'degraded'">仅偏慢</button>
-            <button type="button" class="pill-btn" :class="{ active: riskFilter === 'single_point' }" @click="riskFilter = 'single_point'">单点风险</button>
-            <button type="button" class="pill-btn" :class="{ active: riskFilter === 'healthy' }" @click="riskFilter = 'healthy'">高可用</button>
-          </div>
+        <div class="toolbar-right">
+          <SegmentedControl v-model="riskFilter" :options="RISK_OPTIONS" size="sm" aria-label="按容灾风险筛选" />
           <el-input v-model="search" clearable placeholder="搜索模型名或别名…" style="width: 220px">
             <template #prefix><PhMagnifyingGlass :size="14" /></template>
           </el-input>
@@ -159,6 +162,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
                     <span v-if="!ch.enabled" class="ch-dot off">已停用</span>
                     <span v-else-if="ch.state === 'OPEN'" class="ch-dot err"><PhXCircle :size="12" />熔断</span>
                     <span v-else-if="ch.degraded" class="ch-dot warn"><PhWarning :size="12" />{{ ch.p90TtftMs }}ms</span>
+                    <span v-else-if="ch.state === 'HALF_OPEN'" class="ch-dot warn"><PhWarning :size="12" />试探中</span>
                     <span v-else class="ch-dot ok"><PhCheckCircle :size="12" />正常</span>
                     <button
                       v-if="ch.enabled && (ch.state !== 'CLOSED' || ch.degraded)"
@@ -201,6 +205,7 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
                   v-if="row.cells[String(ch.id)]"
                   :content="cellTooltip(row, ch)"
                   placement="top"
+                  popper-class="tip-pre"
                 >
                   <div class="cell-pill" :class="`st-${row.cells[String(ch.id)].status}`">
                     <span class="cell-up mono">{{ row.cells[String(ch.id)].upstreamModel }}</span>
@@ -226,17 +231,6 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   flex-direction: column;
   gap: 16px;
 }
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-}
-.kpi-card {
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
 .kpi-card.is-warn {
   border-color: var(--warn-border);
   background: color-mix(in srgb, var(--warn-bg) 35%, var(--surface-card));
@@ -245,53 +239,8 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   border-color: var(--err-border);
   background: color-mix(in srgb, var(--err-bg) 35%, var(--surface-card));
 }
-.kpi-label {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-.kpi-value {
-  font-size: 28px;
-  font-weight: 500;
-  line-height: 1.2;
-  color: var(--text-primary);
-}
-.kpi-sub {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.toolbar-filters {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.risk-pills {
-  display: inline-flex;
-  background: var(--surface-card-nested);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-md);
-  padding: 2px;
-  gap: 2px;
-}
-.pill-btn {
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  padding: 5px 10px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
-}
-.pill-btn.active {
-  background: var(--surface-card);
-  color: var(--text-primary);
-  font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
-}
 .matrix-scroll {
   overflow-x: auto;
-  border-top: 1px solid var(--border-subtle);
 }
 .matrix-table {
   width: 100%;
@@ -306,9 +255,17 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   padding: 10px 12px;
   vertical-align: middle;
 }
+.matrix-table th:first-child,
+.matrix-table td:first-child {
+  padding-left: 20px;
+}
 .matrix-table th:last-child,
 .matrix-table td:last-child {
   border-right: none;
+  padding-right: 20px;
+}
+.matrix-table tbody tr:last-child td {
+  border-bottom: none;
 }
 .matrix-table thead th {
   background: var(--surface-card-nested);
@@ -480,7 +437,8 @@ function cellTooltip(row: MatrixModelRow, ch: MatrixChannelColumn): string {
   font-size: 11px;
   opacity: 0.85;
 }
-@media (max-width: 960px) {
-  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 767px) {
+  .sticky-col { min-width: 150px; max-width: 170px; }
+  .model-top { flex-direction: column; align-items: flex-start; gap: 4px; }
 }
 </style>

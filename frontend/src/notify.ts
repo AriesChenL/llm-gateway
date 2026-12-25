@@ -3,7 +3,7 @@ import { ElMessageBox, ElNotification } from 'element-plus'
 /** 操作反馈：右上角玻璃胶囊，成功 3 秒、失败 5 秒自动消失，都可以手动关闭。 */
 function show(type: 'success' | 'error' | 'warning', message: string) {
   ElNotification({
-    message, type, position: 'top-right', offset: 72, // 让出页头右上角的操作按钮
+    message, type, position: 'top-right', offset: 148, // 让出顶栏与页头右上角的操作按钮
     showClose: true,
     duration: type === 'success' ? 3000 : 5000, customClass: `toast-${type}`,
   })

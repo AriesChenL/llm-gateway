@@ -408,7 +408,7 @@ function openTrace() {
 </script>
 
 <template>
-  <div class="inspector" :class="mode">
+  <div class="inspector" :class="`mode-${mode}`">
     <header class="insp-head">
       <div class="stepper">
         <el-button circle size="small" :disabled="totalTurns === 0 || turnIndex <= 0" aria-label="上一轮" @click="emit('prev')">

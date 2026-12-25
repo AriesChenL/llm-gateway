@@ -70,6 +70,7 @@ const isEdit = computed(() => props.channel != null)
 const formRef = ref<FormInstance>()
 const apiKeyInputRef = ref<InputInstance>()
 const baseUrlInputRef = ref<InputInstance>()
+const deployRowsRef = ref<HTMLElement | null>(null)
 const protoSegRef = ref<InstanceType<typeof SegmentedControl> | null>(null)
 const saving = ref(false)
 const fetchingUpstream = ref(false)
@@ -523,6 +524,7 @@ function onModelSelectChange() {
 
 function addDeploymentRow() {
   form.value.deployments.push({ model: '', upstreamModel: '' })
+  nextTick(() => deployRowsRef.value?.lastElementChild?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }))
 }
 
 function removeDeploymentRow(index: number) {
@@ -998,7 +1000,7 @@ async function save() {
             <span>上游模型名（留空同对外名）</span>
             <span>操作</span>
           </div>
-          <div class="deploy-rows">
+          <div ref="deployRowsRef" class="deploy-rows">
             <div v-for="(d, i) in form.deployments" :key="i" class="deploy-row">
               <el-select
                 v-model="d.model"
@@ -1057,9 +1059,7 @@ async function save() {
             <PhInfo :size="14" />
             <span>
               以下 {{ uncatalogedModels.length }} 个模型尚未在「模型」目录登记，保存渠道时将自动收录（初始为未定价，正式计费前请到「模型」页补充单价）：
-              <code v-for="(m, idx) in uncatalogedModels" :key="m" class="mono">
-                {{ m }}<template v-if="idx < uncatalogedModels.length - 1">、</template>
-              </code>
+              <code class="mono">{{ uncatalogedModels.slice(0, 5).join('、') }}</code><template v-if="uncatalogedModels.length > 5"> 等</template>
             </span>
           </div>
         </div>
@@ -1084,14 +1084,10 @@ async function save() {
         <SmoothCollapse :open="showAdvanced">
           <div class="adv-body">
             <div class="strategy">
-              <span class="lbl">优先级</span>
-              <el-input-number v-model="form.priority" size="small" @change="onRoutingChange" />
-              <span class="lbl">权重</span>
-              <el-input-number v-model="form.weight" :min="1" size="small" @change="onRoutingChange" />
-              <span class="lbl">计费倍率</span>
-              <el-input-number v-model="form.priceMultiplier" :min="0" :precision="2" :step="0.1" size="small" @change="onRoutingChange" />
-              <span class="lbl push">启用渠道</span>
-              <el-switch v-model="form.enabled" @change="onRoutingChange" />
+              <label><span class="lbl">优先级</span><el-input-number v-model="form.priority" size="small" @change="onRoutingChange" /></label>
+              <label><span class="lbl">权重</span><el-input-number v-model="form.weight" :min="1" size="small" @change="onRoutingChange" /></label>
+              <label><span class="lbl">计费倍率</span><el-input-number v-model="form.priceMultiplier" :min="0" :precision="2" :step="0.1" size="small" @change="onRoutingChange" /></label>
+              <label><span class="lbl">启用渠道</span><el-switch v-model="form.enabled" size="small" @change="onRoutingChange" /></label>
             </div>
             <div class="adv-tip">数值越大的优先级越先尝试；同优先级内按权重分配不同会话；计费倍率作用于该渠道所有模型（最终费用 = 模型基准价 × 渠道倍率，填 0 表示免费渠道）。</div>
           </div>
@@ -1250,6 +1246,9 @@ async function save() {
   flex-direction: column;
   gap: 2px;
 }
+.tpl-card.active .tpl-top {
+  padding-right: 22px; /* 让出右上角的对勾 */
+}
 .tpl-top {
   display: flex;
   align-items: center;
@@ -1262,6 +1261,9 @@ async function save() {
   white-space: nowrap;
 }
 .tpl-proto {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   padding: 1px 5px;
   border-radius: var(--r-xs);
@@ -1322,9 +1324,6 @@ async function save() {
 
 /* ---------- 表单排版 ---------- */
 
-.ch-form :deep(.el-form-item) {
-  margin-bottom: 14px;
-}
 .proto-field {
   --brand: var(--accent);
   width: 100%;
@@ -1406,10 +1405,16 @@ async function save() {
   flex: none;
 }
 .url-preview {
-  display: block;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.url-preview code {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ---------- 模型拉取、筛选与映射 ---------- */
@@ -1432,6 +1437,8 @@ async function save() {
   border-bottom: 1px solid var(--border-subtle);
 }
 .fetch-guide {
+  flex: 1 1 200px;
+  min-width: 0;
   font-size: 12px;
   color: var(--text-tertiary);
   line-height: 1.45;
@@ -1527,11 +1534,6 @@ async function save() {
   margin-bottom: 6px;
   line-height: 1.4;
 }
-.deploy-rows {
-  max-height: 220px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
 .deploy-row {
   margin-bottom: 8px;
 }
@@ -1563,6 +1565,7 @@ async function save() {
   border-radius: var(--r-xs);
   color: var(--warn-text);
   background: var(--warn-bg);
+  line-height: 16px;
 }
 .model-opt-note {
   font-size: 11px;
@@ -1591,6 +1594,11 @@ async function save() {
 }
 
 /* ---------- 折叠高级路由策略 ---------- */
+
+@media (max-width: 767px) {
+  .ch-form .adv-box { margin-left: 0; }
+  .tpl-top .tpl-proto { display: none; }
+}
 
 .adv-box {
   margin-left: 88px;
@@ -1645,15 +1653,21 @@ async function save() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 10px 20px;
   width: 100%;
 }
 .strategy .lbl {
   font-size: 13px;
   color: var(--text-secondary);
 }
-.strategy .push {
-  margin-left: auto;
+.strategy label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.strategy :deep(.el-input-number) {
+  width: 116px;
 }
 .adv-tip {
   margin-top: 8px;
@@ -1662,11 +1676,6 @@ async function save() {
   line-height: 1.5;
 }
 
-.mono-input :deep(.el-input__inner),
-.mono-input :deep(.el-select__selected-item),
-:deep(.mono-input .el-input__inner) {
-  font-family: var(--font-mono);
-}
 
 .dlg-foot {
   display: flex;

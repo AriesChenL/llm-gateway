@@ -362,30 +362,30 @@ function openRow(row: ChannelModelRow) {
       <el-table v-else :data="pagedTable" border :fit="true" class="clickable"
         :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
         @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick" @row-click="openRow">
-        <el-table-column column-key="channel" label="渠道" :width="colWidth('channel')" min-width="190" show-overflow-tooltip>
+        <el-table-column column-key="channel" label="渠道" :width="colWidth('channel')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.channelId == null ? '（未路由）' : channelName(row.channelId) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="model" label="模型" :width="colWidth('model')" min-width="180" show-overflow-tooltip>
+        <el-table-column column-key="model" label="模型" :width="colWidth('model')" min-width="170" show-overflow-tooltip>
           <template #default="{ row }"><span class="mono mono-cell cell-ellipsis">{{ row.model }}</span></template>
         </el-table-column>
-        <el-table-column column-key="requests" label="请求 / 错误" :width="colWidth('requests')" min-width="120" align="right" header-align="right">
+        <el-table-column column-key="requests" label="请求 / 错误" :width="colWidth('requests')" min-width="108" align="right" header-align="right">
           <template #default="{ row }">
             <span class="num nowrap">{{ fmtInt(row.requests) }} / <span :class="row.errors ? 'bad' : 'muted'">{{ row.errors }}</span></span>
           </template>
         </el-table-column>
-        <el-table-column column-key="ttft" label="平均首字" :width="colWidth('ttft')" min-width="108" align="right" header-align="right">
+        <el-table-column column-key="ttft" label="平均首字" :width="colWidth('ttft')" min-width="98" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtMs(row.avgTtftMs) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="p95" label="P95 耗时" :width="colWidth('p95')" min-width="112" align="right" header-align="right">
+        <el-table-column column-key="p95" label="P95 耗时" :width="colWidth('p95')" min-width="100" align="right" header-align="right">
           <template #default="{ row }"><span class="num nowrap">{{ fmtMs(row.p95DurationMs) }}</span></template>
         </el-table-column>
-        <el-table-column column-key="ioTokens" label="输入 / 输出" :width="colWidth('ioTokens')" min-width="180" align="right" header-align="right">
-          <template #default="{ row }"><span class="num nowrap">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.outputTokens) }}</span></template>
+        <el-table-column column-key="ioTokens" label="输入 / 输出" :width="colWidth('ioTokens')" min-width="126" align="right" header-align="right">
+          <template #default="{ row }"><div class="num-col num"><span>{{ fmtInt(row.inputTokens) }}</span><small>输出 {{ fmtInt(row.outputTokens) }}</small></div></template>
         </el-table-column>
-        <el-table-column column-key="cacheTokens" label="缓存读 / 写" :width="colWidth('cacheTokens')" min-width="180" align="right" header-align="right">
-          <template #default="{ row }"><span class="num nowrap">{{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.cacheWriteTokens) }}</span></template>
+        <el-table-column column-key="cacheTokens" label="缓存读 / 写" :width="colWidth('cacheTokens')" min-width="126" align="right" header-align="right">
+          <template #default="{ row }"><div class="num-col num"><span>{{ fmtInt(row.cacheReadTokens) }}</span><small>写 {{ fmtInt(row.cacheWriteTokens) }}</small></div></template>
         </el-table-column>
-        <el-table-column column-key="cacheHit" label="缓存命中率" :width="colWidth('cacheHit')" min-width="136" align="right" header-align="right">
+        <el-table-column column-key="cacheHit" label="缓存命中率" :width="colWidth('cacheHit')" min-width="134" align="right" header-align="right">
           <template #default="{ row }">
             <div class="hit">
               <span class="num">{{ fmtPercent(row.cacheHitRate) }}</span>
@@ -393,7 +393,7 @@ function openRow(row: ChannelModelRow) {
             </div>
           </template>
         </el-table-column>
-        <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="126" align="right" header-align="right">
+        <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="124" align="right" header-align="right">
           <template #default="{ row }"><Money :value="row.cost" /></template>
         </el-table-column>
       </el-table>
@@ -681,12 +681,11 @@ function openRow(row: ChannelModelRow) {
 
 .rank-row .chev {
   color: var(--text-tertiary);
-  opacity: 0;
-  transition: opacity 120ms var(--ease-quick), transform 120ms var(--ease-quick);
+  transition: color 120ms var(--ease-quick), transform 120ms var(--ease-quick);
 }
 
 .rank-row:hover .chev {
-  opacity: 1;
+  color: var(--text-primary);
   transform: translateX(2px);
 }
 

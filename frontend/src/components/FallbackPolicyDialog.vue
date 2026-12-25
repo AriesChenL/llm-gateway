@@ -335,7 +335,7 @@ async function clearPolicy() {
         </label>
       </div>
 
-      <div class="info-strip fb-tip">
+      <div class="info-strip">
         <PhInfo :size="14" />
         <span>
           启用后将严格按下方步骤顺序执行，可自由混排「指定渠道 + 模型」与「模型自动选渠道」并突破同模型限制；跨模型命中后按实际执行模型计费，响应头返回 <code class="mono">x-fallback-model</code>。
@@ -690,9 +690,6 @@ async function clearPolicy() {
   font-weight: 500;
   color: var(--text-primary);
 }
-.fb-tip {
-  margin-bottom: 0;
-}
 .section-block {
   display: flex;
   flex-direction: column;
@@ -756,7 +753,7 @@ async function clearPolicy() {
   font-weight: 600;
   padding: 2px 8px;
   border-radius: var(--r-xs);
-  background: var(--bg-subtle);
+  background: var(--surface-recessed);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
 }
@@ -787,7 +784,7 @@ async function clearPolicy() {
   border-color: var(--border-default);
 }
 .icon-btn.danger:hover:not(:disabled) {
-  color: var(--err);
+  color: var(--err-text);
   border-color: var(--err-border);
 }
 .icon-btn:disabled {
@@ -824,7 +821,7 @@ async function clearPolicy() {
 }
 .field-warn {
   font-size: 12px;
-  color: var(--warn);
+  color: var(--warn-text);
 }
 .step-foot {
   display: flex;
@@ -1001,9 +998,5 @@ async function clearPolicy() {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-.footer-right {
-  display: inline-flex;
-  gap: 8px;
 }
 </style>

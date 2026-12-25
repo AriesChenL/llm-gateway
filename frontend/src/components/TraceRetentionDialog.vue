@@ -220,12 +220,6 @@ async function runNow() {
 .switch-text {
   margin-left: 8px;
 }
-.form-hint {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-tertiary);
-}
 .last-run {
   display: flex;
   align-items: center;

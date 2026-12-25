@@ -190,7 +190,7 @@ function openSessionReplay() {
           <div><span>缓存读</span><b class="num">{{ fmtInt(log.cacheReadTokens) }}</b></div>
           <div><span>缓存写</span><b class="num">{{ fmtInt(log.cacheWriteTokens) }}</b></div>
           <div><span>输出</span><b class="num">{{ fmtInt(log.outputTokens) }}</b></div>
-          <div class="cost"><span>费用<template v-if="log.usageEstimated">（上游未返回完整用量，按内容长度估算）</template></span><b><Money :value="log.cost" /></b></div>
+          <div class="cost"><span :title="log.usageEstimated ? '上游未返回完整用量，按内容长度估算' : undefined">费用<template v-if="log.usageEstimated">（估算）</template></span><b><Money :value="log.cost" /></b></div>
         </div>
 
         <section v-if="hasPrefixDiagnostics" class="drawer-sec">
@@ -442,6 +442,11 @@ function openSessionReplay() {
   border-top: 1px solid var(--border-subtle);
 }
 
+.summary > div:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+  border-right: 0;
+}
+
 .summary > div:hover {
   background: var(--surface-recessed);
 }
@@ -516,6 +521,21 @@ function openSessionReplay() {
   margin-bottom: 20px;
 }
 
+@media (max-width: 560px) {
+  .summary {
+    grid-template-columns: 1fr;
+  }
+  .summary > div:nth-child(odd) {
+    border-right: 0;
+  }
+  .summary > div + div {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .usage {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 .usage > div {
   padding: 10px 12px;
   border-radius: var(--r-lg);
@@ -523,7 +543,7 @@ function openSessionReplay() {
   border: 1px solid var(--border-subtle);
 }
 
-.usage span {
+.usage > div > span {
   display: block;
   font-size: 12px;
   color: var(--text-tertiary);
@@ -810,10 +830,14 @@ pre.error {
   word-break: break-all;
 }
 .pin-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 6px;
+}
+.pin-row .pin {
+  position: static;
 }
 .header-tags {
   display: flex;
@@ -829,11 +853,13 @@ pre.error {
   color: var(--accent);
 }
 .resp-preview-body {
-  padding: 10px 12px;
+  margin-top: 8px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border-top: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
 }
 .resp-block {
   display: flex;

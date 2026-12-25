@@ -28,6 +28,8 @@ const router = useRouter()
 const { lookups, ensure, refresh } = useLookups()
 const rows = ref<User[]>([])
 const loading = ref(true)
+/** 汇总卡只看大数，保留两位小数加千分位。 */
+const fmtMoney = (v: number | string) => Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 const search = ref('')
 const statusFilter = ref<BalanceFilter>('all')
 
@@ -222,7 +224,7 @@ function onMoreCommand(u: User, cmd: string) {
           <span class="kpi-icon tone-green" aria-hidden="true"><PhWallet :size="18" /></span>
         </div>
         <div class="kpi-body">
-          <span class="kpi-hero kpi-money"><Money :value="stats.totalBalance" /></span>
+          <span class="kpi-hero">{{ fmtMoney(stats.totalBalance) }}</span>
         </div>
         <div class="kpi-foot">全部用户净余额（USD）</div>
       </div>
@@ -469,15 +471,6 @@ function onMoreCommand(u: User, cmd: string) {
   color: var(--text-primary);
 }
 
-.kpi-money :deep(.money) {
-  font-family: var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  font-size: 32px;
-  font-weight: 400;
-  line-height: 38px;
-  letter-spacing: -0.03em;
-}
-
 .kpi-foot {
   display: block;
   font-size: 12px;
@@ -583,8 +576,7 @@ function onMoreCommand(u: User, cmd: string) {
 .quick button.on { color: var(--primary-ink); background: var(--primary-bg); border-color: var(--primary-bg); }
 
 @media (max-width: 1360px) {
-  .kpi-hero,
-  .kpi-money :deep(.money) {
+  .kpi-hero {
     font-size: 24px;
     line-height: 32px;
   }

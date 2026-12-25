@@ -333,40 +333,11 @@ function channelLabel(channelId: number | null): string {
   flex-direction: column;
   gap: 16px;
 }
-.kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-@media (max-width: 960px) {
-  .kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.kpi-card {
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.kpi-label {
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-.kpi-value {
-  font-size: 24px;
-  font-weight: 600;
-  color: var(--text-primary);
-  line-height: 1.2;
-}
-.kpi-sub {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
 .w-search {
   width: 220px;
 }
 .policy-list {
+  padding: 16px 20px 20px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -453,7 +424,7 @@ function channelLabel(channelId: number | null): string {
   border-radius: 999px;
   font-size: 10px;
   font-weight: 600;
-  background: var(--bg-subtle);
+  background: var(--surface-recessed);
   color: var(--text-secondary);
 }
 .step-ch {
@@ -469,11 +440,11 @@ function channelLabel(channelId: number | null): string {
   font-size: 10px;
   padding: 1px 5px;
   border-radius: var(--r-xs);
-  background: var(--warn-soft);
-  color: var(--warn);
+  background: var(--warn-bg);
+  color: var(--warn-text);
 }
 .step-flag.custom-trig {
-  background: var(--bg-subtle);
+  background: var(--surface-recessed);
   color: var(--text-secondary);
 }
 .default-summary {
@@ -504,8 +475,8 @@ function channelLabel(channelId: number | null): string {
   border-color: var(--accent-border);
 }
 .trig-pill.t-warn {
-  color: var(--warn);
-  background: var(--warn-soft);
+  color: var(--warn-text);
+  background: var(--warn-bg);
   border-color: var(--warn-border);
 }
 </style>
