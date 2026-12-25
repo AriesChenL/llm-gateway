@@ -403,7 +403,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ok-text);
 }
 .event-chips {
@@ -412,7 +412,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
   gap: 4px;
 }
 .ev-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--text-secondary);
@@ -427,7 +427,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
   color: var(--text-secondary);
 }
 .meta-col small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .delivery-cell {
@@ -437,7 +437,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
   gap: 3px;
 }
 .delivery-cell small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .secret-foot {

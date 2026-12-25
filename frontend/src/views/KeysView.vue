@@ -315,7 +315,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
     <el-table v-else :data="pagedRows" border :fit="true" :row-class-name="rowClass"
       :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
       @sort-change="onSortChange" @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-      <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="74">
+      <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="80">
         <template #default="{ row }">
           <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name || row.keyPrefix}`" @change="row.enabled ? disable(row) : enable(row)" />
         </template>
@@ -330,7 +330,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
       <el-table-column column-key="name" prop="name" sortable="custom" label="备注" :width="colWidth('name')" min-width="120" show-overflow-tooltip>
         <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.name || '-' }}</span></template>
       </el-table-column>
-      <el-table-column column-key="userName" prop="userName" sortable="custom" label="用户" :width="colWidth('userName')" min-width="104" show-overflow-tooltip>
+      <el-table-column column-key="userName" prop="userName" sortable="custom" label="用户" :width="colWidth('userName')" min-width="98" show-overflow-tooltip>
         <template #default="{ row }"><span class="cell-ellipsis">{{ row.userName }}</span></template>
       </el-table-column>
       <el-table-column column-key="rpmLimit" label="限流 / 预算 / 白名单" :width="colWidth('rpmLimit')" min-width="180">
@@ -541,7 +541,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
 .gov-cell { display: flex; flex-direction: column; gap: 5px; }
 .gov-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .gov-tag {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--text-secondary);
@@ -563,7 +563,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
   color: var(--text-secondary);
 }
 .fb-mini {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--accent);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -626,7 +626,7 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
   color: var(--text-primary);
 }
 .quick-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 9999px;

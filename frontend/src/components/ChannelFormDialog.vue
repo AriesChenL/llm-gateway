@@ -1210,8 +1210,8 @@ async function save() {
   transform: translateY(0.5px);
 }
 .tpl-card.active {
-  background: color-mix(in srgb, var(--brand, var(--accent)) 8%, var(--surface-card));
-  border-color: color-mix(in srgb, var(--brand, var(--accent)) 48%, var(--border-strong));
+  background: var(--accent-soft);
+  border-color: var(--accent);
   box-shadow: var(--shadow-control);
 }
 .tpl-card.pending {
@@ -1230,7 +1230,7 @@ async function save() {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  color: var(--brand, var(--accent));
+  color: var(--text-primary);
   background: color-mix(in srgb, var(--brand, var(--accent)) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--brand, var(--accent)) 28%, transparent);
 }
@@ -1259,15 +1259,15 @@ async function save() {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 5px;
   border-radius: var(--r-xs);
   color: var(--text-tertiary);
   background: var(--surface-recessed);
 }
 .tpl-desc {
-  font-size: 11px;
-  color: var(--text-tertiary);
+  font-size: 12px;
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1503,7 +1503,7 @@ async function save() {
   font-weight: 500;
 }
 .fetched-new {
-  font-size: 11px;
+  font-size: 12px;
   padding: 0 4px;
   border-radius: var(--r-xs);
   background: var(--warn-bg);
@@ -1555,7 +1555,7 @@ async function save() {
   gap: 8px;
 }
 .model-opt-tag {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--warn-text);
@@ -1563,7 +1563,7 @@ async function save() {
   line-height: 16px;
 }
 .model-opt-note {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 

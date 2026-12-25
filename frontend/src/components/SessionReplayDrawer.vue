@@ -404,7 +404,7 @@ function openInLogs() {
   gap: 3px;
 }
 .metric > span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .metric strong {
@@ -412,7 +412,7 @@ function openInLogs() {
   color: var(--text-primary);
 }
 .metric small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .tag-strip {
@@ -426,7 +426,7 @@ function openInLogs() {
   color: var(--text-tertiary);
 }
 .tag-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 2px 8px;
   border-radius: var(--r-xs);
   border: 1px solid var(--accent-border);
@@ -498,7 +498,7 @@ function openInLogs() {
   flex-wrap: wrap;
 }
 .step-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: var(--r-xs);
@@ -536,7 +536,7 @@ function openInLogs() {
   flex-wrap: wrap;
 }
 .token-mini {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .turn-tags {
@@ -545,7 +545,7 @@ function openInLogs() {
   flex-wrap: wrap;
 }
 .turn-tag {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   background: var(--surface-card);
@@ -565,7 +565,7 @@ function openInLogs() {
 .io-role {
   flex-shrink: 0;
   font-weight: 600;
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   background: var(--surface-recessed);
@@ -654,12 +654,12 @@ function openInLogs() {
   color: var(--text-primary);
 }
 .tool-id {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .tool-args {
   margin: 5px 0 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--text-secondary);
   white-space: pre-wrap;

@@ -86,9 +86,10 @@ function toggleSidebar() {
   nextTick(updateNavPill)
 }
 
-const currentGroup = computed(() =>
-  NAV_GROUPS.find((g) => g.items.some((m) => m.path === route.path))?.label ?? '',
-)
+const scrollY = ref(0)
+const onScroll = () => { scrollY.value = window.scrollY }
+window.addEventListener('scroll', onScroll, { passive: true })
+onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
 
 const HEALTH_EVERY_MS = 30_000
 let timer: ReturnType<typeof setInterval> | undefined
@@ -135,7 +136,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
     <div v-else key="shell" class="shell" :class="{ 'is-collapsed': compact, 'nav-open': mobileNavOpen }" @keydown.esc="mobileNavOpen = false">
       <a class="skip-link" href="#main">跳到主要内容</a>
 
-      <!-- 纯白/深墨可折叠左侧栏 -->
+      <!-- 侧边栏 -->
       <div v-if="mobileNavOpen" class="nav-scrim" aria-hidden="true" @click="mobileNavOpen = false" />
       <aside class="sidebar" aria-label="侧边导航" :inert="isMobile && !mobileNavOpen">
         <div class="brand-slot">
@@ -259,16 +260,14 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
         </div>
       </aside>
 
-      <!-- 右侧工作区：60px 全局顶栏 + 2400px 流式内容区 -->
+      <!-- 右侧工作区 -->
       <div class="workspace">
-        <header class="topbar">
+        <header class="topbar" :class="{ scrolled: scrollY > 4, 'title-gone': scrollY > 44 }">
           <button type="button" class="topbar-icon-btn mobile-menu-btn" aria-label="打开导航" :aria-expanded="mobileNavOpen" @click="mobileNavOpen = true">
             <PhList :size="20" />
           </button>
-          <div class="breadcrumb" aria-label="当前位置">
-            <span v-if="currentGroup" class="bc-group">{{ currentGroup }}</span>
-            <span v-if="currentGroup" class="bc-sep" aria-hidden="true">/</span>
-            <span :key="currentRoute.path" class="bc-current">{{ currentRoute.meta.title }}</span>
+          <div class="breadcrumb">
+            <span class="bc-current" aria-hidden="true">{{ currentRoute.meta.title }}</span>
           </div>
 
           <div class="topbar-right">
@@ -320,42 +319,44 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   transition: grid-template-columns var(--dur-base) var(--ease-standard);
 }
 
-/* ---------- 左侧纯白/深墨可折叠侧边栏 ---------- */
+/* ---------- 侧边栏：浮在画布上的半透明圆角面板 ---------- */
 
 .sidebar {
   position: sticky;
-  top: 0;
-  height: 100dvh;
-  padding: 14px 12px;
+  top: 8px;
+  height: calc(100dvh - 16px);
+  margin: 8px 0 8px 8px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  background: var(--surface-sidebar);
-  border-right: 1px solid var(--border-subtle);
+  background: var(--material-sidebar);
+  -webkit-backdrop-filter: var(--material-blur);
+  backdrop-filter: var(--material-blur);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
   overflow: hidden;
   z-index: 40;
 }
 
-/* 顶部品牌卡跨淡容器（展开/收起固定同高 54px，杜绝垂直跳动） */
+/* 顶部品牌卡跨淡容器（展开/收起固定同高，杜绝垂直跳动） */
 .brand-slot {
   position: relative;
-  height: 54px;
-  margin-bottom: 6px;
+  height: 44px;
+  margin-bottom: 4px;
   flex: none;
 }
 
 .brand-card {
   position: absolute;
   inset: 0;
-  min-width: 215px;
+  min-width: 214px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 10px 10px 12px;
+  padding: 4px 4px 4px 6px;
   box-sizing: border-box;
-  border-radius: var(--r-lg);
-  border: 1px solid var(--border-default);
-  background: var(--surface-card);
   opacity: 1;
   transform: scale(1);
   transform-origin: left center;
@@ -446,8 +447,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   height: 40px;
   padding: 0;
   border-radius: var(--r-md);
-  border: 1px solid var(--border-default);
-  background: var(--surface-card);
+  border: 0;
+  background: transparent;
   cursor: pointer;
   display: grid;
   place-items: center;
@@ -457,7 +458,6 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .brand-collapsed-btn:hover {
-  border-color: var(--border-strong);
   background: var(--surface-recessed);
 }
 
@@ -515,7 +515,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   right: 0;
   width: auto !important;
   border-radius: var(--r-md);
-  background: var(--surface-recessed);
+  background: var(--fill);
   pointer-events: none;
   z-index: 0;
   will-change: transform, height;
@@ -529,8 +529,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 
 .sidebar-group {
   position: relative;
-  height: 30px;
-  padding: 10px 10px 4px;
+  height: 28px;
+  padding: 8px 10px 2px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -539,8 +539,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .sidebar-group:not(.has-divider) {
-  height: 26px;
-  padding-top: 6px;
+  height: 24px;
+  padding-top: 4px;
 }
 
 .sidebar-group-text {
@@ -594,8 +594,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 34px;
-  padding: 0 13px;
+  height: 32px;
+  padding: 0 12px;
   box-sizing: border-box;
   border-radius: var(--r-md);
   color: var(--text-secondary);
@@ -643,7 +643,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .nav-item:not(.active):hover {
-  background: var(--surface-row-hover);
+  background: var(--fill);
   color: var(--text-primary);
 }
 
@@ -658,7 +658,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .nav-item.active .nav-ico {
-  color: var(--text-primary);
+  color: var(--accent);
 }
 
 .nav-badge {
@@ -716,8 +716,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 /* 侧栏底部区域 */
 .sidebar .foot {
   border-top: 1px solid var(--border-subtle);
-  padding-top: 10px;
-  margin-top: 8px;
+  padding-top: 6px;
+  margin-top: 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -729,8 +729,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
-  padding: 0 13px;
+  height: 32px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--r-md);
   background: transparent;
@@ -861,7 +861,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .theme-toggle__track.is-on {
-  background: var(--brand-accent);
+  background: var(--ok-solid);
 }
 
 .theme-toggle__thumb {
@@ -898,8 +898,8 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 34px;
-  padding: 0 13px;
+  height: 30px;
+  padding: 0 12px;
   font-size: 12px;
   font-weight: 400;
   line-height: 16px;
@@ -987,15 +987,23 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   position: sticky;
   top: 0;
   z-index: 30;
-  height: 60px;
-  padding: 0 28px;
-  background: var(--surface-sidebar);
-  border-bottom: 1px solid var(--border-subtle);
+  height: 56px;
+  padding: 0 24px;
+  border-bottom: 1px solid transparent;
+  transition: border-color 160ms var(--ease-standard);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   box-sizing: border-box;
+}
+
+/* 内容滚到顶栏下面时才出现材质和分隔线 */
+.topbar.scrolled {
+  background: var(--material-bar);
+  -webkit-backdrop-filter: var(--material-blur);
+  backdrop-filter: var(--material-blur);
+  border-bottom-color: var(--border-subtle);
 }
 
 .breadcrumb {
@@ -1006,17 +1014,6 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   white-space: nowrap;
 }
 
-.bc-group {
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--text-tertiary);
-}
-
-.bc-sep {
-  font-size: 13px;
-  color: var(--text-disabled);
-}
-
 .bc-current {
   display: inline-block;
   font-size: 14px;
@@ -1024,6 +1021,13 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 160ms var(--ease-standard);
+}
+
+/* 页面大标题滚出去之后，顶栏才显示页名 */
+.topbar.title-gone .bc-current {
+  opacity: 1;
 }
 
 .topbar-right {
@@ -1040,10 +1044,10 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   width: clamp(240px, 26vw, 340px);
   height: 36px;
   padding: 0 12px;
-  border-radius: var(--r-md);
-  background: var(--bg-canvas);
+  border-radius: 9999px;
+  background: var(--fill);
   border: 1px solid transparent;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 400;
@@ -1053,7 +1057,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 }
 
 .global-search:hover {
-  border-color: var(--border-default);
+  background: var(--fill-hover);
 }
 
 .search-ico {
@@ -1105,24 +1109,13 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   flex: none;
 }
 
-.alert-dot {
-  position: absolute;
-  top: 7px;
-  right: 8px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--err-dot);
-  box-shadow: 0 0 0 2px var(--surface-sidebar);
-}
-
 .content {
   width: 100%;
   max-width: 2400px;
   margin-inline: auto;
   min-width: 0;
   flex: 1;
-  padding: 20px 28px 32px;
+  padding: 4px 24px 32px;
   box-sizing: border-box;
 }
 
@@ -1140,10 +1133,10 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 
 .page-head h1 {
   margin: 0;
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  line-height: 32px;
+  line-height: 36px;
   color: var(--text-primary);
 }
 
@@ -1170,11 +1163,9 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 @keyframes actions-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 3px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -1205,15 +1196,12 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 @keyframes page-switch-in {
   from {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
-.bc-current,
 .page-title {
   animation: head-switch-in var(--dur-fast) var(--ease-enter);
 }
@@ -1221,11 +1209,9 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 @keyframes head-switch-in {
   from {
     opacity: 0;
-    transform: translate3d(6px, 0, 0);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
@@ -1248,7 +1234,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
     padding: 0 18px;
   }
   .content {
-    padding: 16px 18px 28px;
+    padding: 4px 18px 28px;
   }
   .global-search {
     width: 210px;
@@ -1265,10 +1251,11 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   }
   .sidebar {
     position: fixed;
-    left: 0;
-    width: 264px;
+    left: 8px;
+    margin: 0;
+    width: 272px;
     z-index: 60;
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - 16px));
     transition: transform var(--dur-base) var(--ease-standard);
   }
   .shell.nav-open .sidebar {
@@ -1292,8 +1279,6 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   .breadcrumb {
     flex: 1;
   }
-  .bc-group,
-  .bc-sep,
   .global-search .search-placeholder,
   .global-search kbd {
     display: none;
@@ -1307,8 +1292,12 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
     justify-content: center;
     background: transparent;
   }
+  .nav-item,
+  .foot-row {
+    height: 44px;
+  }
   .content {
-    padding: 16px 14px 28px;
+    padding: 4px 14px 28px;
   }
   .page-head {
     flex-direction: column;
@@ -1319,7 +1308,6 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
 
 @media (prefers-reduced-motion: reduce) {
   .page-stage,
-  .bc-current,
   .page-title,
   .login-shell,
   .shell {

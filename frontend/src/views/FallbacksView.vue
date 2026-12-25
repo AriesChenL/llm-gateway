@@ -372,7 +372,7 @@ function channelLabel(channelId: number | null): string {
   color: var(--text-primary);
 }
 .micro-pill {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);
@@ -424,7 +424,7 @@ function channelLabel(channelId: number | null): string {
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   background: var(--surface-recessed);
   color: var(--text-secondary);
@@ -439,7 +439,7 @@ function channelLabel(channelId: number | null): string {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 10px;
+  font-size: 12px;
   padding: 1px 5px;
   border-radius: var(--r-xs);
   background: var(--warn-bg);
@@ -460,11 +460,11 @@ function channelLabel(channelId: number | null): string {
   flex-wrap: wrap;
 }
 .lbl {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .trig-pill {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 7px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);

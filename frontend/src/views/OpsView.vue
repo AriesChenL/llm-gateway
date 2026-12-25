@@ -446,7 +446,7 @@ async function applyImport() {
 }
 .actor-cli {
   align-self: flex-start;
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
   color: var(--accent);

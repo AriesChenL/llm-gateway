@@ -3,7 +3,7 @@
 LLM API gateway: multi-protocol ingress & cross-protocol translation, unified model catalog, flexible tiered/time-window pricing, channel proxy, prompt-cache affinity routing, circuit breaker, optional Redis multi-instance coordination, and per-request trace.
 
 - `backend/`: Java 25, Spring Boot 4.2 (MVC + virtual threads + Actuator/Prometheus), Spring Data JPA (Hibernate 7) on Postgres, Flyway owns schema (`ddl-auto: none`, see `db/migration` for the latest version), optional Redis via `spring-data-redis` + Lettuce. No Lombok (breaks on JDK 25). No JdbcClient/JdbcTemplate: data access goes through Spring Data repositories (plus `EntityManager` native SQL in `AnalyticsRepository`).
-- `frontend/`: admin UI, Vue 3 + Vite 8 + TypeScript + Element Plus + ECharts + vue-router + Vitest, flat white card design (light/dark toggle + OS preference).
+- `frontend/`: admin UI, Vue 3 + Vite 8 + TypeScript + Element Plus + ECharts + vue-router + Vitest, styled after the Apple Human Interface Guidelines (light/dark, follows the OS by default).
 - Root production deploy: `compose.yaml` (Postgres + Redis + Backend + Nginx Frontend), `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf.template`, `.env.example`, `.github/workflows/ci.yml`.
 
 ## backend
@@ -37,16 +37,23 @@ Layout (`com.lynn.gateway`):
 - Production serving: `frontend/Dockerfile` builds `dist/` and serves it via `nginx:1.27-alpine` with `frontend/nginx.conf.template` (SPA fallback, `/assets/` immutable caching, `/v1/` and `/admin/` proxied to `BACKEND_UPSTREAM` with `proxy_buffering off` and `660s` read timeout for SSE, `/healthz` healthcheck, `/actuator/` kept internal).
 - Views (`src/router.ts`): `/stats`, `/logs`, `/sessions`, `/playground`, `/alerts`, `/ops`, `/channels`, `/models`, `/fallbacks`, `/matrix`, `/breaker`, `/keys`, `/tokens`, `/users`, `/guide`, `/setup` (first-run wizard), `/login`.
 - Styling & conventions:
-  - Flat white card design tokens live in `src/styles/theme.css`; `src/theme.ts` manages `html.dark` (user toggle + `prefers-color-scheme`). Fonts: Geist / Geist Mono + PingFang SC; icons: Phosphor (tree-shaken by custom plugin in `vite.config.ts`).
+  - Design tokens live in `src/styles/theme.css`; `src/theme.ts` manages `html.dark` (follows the OS until the user picks the other one). Fonts: the system font (SF on Apple devices), Geist elsewhere; icons: Phosphor (tree-shaken by custom plugin in `vite.config.ts`).
   - Layout rules (check at 1440, 1024 and 390 px, light and dark):
     - `.panel` has no padding so tables can span it; anything else inside needs `.panel-toolbar`, `.panel-body` or its own padding.
     - Table column `min-width`s should sum to at most 1142px so nothing scrolls at 1440. Put secondary numbers on a second line with `.num-col` instead of adding columns. The fixed action column needs the total button width + 37px.
     - Reuse the shared classes in `theme.css` (`.kpi-grid` / `.kpi-card`, `.form-hint`, `.warn-box`, `.info-strip`, `.toolbar-right`, `.mono-input`) instead of redefining them in scoped styles. Only use CSS variables that `theme.css` defines; an undefined one fails silently.
     - `.el-dialog` is already capped to the viewport with a scrolling body and fixed footer; don't add inner `max-height`s. Dialogs that show a secret once must disable closing by mask click and Esc.
     - Flex containers with `gap` that hold several `el-button`s must be listed in the `margin-left: 0` rule in `theme.css`.
+  - Look and behaviour follow the Apple HIG:
+    - Blue (`--accent` for text/outline/selection, `--primary-bg` for solid buttons) means interactive or selected; green/amber/red mean status only. At most one solid primary button per area, everything else uses `--fill`. Text contrast is at least 4.5:1.
+    - Translucent material is only for the sidebar and the top bar, never for content. Charts, tables and dialogs stay opaque.
+    - Never show a failed load as "no data": load with `useLoad` and render `TableSkeleton` -> `LoadError` -> `EmptyState` -> data; show `-` instead of 0 until `loaded`. `api()` toasts failed writes itself and leaves failed reads to the page.
+    - Form dialogs use `useUnsavedGuard` as `:before-close` and submit through `<el-form id @submit.prevent>` + `native-type="submit" form="id"`; full-page forms use `useLeaveGuard`. Validation errors go next to the field, not into a toast.
+    - Everything must work from the keyboard: clickable table rows need a `.row-link` button in the first text column; icon buttons, switches and selects without a label need `aria-label`.
+    - Wording: 新建 / 保存 / 删除, API Key, 会话, 缓存读. Buttons name the action, confirmations state the consequence, and descriptions never explain internals.
   - A new upstream vendor needs one entry in `constants/protocols.ts` and one in `constants/channelTemplates.ts`.
   - Page header actions use `<Teleport to="#page-actions" defer>`.
-  - Feedback goes through `notify.ts` (`toast.success/error/warning`, `confirmDanger()`); don't call `ElMessage` / `ElMessageBox` directly.
+  - Feedback goes through `notify.ts` (`toast.success/error/warning`, `confirmDanger()` for irreversible actions, `confirmAction()` for reversible ones); don't call `ElMessage` / `ElMessageBox` directly.
   - Every `el-dialog` / `el-drawer` should use `append-to-body`; each routed view must have a single root element (`mode="out-in"`).
   - Shared helpers: `utils/pricing.ts` (mirrors backend `PricingCalculator.java`), `utils/format.ts`, `utils/playgroundSse.ts`, `utils/markdown.ts`, `utils/guideSnippets.ts`, `lookups.ts`, `health.ts`.
   - Element Plus in browser automation: multi-select needs a click on `.el-select__wrapper` then type + Enter; switches need a click on `.el-switch`.

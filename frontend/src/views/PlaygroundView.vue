@@ -1034,7 +1034,7 @@ function goChannels() {
 .turn-pill {
   padding: 2px 6px;
   border-radius: 9999px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-primary);
   background: var(--surface-recessed);
@@ -1133,7 +1133,7 @@ function goChannels() {
 }
 .proxy-ico { color: var(--accent); }
 .opt-unavail {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--warn-text);
 }
 
@@ -1163,11 +1163,10 @@ function goChannels() {
   gap: 6px;
   height: 34px;
   padding: 0 12px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--border-default);
-  background: var(--surface-card);
+  border-radius: 9999px;
+  border: 0;
+  background: var(--fill);
   color: var(--text-secondary);
-  box-shadow: var(--shadow-control);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -1186,15 +1185,12 @@ function goChannels() {
   justify-content: center;
 }
 .tool-btn:hover:not(:disabled) {
-  border-color: var(--border-strong);
   color: var(--text-primary);
-  background: var(--surface-card-nested);
+  background: var(--fill-hover);
 }
 .tool-btn.active {
-  color: var(--primary-ink);
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
-  box-shadow: none;
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .tool-btn:disabled {
   opacity: 0.42;
@@ -1439,8 +1435,8 @@ function goChannels() {
   transition: border-color 140ms var(--ease-standard), box-shadow 140ms var(--ease-standard);
 }
 .composer-box:focus-within {
-  border-color: var(--border-strong);
-  box-shadow: var(--accent-ring);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .composer-input {
@@ -1487,9 +1483,9 @@ function goChannels() {
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
-  border: 1px solid var(--border-default);
-  background: var(--surface-card-nested);
+  border-radius: 9999px;
+  border: 0;
+  background: var(--fill);
   color: var(--text-secondary);
   font-family: inherit;
   font-size: 12px;
@@ -1497,13 +1493,12 @@ function goChannels() {
   cursor: pointer;
 }
 .sys-chip:hover {
-  border-color: var(--border-strong);
   color: var(--text-primary);
+  background: var(--fill-hover);
 }
 .sys-chip.active {
-  color: var(--primary-ink);
-  background: var(--primary-bg);
-  border-color: var(--primary-bg);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .param-summary {

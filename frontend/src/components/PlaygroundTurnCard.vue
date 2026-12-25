@@ -266,7 +266,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 
 .role-tag {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
   padding: 2px 6px;
@@ -277,8 +277,8 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
   background: var(--surface-recessed);
 }
 .role-tag.assistant {
-  color: var(--primary-ink);
-  background: var(--primary-bg);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .turn-idx,
@@ -426,7 +426,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 }
 .brain-ico { color: var(--text-secondary); }
 .thinking-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 6px;
   border-radius: 9999px;
@@ -518,7 +518,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 }
 .markdown :deep(.md-code-head) {
   padding: 5px 12px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
   color: var(--text-tertiary);

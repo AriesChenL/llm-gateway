@@ -642,7 +642,7 @@ function goTrace() {
 
 .micro-pill {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 9999px;
@@ -703,7 +703,7 @@ function goTrace() {
 }
 .model-opt-meta {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 
@@ -767,12 +767,12 @@ function goTrace() {
 }
 
 .proto-active-pill {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
   border-radius: 9999px;
-  color: var(--ok-text);
-  background: var(--ok-bg);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .endpoint-groove {
@@ -788,7 +788,7 @@ function goTrace() {
 
 .method-tag {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 6px;
   border-radius: var(--r-xs);

@@ -236,7 +236,7 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
 }
 .count {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 2px 7px;
   border-radius: var(--r-sm);

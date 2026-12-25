@@ -385,7 +385,7 @@ async function remove(row: AdminTokenView) {
   color: var(--text-primary);
 }
 .tok-prefix {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .scope-chips {
@@ -394,7 +394,7 @@ async function remove(row: AdminTokenView) {
   flex-wrap: wrap;
 }
 .scope-chip {
-  font-size: 11px;
+  font-size: 12px;
   padding: 1px 7px;
   border-radius: var(--r-xs);
   border: 1px solid var(--border-subtle);

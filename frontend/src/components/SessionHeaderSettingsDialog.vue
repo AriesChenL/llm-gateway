@@ -110,7 +110,7 @@ async function save() {
             <el-option value="X-Thread-Id" label="X-Thread-Id" />
             <el-option value="X-Run-Id" label="X-Run-Id" />
           </el-select>
-          <div class="form-hint">按顺序优先取首个非空请求头作为 Session ID（最多 10 个，大小写不敏感）</div>
+          <div class="form-hint">按顺序取第一个有值的请求头，最多 10 个</div>
         </el-form-item>
 
         <el-form-item label="扩展标签前缀">
@@ -121,7 +121,7 @@ async function save() {
             placeholder="例如 X-Tag-（留空则关闭前缀自动采集）"
           />
           <div class="form-hint">
-            自动采集以此开头的全部自定义头并去掉前缀存入标签，例如 <code class="mono">{{ form.tagPrefix || 'X-Tag-' }}Agent: planner</code> → <code class="mono">agent=planner</code>
+            以它开头的请求头会存成标签，例如 <code class="mono">{{ form.tagPrefix || 'X-Tag-' }}Agent: planner</code> → <code class="mono">agent=planner</code>
           </div>
         </el-form-item>
 
@@ -142,10 +142,10 @@ async function save() {
             <el-option value="X-Task-Id" label="X-Task-Id" />
             <el-option value="X-Env" label="X-Env" />
           </el-select>
-          <div class="form-hint">除了前缀自动采集外，也可按精确 Header 名单独白名单采集（最多 20 个）</div>
+          <div class="form-hint">另外记录的请求头，最多 20 个</div>
         </el-form-item>
 
-        <el-form-item label="Session 亲和路由">
+        <el-form-item label="固定渠道">
           <div class="affinity-row">
             <el-switch v-model="form.sessionAffinityEnabled" aria-label="同一会话走同一渠道" />
             <span class="affinity-text">
@@ -157,7 +157,7 @@ async function save() {
 
       <div class="snippet-block">
         <div class="snippet-head">
-          <span class="snippet-title">接入示例（按上方配置实时生成）</span>
+          <span class="snippet-title">接入示例</span>
           <div class="snippet-ops">
             <SegmentedControl
               :model-value="snippetKind"

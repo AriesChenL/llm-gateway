@@ -66,7 +66,7 @@ export const PROTOCOL_LIST: readonly ProtocolMeta[] = [
       useCase: '通用 SDK、Cursor / Cherry Studio 等主流客户端',
     },
     badgeTone: {
-      color: '#0c8a68',
+      color: '#0B7461',
       bg: 'rgba(16, 163, 127, 0.1)',
       border: 'rgba(16, 163, 127, 0.28)',
       darkColor: '#34d399',
@@ -114,7 +114,7 @@ export const PROTOCOL_LIST: readonly ProtocolMeta[] = [
       useCase: 'Claude Code、Anthropic 官方 SDK 与原生缓存透传',
     },
     badgeTone: {
-      color: '#b8522e',
+      color: '#A8441F',
       bg: 'rgba(217, 119, 87, 0.11)',
       border: 'rgba(217, 119, 87, 0.3)',
       darkColor: '#f59e7a',

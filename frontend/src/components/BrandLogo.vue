@@ -61,8 +61,8 @@ const computedRadius = computed(() => props.radius ?? DEFAULT_RADIUS[props.size]
   display: inline-grid;
   place-items: center;
   flex: none;
-  background: var(--primary-bg);
-  color: var(--primary-ink);
+  background: var(--brand-bg);
+  color: var(--brand-ink);
 }
 
 .brand-logo__svg {

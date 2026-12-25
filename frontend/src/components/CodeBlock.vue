@@ -293,7 +293,7 @@ async function onCopy() {
 
 .lang-tag {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 14px;
   letter-spacing: 0.02em;
@@ -314,7 +314,7 @@ async function onCopy() {
 
 .plain-tag {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   padding: 1px 6px;
   border-radius: var(--r-xs);
@@ -330,11 +330,10 @@ async function onCopy() {
   gap: 5px;
   height: 26px;
   padding: 0 10px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--border-default);
-  background: var(--surface-card);
+  border-radius: 9999px;
+  border: 0;
+  background: var(--fill);
   color: var(--text-secondary);
-  box-shadow: var(--shadow-control);
   font-family: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -343,16 +342,13 @@ async function onCopy() {
 }
 
 .copy-btn:hover {
-  border-color: var(--border-strong);
   color: var(--text-primary);
-  background: var(--surface-card-nested);
+  background: var(--fill-hover);
 }
 
 .copy-btn.copied {
   color: var(--ok-text);
   background: var(--ok-bg);
-  border-color: var(--ok-border);
-  box-shadow: none;
 }
 
 .code-pre {
