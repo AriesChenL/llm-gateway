@@ -11,10 +11,10 @@ import {
   PhSignOut,
   PhSun,
 } from '@phosphor-icons/vue'
-import { adminToken } from './api'
+import { ADMIN_SCOPE_LABEL, adminToken } from './api'
 import { APP_NAME, APP_SUBTITLE } from './constants/brand'
 import { NAV_GROUPS } from './constants/navigation'
-import { gateway, refreshHealth } from './health'
+import { gateway, identity, loadIdentity, refreshHealth } from './health'
 import { isDark, toggleTheme } from './theme'
 import { useSlidingIndicator } from './composables/useSlidingIndicator'
 import BrandLogo from './components/BrandLogo.vue'
@@ -93,6 +93,7 @@ watch(() => route.path, (path) => {
     refreshHealth().catch(() => {})
   }
   tick()
+  loadIdentity().catch(() => {})
   timer = setInterval(tick, HEALTH_EVERY_MS)
 }, { immediate: true })
 
@@ -105,8 +106,15 @@ onBeforeUnmount(stopHealth)
 function logout() {
   stopHealth()
   adminToken.clear()
-  router.push('/login')
+  // 整页跳转，清掉内存里上一个人的对话和数据
+  location.assign('/login')
 }
+
+const identityText = computed(() => {
+  const me = identity.value
+  if (!me) return ''
+  return me.master ? '超级管理员' : `${me.name} · ${me.scopes.map((s) => ADMIN_SCOPE_LABEL[s] ?? s).join('、')}`
+})
 
 const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) + '%')
 </script>
@@ -198,7 +206,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
               class="foot-row theme-row"
               role="switch"
               :aria-checked="isDark"
-              :aria-label="isDark ? '关闭深色模式' : '开启深色模式'"
+              aria-label="深色模式"
               @click="toggleTheme"
             >
               <span class="foot-ico-wrap" aria-hidden="true">
@@ -223,7 +231,7 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
           >
             <div class="sidebar-status-row" :title="compact ? undefined : '近 24 小时请求成功率'">
               <span class="status-dot-wrap" aria-hidden="true">
-                <span class="status-dot" :class="{ warn: gateway.successRate != null && gateway.successRate < 0.95 }" />
+                <span class="status-dot" :class="{ unknown: gateway.successRate == null, warn: gateway.successRate != null && gateway.successRate < 0.95 }" />
               </span>
               <span class="status-label">24h 成功率</span>
               <span class="status-val num">{{ rate(gateway.successRate) }}</span>
@@ -231,12 +239,13 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
           </el-tooltip>
 
           <!-- 第 3 行：退出登录 -->
-          <el-tooltip :disabled="!compact" content="退出登录" placement="right" :show-after="120">
+          <el-tooltip :disabled="!compact" :content="identityText ? `退出登录（${identityText}）` : '退出登录'" placement="right" :show-after="120">
             <button type="button" class="foot-row logout-row" @click="logout">
               <span class="foot-ico-wrap" aria-hidden="true">
                 <PhSignOut :size="16" class="foot-ico" />
               </span>
               <span class="foot-label">退出登录</span>
+              <span v-if="identityText" class="status-val identity" :title="identityText">{{ identityText }}</span>
             </button>
           </el-tooltip>
         </div>
@@ -809,6 +818,13 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   color: var(--err-text);
 }
 
+.identity {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 深色模式平滑滑动开关（带按压微拉伸与轻阻尼回弹） */
 .theme-toggle__track {
   position: relative;
@@ -904,6 +920,10 @@ const rate = (v: number | null) => (v == null ? '暂无' : (v * 100).toFixed(2) 
   flex: none;
   border-radius: 50%;
   background: var(--ok-dot);
+}
+
+.status-dot.unknown {
+  background: var(--neutral-dot);
 }
 
 .status-dot.warn {

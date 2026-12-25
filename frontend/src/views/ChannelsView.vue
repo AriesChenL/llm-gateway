@@ -14,6 +14,8 @@ import { refreshHealth } from '../health'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
@@ -31,7 +33,6 @@ const router = useRouter()
 const { ensure, refresh: refreshLookups } = useLookups()
 const rows = ref<Channel[]>([])
 const health = ref<Record<number, Health>>({})
-const loading = ref(true)
 const search = ref('')
 
 const filtered = computed(() => {
@@ -49,19 +50,14 @@ const { page, pageSize, total, pagedRows, resetPage, pageSizes } = useClientPagi
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('channels')
 watch(search, resetPage)
 
-async function load() {
-  loading.value = true
-  try {
-    const [channels, statuses] = await Promise.all([
-      api<Channel[]>('GET', '/channels'),
-      api<Health[]>('GET', '/channels/health'),
-    ])
-    rows.value = channels
-    health.value = Object.fromEntries(statuses.map((h) => [h.channelId, h]))
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, load } = useLoad(async () => {
+  const [channels, statuses] = await Promise.all([
+    api<Channel[]>('GET', '/channels'),
+    api<Health[]>('GET', '/channels/health'),
+  ])
+  rows.value = channels
+  health.value = Object.fromEntries(statuses.map((h) => [h.channelId, h]))
+}, () => rows.value.length > 0)
 
 onMounted(async () => {
   await Promise.all([load(), ensure()])
@@ -104,8 +100,8 @@ async function toggle(c: Channel, enabled: boolean) {
 }
 
 async function remove(c: Channel) {
-  await confirmDanger(`确认删除渠道「${c.name}」？`,
-    '删除后该渠道将立即从路由池中移除，不再承接任何模型流量；历史 Trace 与统计账单仍会保留。此操作不可撤销。')
+  await confirmDanger(`删除渠道「${c.name}」？`,
+    '删除后该渠道将立即从路由池中移除，不再承接任何模型流量；历史 Trace 与统计账单仍会保留。', '删除')
   await api('DELETE', `/channels/${c.id}`)
   toast.success(`渠道「${c.name}」已删除`)
   await Promise.all([load(), refreshLookups(), refreshHealth()])
@@ -198,6 +194,7 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="8" :rows="4" />
+    <LoadError v-else-if="loadError" what="渠道" :message="loadError" :loading="loading" @retry="load" />
     <EmptyState v-else-if="!rows.length" title="还没有渠道" description="渠道是一个上游账号。添加后，在「模型」里登记的对外模型就能路由到它。">
       <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新增渠道</el-button>
     </EmptyState>

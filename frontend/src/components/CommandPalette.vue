@@ -48,7 +48,7 @@ const base: Command[] = [
   { id: 'new-model', label: '新增模型', group: '新建', icon: PhPlus, keywords: 'new price model alias 新建 价格 模型 别名', run: go('/models', { action: 'new' }) },
   { id: 'errors', label: '近 24 小时失败请求（非 200）', group: '常用查询', icon: PhFunnel, keywords: 'error 失败 报错', run: go('/logs', { status: 'error' }) },
   { id: 'limited', label: '被限流的请求', group: '常用查询', icon: PhFunnel, keywords: '429 限流 rate', run: go('/logs', { status: '429', range: '7d' }) },
-  { id: 'broken', label: '查看当前熔断中的渠道', group: '常用查询', icon: PhShieldWarning, keywords: 'breaker 熔断 渠道', run: go('/channels') },
+  { id: 'broken', label: '查看当前熔断中的渠道', group: '常用查询', icon: PhShieldWarning, keywords: 'breaker 熔断 渠道', run: go('/channels', { state: 'broken' }) },
   { id: 'theme-light', label: '切换浅色模式', group: '外观', icon: PhSun, keywords: 'theme light 浅色 亮色 主题 外观', run: () => setTheme('light') },
   { id: 'theme-dark', label: '切换深色模式', group: '外观', icon: PhMoon, keywords: 'theme dark 深色 暗黑 主题 外观', run: () => setTheme('dark') },
   { id: 'theme-system', label: '跟随系统外观', group: '外观', icon: PhDesktop, keywords: 'theme system auto 系统 自动 主题 外观', run: () => setTheme('system') },
@@ -73,8 +73,13 @@ const commands = computed<Command[]>(() => {
 watch(query, () => { active.value = 0 })
 // 用方向键选到可见区以外时跟着滚
 watch(active, () => nextTick(() => list.value?.querySelector('.item.active')?.scrollIntoView?.({ block: 'nearest' })))
+let opener: Element | null = null
 watch(open, async (v) => {
-  if (!v) return
+  if (!v) {
+    if (opener instanceof HTMLElement) opener.focus()
+    return
+  }
+  opener = document.activeElement
   query.value = ''
   active.value = 0
   await nextTick()
@@ -88,17 +93,22 @@ function run(c: Command | undefined) {
 }
 
 function onInputKey(e: KeyboardEvent) {
+  // 中文输入法选字时的回车不是执行命令
+  if (e.isComposing || e.keyCode === 229) return
   const n = commands.value.length
   if (e.key === 'ArrowDown') { e.preventDefault(); active.value = (active.value + 1) % Math.max(n, 1) }
   if (e.key === 'ArrowUp') { e.preventDefault(); active.value = (active.value - 1 + n) % Math.max(n, 1) }
   if (e.key === 'Enter') { e.preventDefault(); run(commands.value[active.value]) }
-  if (e.key === 'Escape') open.value = false
 }
 
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform)
+/** 有弹窗或抽屉开着时不打开面板，免得把没保存的内容盖住 */
+const hasModal = () => [...document.querySelectorAll<HTMLElement>('.el-overlay')].some((el) => el.offsetParent !== null || getComputedStyle(el).display !== 'none')
+
 function onGlobalKey(e: KeyboardEvent) {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+  if ((IS_MAC ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    open.value = !open.value
+    if (open.value || !hasModal()) open.value = !open.value
   }
 }
 onMounted(() => window.addEventListener('keydown', onGlobalKey))
@@ -111,22 +121,23 @@ const groupStart = (i: number) => i === 0 || commands.value[i - 1].group !== com
   <Teleport to="body">
     <transition name="palette">
       <div v-if="open" class="palette-overlay" @mousedown.self="open = false">
-        <div class="palette" role="dialog" aria-label="命令面板">
+        <div class="palette" role="dialog" aria-modal="true" aria-label="命令面板" @keydown.esc="open = false" @keydown.tab.prevent>
           <div class="search">
             <PhMagnifyingGlass :size="18" />
             <input ref="input" v-model="query" placeholder="搜索页面、操作，或粘贴 Trace ID" aria-label="命令"
+              role="combobox" aria-expanded="true" aria-controls="palette-list" :aria-activedescendant="commands[active] && `cmd-${commands[active].id}`"
               @keydown="onInputKey" />
             <kbd>Esc</kbd>
           </div>
-          <ul ref="list" class="list" role="listbox">
+          <ul id="palette-list" ref="list" class="list" role="listbox">
             <template v-for="(c, i) in commands" :key="c.id">
               <li v-if="groupStart(i)" class="group">{{ c.group }}</li>
-              <li role="option" :aria-selected="i === active" class="item" :class="{ active: i === active }"
+              <li :id="`cmd-${c.id}`" role="option" :aria-selected="i === active" class="item" :class="{ active: i === active }"
                 @mouseenter="active = i" @click="run(c)">
                 <component :is="c.icon" :size="18" />
                 <span>{{ c.label }}</span>
                 <span v-if="c.id === 'broken' && gateway.brokenChannels" class="count num">{{ gateway.brokenChannels }} 个</span>
-                <span v-if="i === active" class="go">跳转<kbd>↵</kbd></span>
+                <span v-if="i === active" class="go"><kbd>↵</kbd></span>
                 <span v-else-if="isActiveTheme(c.id)" class="hint">当前</span>
                 <span v-else-if="c.hint" class="hint mono">{{ c.hint }}</span>
               </li>

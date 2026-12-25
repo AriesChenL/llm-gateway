@@ -54,7 +54,9 @@ export function setTheme(mode: ThemePreference) {
 }
 
 export function toggleTheme() {
-  setTheme(isDark.value ? 'light' : 'dark')
+  const next = isDark.value ? 'light' : 'dark'
+  // 切到和系统一致时恢复跟随系统，之后系统日夜切换仍会生效
+  setTheme((next === 'dark') === media.matches ? 'system' : next)
 }
 
 apply(false)

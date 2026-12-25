@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { PhArrowSquareOut, PhBrain, PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight, PhCode, PhWrench } from '@phosphor-icons/vue'
+import { PhArrowLeft, PhArrowSquareOut, PhBrain, PhCopy, PhLink, PhFunnel, PhCaretUp, PhCaretDown, PhX, PhLightning, PhArrowsLeftRight, PhCode, PhWrench } from '@phosphor-icons/vue'
 import { copyText, fmtInt, fmtMs, fmtTime } from '../api'
 import { useLookups } from '../lookups'
 import { fallbackReasonLabel } from '../utils/fallback'
-import { parseResponsePreview } from '../utils/session'
+import { finishNotice, parseResponsePreview } from '../utils/session'
 import StatusBadge from './StatusBadge.vue'
 import Money from './Money.vue'
 import CodeBlock from './CodeBlock.vue'
@@ -26,7 +26,8 @@ export interface Log {
 /** 「加为筛选」能用的字段，和 Trace 页的筛选条件一一对应。 */
 export type FilterField = 'userId' | 'apiKeyId' | 'channelId' | 'model' | 'status' | 'prefixHash' | 'clientApp' | 'sessionId'
 
-const props = defineProps<{ log: Log | null; hasPrev: boolean; hasNext: boolean }>()
+/** back：从会话回溯里打开时，左上角显示「返回会话」 */
+const props = defineProps<{ log: Log | null; hasPrev: boolean; hasNext: boolean; back?: boolean }>()
 const emit = defineEmits<{ close: []; prev: []; next: []; filter: [field: FilterField, value: string] }>()
 const router = useRouter()
 const { lookups, userName, channelName, keyLabel } = useLookups()
@@ -101,9 +102,10 @@ function openSessionReplay() {
 </script>
 
 <template>
-  <el-drawer append-to-body :model-value="log != null" size="640px" :with-header="false" @close="emit('close')">
+  <el-drawer append-to-body :model-value="log != null" :size="back ? 'min(880px, 95vw)' : '640px'" title="Trace 详情" :with-header="false" @close="emit('close')">
     <div v-if="log" class="trace">
       <header class="top">
+        <el-button v-if="back" size="small" @click="emit('close')"><PhArrowLeft :size="14" />返回会话</el-button>
         <StatusBadge :kind="log.statusCode == null ? 'err' : statusKind(log.statusCode)" size="md"
           :label="log.statusCode ?? (log.error ? '中断' : '-')" />
         <div class="title">
@@ -116,9 +118,9 @@ function openSessionReplay() {
           <p class="num">{{ fmtTime(log.createdAt) }} · 共 {{ log.attempts.length }} 次路由记录</p>
         </div>
         <div class="pager">
-          <el-tooltip content="上一条（↑ 或 k）"><el-button circle size="small" :disabled="!hasPrev" @click="emit('prev')"><PhCaretUp :size="14" /></el-button></el-tooltip>
-          <el-tooltip content="下一条（↓ 或 j）"><el-button circle size="small" :disabled="!hasNext" @click="emit('next')"><PhCaretDown :size="14" /></el-button></el-tooltip>
-          <el-button circle size="small" text aria-label="关闭" @click="emit('close')"><PhX :size="16" /></el-button>
+          <el-tooltip content="上一条（↑ 或 k）"><el-button circle size="small" :disabled="!hasPrev" aria-label="上一条" @click="emit('prev')"><PhCaretUp :size="14" /></el-button></el-tooltip>
+          <el-tooltip content="下一条（↓ 或 j）"><el-button circle size="small" :disabled="!hasNext" aria-label="下一条" @click="emit('next')"><PhCaretDown :size="14" /></el-button></el-tooltip>
+          <el-button v-if="!back" circle size="small" text aria-label="关闭" @click="emit('close')"><PhX :size="16" /></el-button>
         </div>
       </header>
 
@@ -163,7 +165,7 @@ function openSessionReplay() {
             <dt>Session ID</dt>
             <dd class="mono session-val">{{ log.sessionId }}</dd>
             <div class="pin-row">
-              <button type="button" class="pin" @click="openSessionReplay"><PhArrowSquareOut :size="12" />回溯完整会话</button>
+              <button v-if="!back" type="button" class="pin" @click="openSessionReplay"><PhArrowSquareOut :size="12" />回溯完整会话</button>
               <button type="button" class="pin" @click="emit('filter', 'sessionId', log.sessionId)"><PhFunnel :size="12" />加为筛选</button>
             </div>
           </div>
@@ -280,6 +282,7 @@ function openSessionReplay() {
             </button>
             <SmoothCollapse :open="responseOpen">
               <div class="resp-preview-body">
+                <StatusBadge v-if="finishNotice(parsedResponse.stopReason)" kind="warn" :label="finishNotice(parsedResponse.stopReason)!.text" />
                 <div v-if="parsedResponse.reasoning" class="resp-block">
                   <div class="resp-block-lbl"><PhBrain :size="12" />思考过程</div>
                   <pre class="resp-pre">{{ parsedResponse.reasoning }}</pre>

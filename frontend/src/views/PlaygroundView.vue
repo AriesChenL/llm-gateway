@@ -1,65 +1,10 @@
-<script setup lang="ts">
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import {
-  PhChatCircleText,
-  PhFlask,
-  PhGlobe,
-  PhPaperPlaneTilt,
-  PhPlus,
-  PhSidebarSimple,
-  PhSlidersHorizontal,
-  PhStopCircle,
-  PhTrash,
-} from '@phosphor-icons/vue'
-import {
-  api,
-  fmtInt,
-  playgroundChat,
-  playgroundChatStream,
-  type Channel,
-  type Model,
-  type PlaygroundChatRequest,
-  type PlaygroundChatResult,
-  type PlaygroundChunkEvent,
-  type PlaygroundErrorPayload,
-  type PlaygroundIngressProtocol,
-  type PlaygroundMessage,
-  type PlaygroundSseEvent,
-} from '../api'
-import {
-  INGRESS_PROTOCOL_OPTIONS,
-  getIngressProtocolLabel,
-  getProtocolShortLabel,
-} from '../constants/protocols'
-import {
-  LONG_CACHE_SYSTEM_TEMPLATE,
-  QUICK_PROMPTS,
-  type QuickPromptPreset,
-} from '../constants/playgroundPresets'
-import { calcCacheHitRate, fmtPercent } from '../utils/format'
-import { toast } from '../notify'
-import {
-  SSE_COMPACT_TRIGGER,
-  compactSseEventsInPlace,
-  type PlaygroundTurn,
-} from '../utils/playgroundSse'
-import Money from '../components/Money.vue'
-import PlaygroundInspector from '../components/PlaygroundInspector.vue'
-import PlaygroundTurnCard from '../components/PlaygroundTurnCard.vue'
-import SmoothCollapse from '../components/SmoothCollapse.vue'
+<script lang="ts">
+import { ref, shallowRef } from 'vue'
+import type { PlaygroundIngressProtocol } from '../api'
+import type { PlaygroundTurn } from '../utils/playgroundSse'
 
-const router = useRouter()
-
-// ---------- 目录与渠道数据 ----------
-const models = ref<Model[]>([])
-const channels = ref<Channel[]>([])
-const loadingCatalog = ref(true)
-
-// ---------- 调试参数 ----------
+/** 对话和参数放在模块级：去看一眼 Trace 或渠道再回来，对话还在，正在生成的也不会断。 */
 const AUTO_CHANNEL = 'auto' as const
-const STREAM_FLUSH_MS = 50
-const SCROLL_NEAR_BOTTOM_PX = 80
 
 const selectedModel = ref('')
 const ingressProtocol = ref<PlaygroundIngressProtocol>('openai')
@@ -75,9 +20,70 @@ const advancedOpen = ref(false)
 const turns = shallowRef<PlaygroundTurn[]>([])
 const focusedTurnId = ref<string | null>(null)
 const inputText = ref('')
+/** 正在修改第几轮（下标）；发送时才替换这一轮和它后面的对话 */
+const editingIndex = ref<number | null>(null)
 const streaming = ref(false)
 let abortController: AbortController | null = null
 let activeStreamFlushAndCancel: ((flushPending: boolean) => void) | null = null
+</script>
+
+<script setup lang="ts">
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, shallowReactive, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  PhChatCircleText,
+  PhFlask,
+  PhGlobe,
+  PhPaperPlaneTilt,
+  PhPlus,
+  PhSidebarSimple,
+  PhSlidersHorizontal,
+  PhStopCircle,
+} from '@phosphor-icons/vue'
+import {
+  api,
+  fmtInt,
+  playgroundChat,
+  playgroundChatStream,
+  type Channel,
+  type Model,
+  type PlaygroundChatRequest,
+  type PlaygroundChatResult,
+  type PlaygroundChunkEvent,
+  type PlaygroundErrorPayload,
+  type PlaygroundMessage,
+  type PlaygroundSseEvent,
+} from '../api'
+import {
+  INGRESS_PROTOCOL_OPTIONS,
+  getIngressProtocolLabel,
+  getProtocolShortLabel,
+} from '../constants/protocols'
+import {
+  LONG_CACHE_SYSTEM_TEMPLATE,
+  QUICK_PROMPTS,
+  type QuickPromptPreset,
+} from '../constants/playgroundPresets'
+import { calcCacheHitRate, fmtPercent } from '../utils/format'
+import { confirmDanger, toast } from '../notify'
+import {
+  SSE_COMPACT_TRIGGER,
+  compactSseEventsInPlace,
+} from '../utils/playgroundSse'
+import Money from '../components/Money.vue'
+import PlaygroundInspector from '../components/PlaygroundInspector.vue'
+import PlaygroundTurnCard from '../components/PlaygroundTurnCard.vue'
+import SmoothCollapse from '../components/SmoothCollapse.vue'
+
+const router = useRouter()
+
+// ---------- 目录与渠道数据 ----------
+const models = ref<Model[]>([])
+const channels = ref<Channel[]>([])
+const loadingCatalog = ref(true)
+
+const STREAM_FLUSH_MS = 50
+const SCROLL_NEAR_BOTTOM_PX = 80
 
 // ---------- 布局响应式 ----------
 const isWide = ref(typeof window !== 'undefined' ? window.innerWidth >= 1280 : true)
@@ -146,9 +152,13 @@ const sessionSummary = computed(() => {
   let cacheRead = 0
   let totalOutput = 0
   let totalCost = 0
+  let uncounted = 0
   for (const t of turns.value) {
     const u = t.usage
-    if (!u) continue
+    if (!u) {
+      if (t.status !== 'streaming') uncounted++
+      continue
+    }
     totalInput += u.totalInputTokens
     cacheRead += u.cacheReadTokens
     totalOutput += u.outputTokens
@@ -162,6 +172,7 @@ const sessionSummary = computed(() => {
     hitRateText: fmtPercent(hitRate, 1, '0.0%'),
     totalOutput,
     totalCost,
+    uncounted,
   }
 })
 
@@ -203,7 +214,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  abortGeneration(false)
   if (scrollRaf !== null) {
     cancelAnimationFrame(scrollRaf)
     scrollRaf = null
@@ -290,9 +300,13 @@ function stepTurn(delta: number) {
   }
 }
 
-function startNewSession() {
+async function startNewSession() {
+  if (turns.value.length) {
+    await confirmDanger('新建会话？', `当前的 ${turns.value.length} 轮对话会被清空，请求记录仍可以在 Trace 里查到。`, '清空并新建')
+  }
   if (streaming.value) abortGeneration(false)
   turns.value = []
+  cancelEdit()
   focusedTurnId.value = null
   drawerOpen.value = false
   nextTick(() => inputRef.value?.focus())
@@ -313,23 +327,30 @@ function abortGeneration(showNotice = true) {
 }
 
 function editAndResend(turnIdx: number) {
-  if (streaming.value) abortGeneration(false)
   const target = turns.value[turnIdx]
   if (!target) return
+  editingIndex.value = turnIdx
   inputText.value = target.userContent
-  turns.value = turns.value.slice(0, turnIdx)
-  focusedTurnId.value = turns.value.length ? turns.value[turns.value.length - 1].id : null
   nextTick(() => {
     autoResizeTextarea()
     inputRef.value?.focus()
   })
 }
 
-function regenerateTurn(turnIdx: number) {
+function cancelEdit() {
+  if (editingIndex.value == null) return
+  editingIndex.value = null
+  inputText.value = ''
+}
+
+async function regenerateTurn(turnIdx: number) {
   if (streaming.value) return
   const target = turns.value[turnIdx]
   if (!target) return
+  const later = turns.value.length - turnIdx - 1
+  if (later) await confirmDanger(`重新生成第 ${turnIdx + 1} 轮？`, `后面的 ${later} 轮对话会一起删除。`, '重新生成')
   const prompt = target.userContent
+  editingIndex.value = null
   turns.value = turns.value.slice(0, turnIdx)
   sendPrompt(prompt)
 }
@@ -361,6 +382,10 @@ function onSubmit() {
   if (!selectedModel.value) {
     toast.warning('请先选择一个模型')
     return
+  }
+  if (editingIndex.value != null) {
+    turns.value = turns.value.slice(0, editingIndex.value)
+    editingIndex.value = null
   }
   inputText.value = ''
   nextTick(autoResizeTextarea)
@@ -613,13 +638,13 @@ async function sendPrompt(promptText: string) {
       if (turn.status === 'streaming') turn.status = 'aborted'
     } else {
       turn.status = 'error'
-      const msg = e instanceof Error ? e.message : String(e)
+      const raw = e instanceof Error ? e.message : String(e)
       turn.error = markRaw({
         error: true as const,
         status: 0,
         errorType: 'network_error',
-        message: msg,
-        rawError: msg,
+        message: '连不上网关，请检查网络后重试',
+        rawError: raw,
         traceId: turn.traceId,
         traceStored: turn.traceStored,
         request: turn.request,
@@ -662,7 +687,7 @@ function goChannels() {
         本轮观测
         <span v-if="focusedTurn" class="turn-pill num">#{{ focusedTurn.index }}</span>
       </el-button>
-      <el-button type="primary" @click="startNewSession">
+      <el-button @click="startNewSession">
         <PhPlus :size="15" />新建会话
       </el-button>
     </Teleport>
@@ -679,6 +704,7 @@ function goChannels() {
               filterable
               :loading="loadingCatalog"
               placeholder="选择调试模型"
+              aria-label="模型"
             >
               <el-option v-for="m in models" :key="m.name" :label="m.name" :value="m.name">
                 <div class="opt-row">
@@ -688,7 +714,7 @@ function goChannels() {
               </el-option>
             </el-select>
 
-            <el-select v-model="ingressProtocol" class="proto-select" placeholder="入口协议">
+            <el-select v-model="ingressProtocol" class="proto-select" placeholder="入口协议" aria-label="入口协议">
               <el-option v-for="p in INGRESS_PROTOCOL_OPTIONS" :key="p.value" :label="p.label" :value="p.value">
                 <div class="opt-row">
                   <span class="opt-main">{{ p.label }}</span>
@@ -697,7 +723,7 @@ function goChannels() {
               </el-option>
             </el-select>
 
-            <el-select v-model="selectedChannelId" class="channel-select" placeholder="路由渠道">
+            <el-select v-model="selectedChannelId" class="channel-select" placeholder="路由渠道" aria-label="路由渠道">
               <el-option :value="AUTO_CHANNEL" label="自动路由">
                 <div class="opt-row">
                   <span class="opt-main">自动路由</span>
@@ -738,17 +764,6 @@ function goChannels() {
                 <span>高级参数</span>
                 <i v-if="hasAdvancedChanges" class="adv-dot" aria-label="已修改高级参数" />
               </button>
-              <el-tooltip content="清空当前对话记录">
-                <button
-                  type="button"
-                  class="tool-btn icon-only"
-                  :disabled="!turns.length && !streaming"
-                  aria-label="清空对话"
-                  @click="startNewSession"
-                >
-                  <PhTrash :size="14" />
-                </button>
-              </el-tooltip>
             </div>
           </div>
 
@@ -827,7 +842,7 @@ function goChannels() {
                   </div>
                   <el-tooltip
                     :disabled="ingressProtocol === 'anthropic'"
-                    content="OpenAI Chat / Responses 与 DeepSeek / Gemini 由上游自动执行前缀缓存，无需手动注入 cache_control 断点；切换至 Anthropic Messages 协议后可控制断点注入"
+                    content="只有 Anthropic 协议需要手动断点，其他协议由上游自动缓存"
                     placement="top"
                   >
                     <div class="cache-switch-row" :class="{ disabled: ingressProtocol !== 'anthropic' }">
@@ -860,7 +875,7 @@ function goChannels() {
             <span class="dot-sep">·</span>
             <span class="num">总输出 <b>{{ fmtInt(sessionSummary.totalOutput) }}</b></span>
             <span class="dot-sep">·</span>
-            <span>累计费用 <Money :value="sessionSummary.totalCost" strong /></span>
+            <span>累计费用 <Money :value="sessionSummary.totalCost" strong /><span v-if="sessionSummary.uncounted" class="muted">（{{ sessionSummary.uncounted }} 轮没有用量数据，没有计入）</span></span>
           </div>
         </div>
 
@@ -914,11 +929,16 @@ function goChannels() {
 
         <!-- 3. 底部多行输入区 -->
         <div class="composer-wrap">
+          <p v-if="editingIndex != null" class="composer-note editing">
+            正在修改第 {{ editingIndex + 1 }} 轮，发送后会替换它{{ editingIndex + 1 < turns.length ? '和后面的对话' : '' }}
+            <button type="button" class="link-btn" @click="cancelEdit">取消修改</button>
+          </p>
           <div class="composer-box">
             <textarea
               ref="inputRef"
               v-model="inputText"
               class="composer-input"
+              aria-label="调试消息"
               rows="2"
               placeholder="输入调试消息…（Enter 发送，Shift + Enter 换行）"
               @keydown="onInputKeydown"
@@ -948,6 +968,7 @@ function goChannels() {
               </div>
             </div>
           </div>
+          <p class="composer-note">内容会发给所选渠道的上游，并保存到请求 Trace。模型的回复可能有误。</p>
         </div>
       </section>
 
@@ -991,6 +1012,16 @@ function goChannels() {
 </template>
 
 <style scoped>
+.composer-note {
+  margin: 8px 4px 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.composer-note.editing {
+  margin: 0 4px 8px;
+  color: var(--text-primary);
+}
 .playground {
   height: calc(100dvh - 188px);
   min-height: 540px;

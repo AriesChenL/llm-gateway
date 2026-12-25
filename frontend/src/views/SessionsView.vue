@@ -14,6 +14,7 @@ import {
   fmtInt,
   fmtPercent,
   fmtShortTime,
+  reportError,
   type SessionPage,
   type SessionSummary,
   type TraceHeaderSettings,
@@ -27,6 +28,8 @@ import SegmentedControl from '../components/SegmentedControl.vue'
 import SessionHeaderSettingsDialog from '../components/SessionHeaderSettingsDialog.vue'
 import SessionReplayDrawer from '../components/SessionReplayDrawer.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import TraceDrawer, { type FilterField, type Log } from '../components/TraceDrawer.vue'
 
@@ -36,7 +39,6 @@ const route = useRoute()
 const router = useRouter()
 const { lookups, ensure, userName } = useLookups()
 
-const loading = ref(true)
 const items = ref<SessionSummary[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -48,15 +50,13 @@ const userFilter = ref<number | ''>('')
 const tagFilter = ref('')
 const range = ref<RangeKey>('7d')
 
-const headerSettings = ref<TraceHeaderSettings>({
-  sessionHeaders: ['X-Session-Id', 'X-Conversation-Id', 'X-Claude-Code-Session-Id', 'Session-Id'],
-  tagPrefix: 'X-Tag-',
-  extraHeaders: [],
-  sessionAffinityEnabled: true,
-})
+const headerSettings = ref<TraceHeaderSettings | null>(null)
 const settingsOpen = ref(false)
 const activeSessionId = ref<string | null>(null)
-const inspectedTrace = ref<Log | null>(null)
+/** 正在查看会话里的第几步 */
+const traceTurns = ref<Log[]>([])
+const traceIndex = ref<number | null>(null)
+const inspectedTrace = computed(() => (traceIndex.value == null ? null : traceTurns.value[traceIndex.value] ?? null))
 
 const RANGE_OPTIONS = [
   { value: '24h', label: '近 24 小时' },
@@ -96,28 +96,25 @@ async function loadSettings() {
   headerSettings.value = await api<TraceHeaderSettings>('GET', '/sessions/settings')
 }
 
-async function loadSessions() {
-  loading.value = true
-  try {
-    const q = new URLSearchParams()
-    q.set('page', String(page.value))
-    q.set('size', String(pageSize.value))
-    if (search.value.trim()) q.set('search', search.value.trim())
-    if (modelFilter.value) q.set('model', modelFilter.value)
-    if (userFilter.value !== '') q.set('userId', String(userFilter.value))
-    const { tagKey, tagValue } = parseTagFilter(tagFilter.value)
-    if (tagKey) q.set('tagKey', tagKey)
-    if (tagValue) q.set('tagValue', tagValue)
-    const fromIso = computeFromIso(range.value)
-    if (fromIso) q.set('from', fromIso)
+const { loading, loadError, loaded, load: loadSessions } = useLoad(async () => {
+  const q = new URLSearchParams()
+  q.set('page', String(page.value))
+  q.set('size', String(pageSize.value))
+  if (search.value.trim()) q.set('search', search.value.trim())
+  if (modelFilter.value) q.set('model', modelFilter.value)
+  if (userFilter.value !== '') q.set('userId', String(userFilter.value))
+  const { tagKey, tagValue } = parseTagFilter(tagFilter.value)
+  if (tagKey) q.set('tagKey', tagKey)
+  if (tagValue) q.set('tagValue', tagValue)
+  const fromIso = computeFromIso(range.value)
+  if (fromIso) q.set('from', fromIso)
 
-    const res = await api<SessionPage>('GET', `/sessions?${q.toString()}`)
+  const res = await api<SessionPage>('GET', `/sessions?${q.toString()}`)
+  return () => {
     items.value = res.items
     total.value = res.total
-  } finally {
-    loading.value = false
   }
-}
+}, () => items.value.length > 0)
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 function scheduleReload() {
@@ -141,7 +138,7 @@ onMounted(async () => {
   if (typeof route.query.sessionId === 'string' && route.query.sessionId.trim()) {
     activeSessionId.value = route.query.sessionId.trim()
   }
-  await Promise.all([ensure().catch(() => {}), loadSettings().catch(() => {}), loadSessions()])
+  await Promise.all([ensure().catch(() => {}), loadSettings().catch(reportError), loadSessions()])
 })
 
 function openSession(sid: string) {
@@ -156,12 +153,13 @@ function closeSession() {
   void router.replace({ query: nextQuery })
 }
 
-function openTraceFromReplay(log: Log) {
-  inspectedTrace.value = log
+function openTraceFromReplay(log: Log, turns: Log[]) {
+  traceTurns.value = turns
+  traceIndex.value = turns.indexOf(log)
 }
 
 function onTraceFilter(field: FilterField, value: string) {
-  inspectedTrace.value = null
+  traceIndex.value = null
   if (field === 'sessionId') {
     openSession(value)
     return
@@ -184,7 +182,7 @@ function sessionSpan(s: SessionSummary): string {
 <template>
   <div class="sessions-page">
     <Teleport to="#page-actions" defer>
-      <el-button @click="settingsOpen = true">
+      <el-button :disabled="!headerSettings" @click="settingsOpen = true">
         <PhSlidersHorizontal :size="15" />Header 提取配置
       </el-button>
       <el-button :loading="loading" @click="loadSessions">
@@ -196,24 +194,24 @@ function sessionSpan(s: SessionSummary): string {
     <div class="kpi-grid">
       <div class="panel kpi-card">
         <span class="kpi-label">已归类会话总数</span>
-        <div class="kpi-value num">{{ fmtInt(total) }}</div>
+        <div class="kpi-value num">{{ loaded ? fmtInt(total) : '-' }}</div>
         <span class="kpi-sub num">当前页展示 {{ items.length }} 个会话</span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">当前页累计轮次</span>
-        <div class="kpi-value num">{{ fmtInt(pageKpi.turns) }}</div>
+        <div class="kpi-value num">{{ loaded ? fmtInt(pageKpi.turns) : '-' }}</div>
         <span class="kpi-sub num">含异常会话 {{ pageKpi.errSessions }} 个</span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">当前页缓存命中率</span>
-        <div class="kpi-value num">{{ pageKpi.cacheHitRate == null ? '—' : fmtPercent(pageKpi.cacheHitRate) }}</div>
+        <div class="kpi-value num">{{ pageKpi.cacheHitRate == null ? '-' : fmtPercent(pageKpi.cacheHitRate) }}</div>
         <span class="kpi-sub">
-          {{ headerSettings.sessionAffinityEnabled ? '已开启 Session 优先渠道亲和' : '未开启 Session 亲和' }}
+          {{ !headerSettings ? 'Session 亲和状态未知' : headerSettings.sessionAffinityEnabled ? '已开启 Session 优先渠道亲和' : '未开启 Session 亲和' }}
         </span>
       </div>
       <div class="panel kpi-card">
         <span class="kpi-label">当前页会话费用</span>
-        <div class="kpi-value num"><Money :value="pageKpi.cost" /></div>
+        <div class="kpi-value num"><Money v-if="loaded" :value="pageKpi.cost" /><template v-else>-</template></div>
         <span class="kpi-sub">按实际执行模型与渠道倍率累计</span>
       </div>
     </div>
@@ -249,7 +247,7 @@ function sessionSpan(s: SessionSummary): string {
 
       <div class="info-strip">
         <PhInfo :size="14" />
-        <span>
+        <span v-if="headerSettings">
           当前提取规则：Session Header <code class="mono">{{ headerSettings.sessionHeaders.join(' / ') || '未配置' }}</code>
           <template v-if="headerSettings.tagPrefix"> · 标签前缀 <code class="mono">{{ headerSettings.tagPrefix }}*</code></template>
           <template v-if="headerSettings.extraHeaders.length"> · 额外头 <code class="mono">{{ headerSettings.extraHeaders.join(', ') }}</code></template>
@@ -258,12 +256,13 @@ function sessionSpan(s: SessionSummary): string {
       </div>
 
       <TableSkeleton v-if="loading && !items.length" :cols="6" :rows="5" />
+      <LoadError v-else-if="loadError" what="会话" :message="loadError" :loading="loading" @retry="loadSessions" />
       <EmptyState
         v-else-if="!items.length"
         title="暂无已归类的会话记录"
         description="Claude Code 与 Codex 会自动归类；其他客户端在请求头带上 X-Session-Id（或自定义的 Session Header）即可。"
       >
-        <el-button type="primary" @click="settingsOpen = true">查看 / 配置 Header 接入示例</el-button>
+        <el-button type="primary" :disabled="!headerSettings" @click="settingsOpen = true">查看 / 配置 Header 接入示例</el-button>
       </EmptyState>
 
       <el-table v-else :data="items" border :fit="true" class="session-table" @row-click="(row: SessionSummary) => openSession(row.sessionId)">
@@ -343,6 +342,7 @@ function sessionSpan(s: SessionSummary): string {
     </section>
 
     <SessionHeaderSettingsDialog
+      v-if="headerSettings"
       v-model="settingsOpen"
       :settings="headerSettings"
       @saved="headerSettings = $event"
@@ -350,17 +350,19 @@ function sessionSpan(s: SessionSummary): string {
 
     <SessionReplayDrawer
       :session-id="activeSessionId"
+      :covered="inspectedTrace != null"
       @close="closeSession"
       @open-trace="openTraceFromReplay"
     />
 
     <TraceDrawer
       :log="inspectedTrace"
-      :has-prev="false"
-      :has-next="false"
-      @close="inspectedTrace = null"
-      @prev="() => {}"
-      @next="() => {}"
+      back
+      :has-prev="(traceIndex ?? 0) > 0"
+      :has-next="traceIndex != null && traceIndex < traceTurns.length - 1"
+      @close="traceIndex = null"
+      @prev="traceIndex!--"
+      @next="traceIndex!++"
       @filter="onTraceFilter"
     />
   </div>

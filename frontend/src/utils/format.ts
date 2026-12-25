@@ -82,3 +82,13 @@ export function fmtAgo(iso: string | null): string {
   if (s < 7 * 86400) return `${Math.floor(s / 86400)} 天前`
   return new Date(iso).toLocaleDateString('zh-CN')
 }
+
+/** 解析手输的美元金额：容忍 $、逗号和空格；空输入不算错，只是还不能提交。 */
+export function parseUsdAmount(raw: string): { value: number | null; error: string } {
+  const text = raw.replace(/[$,，\s]/g, '')
+  if (!text) return { value: null, error: '' }
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(text)) return { value: null, error: '请输入数字，例如 50 或 -20' }
+  if (/\.\d{3,}$/.test(text)) return { value: null, error: '最多两位小数' }
+  const value = Number(text)
+  return value === 0 ? { value: null, error: '金额不能为 0' } : { value, error: '' }
+}

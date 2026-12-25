@@ -4,6 +4,7 @@ import { PhInfo } from '@phosphor-icons/vue'
 import { api, type TraceHeaderSettings } from '../api'
 import { toast } from '../notify'
 import { buildSessionSnippet } from '../utils/session'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
 import CodeBlock from './CodeBlock.vue'
 import SegmentedControl from './SegmentedControl.vue'
 
@@ -54,6 +55,8 @@ watch(
   { immediate: true },
 )
 
+const { beforeClose } = useUnsavedGuard(() => props.modelValue, () => form.value)
+
 async function save() {
   saving.value = true
   try {
@@ -77,6 +80,7 @@ async function save() {
   <el-dialog
     append-to-body
     v-model="visible"
+    :before-close="beforeClose"
     title="自定义 Header 与 Session 归类配置"
     width="min(680px, calc(100vw - 32px))"
   >
@@ -88,7 +92,7 @@ async function save() {
         </span>
       </div>
 
-      <el-form label-width="118px" @submit.prevent>
+      <el-form id="session-header-form" label-width="118px" @submit.prevent="save">
         <el-form-item label="Session Header">
           <el-select
             v-model="form.sessionHeaders"
@@ -169,7 +173,7 @@ async function save() {
 
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">保存配置</el-button>
+      <el-button type="primary" :loading="saving" native-type="submit" form="session-header-form">保存配置</el-button>
     </template>
   </el-dialog>
 </template>

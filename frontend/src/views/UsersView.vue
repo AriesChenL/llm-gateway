@@ -7,11 +7,15 @@ import {
 } from '@phosphor-icons/vue'
 import { api, fmtInt, fmtTime } from '../api'
 import { toast } from '../notify'
+import { parseUsdAmount } from '../utils/format'
 import { useLookups } from '../lookups'
 import { useClientPagination } from '../composables/useClientPagination'
 import { useResizableColumns } from '../composables/useResizableColumns'
 import StatusBadge from '../components/StatusBadge.vue'
 import Money from '../components/Money.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
@@ -27,20 +31,14 @@ const route = useRoute()
 const router = useRouter()
 const { lookups, ensure, refresh } = useLookups()
 const rows = ref<User[]>([])
-const loading = ref(true)
 /** 汇总卡只看大数，保留两位小数加千分位。 */
 const fmtMoney = (v: number | string) => Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 const search = ref('')
 const statusFilter = ref<BalanceFilter>('all')
 
-async function load() {
-  loading.value = true
-  try {
-    rows.value = await api<User[]>('GET', '/users')
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, loaded, load } = useLoad(async () => {
+  rows.value = await api<User[]>('GET', '/users')
+}, () => rows.value.length > 0)
 
 onMounted(async () => {
   await Promise.all([load(), ensure()])
@@ -133,6 +131,7 @@ const saving = ref(false)
 const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
 const userForm = ref({ name: '' })
+const { beforeClose } = useUnsavedGuard(() => userDialog.value, () => userForm.value)
 const rules: FormRules = { name: [{ required: true, message: '请填写用户名称', trigger: 'blur' }] }
 
 function openCreate() {
@@ -168,8 +167,10 @@ async function saveUser() {
 const topUpUser = ref<User | null>(null)
 const amount = ref('50.00')
 const toppingUp = ref(false)
-const amountValue = computed(() => Number(amount.value))
-const amountValid = computed(() => amount.value !== '' && Number.isFinite(amountValue.value) && amountValue.value !== 0)
+const parsedAmount = computed(() => parseUsdAmount(amount.value))
+const amountValue = computed(() => parsedAmount.value.value ?? 0)
+const amountValid = computed(() => parsedAmount.value.value != null)
+const isDeduct = computed(() => amountValue.value < 0)
 
 function openTopUp(u: User) {
   topUpUser.value = u
@@ -181,7 +182,7 @@ async function confirmTopUp() {
   toppingUp.value = true
   try {
     const { balance } = await api<{ balance: number }>('POST', `/users/${topUpUser.value!.id}/topup`, { amount: amountValue.value })
-    toast.success(`已为「${topUpUser.value!.name}」${amountValue.value > 0 ? '充值' : '冲正'} $${Math.abs(amountValue.value).toFixed(2)}，当前余额 $${Number(balance).toFixed(2)}`)
+    toast.success(`已为「${topUpUser.value!.name}」${isDeduct.value ? '扣回' : '充值'} ${fmtMoney(Math.abs(amountValue.value))}，当前余额 ${fmtMoney(balance)}`)
     topUpUser.value = null
     await load()
   } finally {
@@ -213,9 +214,9 @@ function onMoreCommand(u: User, cmd: string) {
           <span class="kpi-icon tone-purple" aria-hidden="true"><PhUsers :size="18" /></span>
         </div>
         <div class="kpi-body">
-          <span class="kpi-hero">{{ fmtInt(stats.total) }}</span>
+          <span class="kpi-hero">{{ loaded ? fmtInt(stats.total) : '-' }}</span>
         </div>
-        <div class="kpi-foot num">正常 {{ stats.healthy }} · 需关注 {{ stats.alert }}</div>
+        <div class="kpi-foot num">{{ loaded ? `正常 ${stats.healthy} · 需关注 ${stats.alert}` : '-' }}</div>
       </div>
 
       <div class="kpi surface-card">
@@ -224,7 +225,7 @@ function onMoreCommand(u: User, cmd: string) {
           <span class="kpi-icon tone-green" aria-hidden="true"><PhWallet :size="18" /></span>
         </div>
         <div class="kpi-body">
-          <span class="kpi-hero">{{ fmtMoney(stats.totalBalance) }}</span>
+          <span class="kpi-hero">{{ loaded ? fmtMoney(stats.totalBalance) : '-' }}</span>
         </div>
         <div class="kpi-foot">全部用户净余额（USD）</div>
       </div>
@@ -235,7 +236,7 @@ function onMoreCommand(u: User, cmd: string) {
           <span class="kpi-icon tone-red" aria-hidden="true"><PhWarning :size="18" /></span>
         </span>
         <span class="kpi-body">
-          <span class="kpi-hero" :class="{ bad: stats.overdue > 0, warn: stats.overdue === 0 && stats.low > 0 }">{{ fmtInt(stats.alert) }}</span>
+          <span class="kpi-hero" :class="{ bad: stats.overdue > 0, warn: stats.overdue === 0 && stats.low > 0 }">{{ loaded ? fmtInt(stats.alert) : '-' }}</span>
           <StatusBadge v-if="stats.alert === 0" kind="ok" label="全部充足" />
           <StatusBadge v-else-if="stats.overdue > 0" kind="err" :label="`${stats.overdue} 欠费${stats.low ? ` · ${stats.low} 偏低` : ''}`" />
           <StatusBadge v-else kind="warn" :label="`${stats.low} 余额偏低`" />
@@ -249,9 +250,9 @@ function onMoreCommand(u: User, cmd: string) {
           <span class="kpi-icon tone-amber" aria-hidden="true"><PhKey :size="18" /></span>
         </div>
         <div class="kpi-body">
-          <span class="kpi-hero">{{ fmtInt(stats.totalKeys) }}</span>
+          <span class="kpi-hero">{{ loaded ? fmtInt(stats.totalKeys) : '-' }}</span>
         </div>
-        <div class="kpi-foot num">覆盖 {{ stats.usersWithKeys }} / {{ stats.total }} 位用户</div>
+        <div class="kpi-foot num">{{ loaded ? `覆盖 ${stats.usersWithKeys} / ${stats.total} 位用户` : '-' }}</div>
       </div>
     </div>
 
@@ -275,6 +276,7 @@ function onMoreCommand(u: User, cmd: string) {
       </div>
 
       <TableSkeleton v-if="loading && !rows.length" :cols="6" :rows="5" />
+      <LoadError v-else-if="loadError" what="用户" :message="loadError" :loading="loading" @retry="load" />
       <EmptyState v-else-if="!rows.length" title="还没有用户" description="先建一个用户并充值，再给它发 API Key。">
         <el-button type="primary" @click="openCreate"><PhPlus :size="14" />新增用户</el-button>
       </EmptyState>
@@ -351,40 +353,40 @@ function onMoreCommand(u: User, cmd: string) {
       />
     </section>
 
-    <el-dialog append-to-body v-model="userDialog" :title="editingId == null ? '新增用户' : '编辑用户'" width="440px">
-      <el-form ref="formRef" :model="userForm" :rules="rules" label-width="80px" @submit.prevent>
+    <el-dialog append-to-body v-model="userDialog" :before-close="beforeClose" :title="editingId == null ? '新增用户' : '编辑用户'" width="440px">
+      <el-form id="user-form" ref="formRef" :model="userForm" :rules="rules" label-width="80px" @submit.prevent="saveUser">
         <el-form-item label="名称" prop="name"><el-input v-model="userForm.name" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="userDialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveUser">保存</el-button>
+        <el-button type="primary" :loading="saving" native-type="submit" form="user-form">保存</el-button>
       </template>
     </el-dialog>
 
-    <el-dialog append-to-body :model-value="topUpUser != null" :title="`为用户「${topUpUser?.name}」充值`" width="440px" @close="topUpUser = null">
+    <el-dialog append-to-body :model-value="topUpUser != null" :title="isDeduct ? `从用户「${topUpUser?.name}」扣回余额` : `为用户「${topUpUser?.name}」充值`" width="440px" @close="topUpUser = null">
       <template v-if="topUpUser">
         <div class="preview">
-          <div><span>当前余额</span><b class="num" :class="{ neg: Number(topUpUser.balance) <= 0 }">${{ Number(topUpUser.balance).toFixed(2) }}</b></div>
+          <div><span>当前余额</span><b class="num" :class="{ neg: Number(topUpUser.balance) <= 0 }">{{ fmtMoney(topUpUser.balance) }}</b></div>
           <PhArrowRight :size="14" />
-          <div class="after"><span>充值后预计</span>
-            <b class="num" :class="Number(topUpUser.balance) + (amountValid ? amountValue : 0) > 0 ? 'pos' : 'neg'">
-              ${{ (Number(topUpUser.balance) + (amountValid ? amountValue : 0)).toFixed(2) }}</b>
+          <div class="after"><span>{{ isDeduct ? '扣回后预计' : '充值后预计' }}</span>
+            <b class="num" :class="Number(topUpUser.balance) + amountValue > 0 ? 'pos' : 'neg'">
+              {{ fmtMoney(Number(topUpUser.balance) + amountValue) }}</b>
           </div>
         </div>
-        <label class="lbl" for="topup-amount">充值金额（美元）</label>
-        <el-input id="topup-amount" v-model="amount" size="large" class="amount" inputmode="decimal" @keyup.enter="confirmTopUp">
+        <label class="lbl" for="topup-amount">金额（美元），填负数表示扣回</label>
+        <el-input id="topup-amount" v-model="amount" size="large" class="amount" inputmode="decimal" :aria-invalid="!!parsedAmount.error" aria-describedby="topup-error" @keyup.enter="confirmTopUp">
           <template #prefix>$</template>
           <template #suffix>USD</template>
         </el-input>
-        <p v-if="amount !== '' && !amountValid" class="err">请输入非 0 的金额（填负数可冲正充错的金额）</p>
+        <p v-if="parsedAmount.error" id="topup-error" class="err" role="alert">{{ parsedAmount.error }}</p>
         <div class="quick">
           <button v-for="q in QUICK_AMOUNTS" :key="q" type="button" :class="{ on: amountValue === q }" @click="amount = q.toFixed(2)">+${{ q }}</button>
         </div>
       </template>
       <template #footer>
         <el-button @click="topUpUser = null">取消</el-button>
-        <el-button type="primary" :disabled="!amountValid" :loading="toppingUp" @click="confirmTopUp">
-          确认{{ amountValue < 0 ? '冲正' : '充值' }} ${{ amountValid ? Math.abs(amountValue).toFixed(2) : '0.00' }}
+        <el-button :type="isDeduct ? 'danger' : 'primary'" :disabled="!amountValid" :loading="toppingUp" @click="confirmTopUp">
+          {{ isDeduct ? '扣回' : '充值' }}{{ amountValid ? ` ${fmtMoney(Math.abs(amountValue))}` : '' }}
         </el-button>
       </template>
     </el-dialog>

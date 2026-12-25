@@ -1,12 +1,16 @@
 import { ElMessageBox, ElNotification } from 'element-plus'
 
-/** 操作反馈：右上角玻璃胶囊，成功 3 秒、失败 5 秒自动消失，都可以手动关闭。 */
+const showing = new Map<string, { close: () => void }>()
+
+/** 操作反馈：右上角提示，成功 3 秒、失败 6 秒自动消失，都可以手动关闭；同一句话只留一条。 */
 function show(type: 'success' | 'error' | 'warning', message: string) {
-  ElNotification({
+  showing.get(message)?.close()
+  showing.set(message, ElNotification({
     message, type, position: 'top-right', offset: 148, // 让出顶栏与页头右上角的操作按钮
     showClose: true,
-    duration: type === 'success' ? 3000 : 5000, customClass: `toast-${type}`,
-  })
+    duration: type === 'success' ? 3000 : 6000, customClass: `toast-${type}`,
+    onClose: () => showing.delete(message),
+  }))
 }
 
 export const toast = {
@@ -15,10 +19,18 @@ export const toast = {
   warning: (message: string) => show('warning', message),
 }
 
-/** 危险操作确认：标题写明对象，正文写影响范围；默认聚焦「取消」，防止误按回车。 */
-export function confirmDanger(title: string, message: string, confirmText = '确认删除') {
-  return ElMessageBox.confirm(message, title, {
-    type: 'error', customClass: 'danger', confirmButtonText: confirmText, cancelButtonText: '取消',
-    confirmButtonClass: 'el-button--danger', autofocus: false,
+const ask = (title: string, message: string, confirmButtonText: string, cancelButtonText: string, destructive: boolean) =>
+  ElMessageBox.confirm(message, title, {
+    confirmButtonText, cancelButtonText,
+    customClass: destructive ? 'danger' : '',
+    confirmButtonClass: destructive ? 'el-button--danger' : '',
+    autofocus: false, // 焦点留在对话框本身，按回车不会误触发
   })
-}
+
+/** 撤不回来的操作：标题写明对象，正文写后果，按钮写清楚会做什么。 */
+export const confirmDanger = (title: string, message: string, confirmText: string) => ask(title, message, confirmText, '取消', true)
+
+/** 可以改回来、但会立刻产生影响的操作。 */
+export const confirmAction = (title: string, message: string, confirmText: string) => ask(title, message, confirmText, '取消', false)
+
+export const confirmDiscard = () => ask('放弃未保存的修改？', '离开后，刚才填写的内容不会保留。', '放弃修改', '继续编辑', true)

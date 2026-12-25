@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { PhArrowClockwise, PhPulse, PhWarning, PhDatabase, PhCoins, PhCaretRight, PhInfo, PhKey, PhStack, PhUsers, PhTerminalWindow } from '@phosphor-icons/vue'
 import { api, fmtInt } from '../api'
 import {
@@ -17,6 +17,8 @@ import { useResizableColumns } from '../composables/useResizableColumns'
 import ChartPanel, { type Series } from '../components/ChartPanel.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import Money from '../components/Money.vue'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
@@ -45,10 +47,12 @@ const TOP_MODELS = 5
 const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 const router = useRouter()
+const route = useRoute()
 const { ensure, userName, channelName, keyLabel } = useLookups()
-const rangeKey = ref('24h')
-const range = computed(() => RANGES.find((r) => r.key === rangeKey.value)!)
-const loading = ref(true)
+const rangeKey = ref(RANGES.find((r) => r.key === route.query.range)?.key ?? '24h')
+const selectedRange = computed(() => RANGES.find((r) => r.key === rangeKey.value)!)
+/** 当前显示的数据属于哪个范围；切换后等新数据到了才一起变，标签和数字不会对不上。 */
+const range = shallowRef(selectedRange.value)
 const updatedAt = ref<Date | null>(null)
 const byModel = ref<Point[]>([])
 const overall = ref<Point[]>([])
@@ -60,24 +64,29 @@ const topClients = ref<Breakdown[]>([])
 const table = ref<ChannelModelRow[]>([])
 const { page, pageSize, total: tableTotal, pagedRows: pagedTable, resetPage, pageSizes } = useClientPagination(table)
 const { colWidth, headerCellClass, onHeaderMouseMove, onHeaderMouseDown, onHeaderDragend, onHeaderDblClick } = useResizableColumns('stats-detail')
-watch(rangeKey, resetPage)
+watch(rangeKey, (key) => {
+  resetPage()
+  router.replace({ query: key === '24h' ? {} : { range: key } })
+  load()
+})
 
-async function load() {
-  loading.value = true
-  const { hours, bucket } = range.value
+const { loading, loadError, load } = useLoad(async () => {
+  const next = selectedRange.value
+  const { hours, bucket } = next
   const q = `hours=${hours}&bucket=${bucket}&zone=${encodeURIComponent(ZONE)}`
-  try {
-    const [m, o, s, k, md, u, c, t] = await Promise.all([
-      api<Point[]>('GET', `/stats/series?${q}&groupBy=model`),
-      api<Point[]>('GET', `/stats/series?${q}&groupBy=none`),
-      api<{ current: Totals; previous: Totals }>('GET', `/stats/summary?hours=${hours}`),
-      api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=apiKey&limit=5`),
-      api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=model&limit=5`),
-      api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=user&limit=5`),
-      api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=client&limit=5`),
-      api<ChannelModelRow[]>('GET', `/stats?hours=${hours}`),
-      ensure(),
-    ])
+  const [m, o, s, k, md, u, c, t] = await Promise.all([
+    api<Point[]>('GET', `/stats/series?${q}&groupBy=model`),
+    api<Point[]>('GET', `/stats/series?${q}&groupBy=none`),
+    api<{ current: Totals; previous: Totals }>('GET', `/stats/summary?hours=${hours}`),
+    api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=apiKey&limit=5`),
+    api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=model&limit=5`),
+    api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=user&limit=5`),
+    api<Breakdown[]>('GET', `/stats/breakdown?hours=${hours}&groupBy=client&limit=5`),
+    api<ChannelModelRow[]>('GET', `/stats?hours=${hours}`),
+    ensure(),
+  ])
+  return () => {
+    range.value = next
     byModel.value = m
     overall.value = o
     summary.value = s
@@ -87,10 +96,8 @@ async function load() {
     topClients.value = c
     table.value = t
     updatedAt.value = new Date()
-  } finally {
-    loading.value = false
   }
-}
+}, () => summary.value != null)
 onMounted(load)
 
 // ---------- 时间桶：补齐没有数据的桶，横轴连续 ----------
@@ -200,8 +207,9 @@ function openLogs(query: Record<string, string>) {
   router.push({ path: '/logs', query })
 }
 
-const drillRequests = (model: string, index: number) => openLogs({ ...bucketRange(index), ...(model === '其他' ? {} : { model }) })
-const drillBucket = (_: string, index: number) => openLogs(bucketRange(index))
+const drillRequests = (model: string | null, index: number) =>
+  openLogs({ ...bucketRange(index), ...(!model || model === '其他' ? {} : { model }) })
+const drillBucket = (_: string | null, index: number) => openLogs(bucketRange(index))
 const since = () => new Date(Date.now() - range.value.hours * 3600_000).toISOString()
 
 const rankings = computed(() => [
@@ -224,17 +232,21 @@ function openRow(row: ChannelModelRow) {
 </script>
 
 <template>
-  <div class="stats">
+  <div class="stats" :class="{ stale: loading && summary }">
     <Teleport to="#page-actions" defer>
-      <SegmentedControl v-model="rangeKey" :options="RANGE_OPTIONS" aria-label="统计时间范围" @change="load" />
-      <el-button :loading="loading" @click="load"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
+      <SegmentedControl v-model="rangeKey" :options="RANGE_OPTIONS" aria-label="统计时间范围" />
+      <el-button :loading="loading" @click="load()"><PhArrowClockwise v-if="!loading" :size="15" />刷新</el-button>
     </Teleport>
 
     <div class="subbar">
-      <span><PhInfo :size="14" />点击图表柱状、趋势节点或下方排行行，可直接下钻对应时间段 / 维度的请求 Trace</span>
+      <span><PhInfo :size="14" />点击图表或排行，可以查看对应的请求 Trace</span>
       <span v-if="updatedAt" class="num">数据更新于 {{ fmtClock(updatedAt) }}</span>
     </div>
 
+    <section v-if="loadError" class="panel">
+      <LoadError what="统计数据" :message="loadError" :loading="loading" @retry="load()" />
+    </section>
+    <template v-else>
     <!-- KPI 4 卡行：彩色圆角图标徽章 + 32px / 400 轻盈大数字 -->
     <div class="kpis">
       <div class="kpi surface-card">
@@ -309,14 +321,14 @@ function openRow(row: ChannelModelRow) {
     </div>
 
     <div class="charts">
-      <ChartPanel title="请求量" hint="按模型堆叠 · 点击柱子下钻" :categories="labels" :series="requestSeries" :empty="empty"
+      <ChartPanel title="请求量" hint="按模型堆叠 · 点击查看 Trace" :categories="labels" :series="requestSeries" :empty="empty" :loading="loading"
         @select="drillRequests" />
-      <ChartPanel title="费用趋势" hint="美元（USD）· 悬停查看明细" :categories="labels" :series="costSeries" area
-        :value-format="usdAxis" :empty="empty" @select="drillBucket" />
+      <ChartPanel title="费用趋势" hint="美元（USD）· 点击查看 Trace" :categories="labels" :series="costSeries" area
+        :value-format="usdAxis" :empty="empty" :loading="loading" @select="drillBucket" />
       <ChartPanel title="总耗时" hint="p50 / p95（ms）" :categories="labels" :series="latencySeries" :value-format="ms"
-        :empty="empty" @select="drillBucket" />
+        :empty="empty" :loading="loading" @select="drillBucket" />
       <ChartPanel title="缓存命中率" :hint="`缓存读 / 全部输入 · ${CACHE_HIT_RATE_BASELINE * 100}% 基线`" :categories="labels"
-        :series="cacheSeries" area :baseline="CACHE_HIT_RATE_BASELINE * 100" :value-format="percent" :empty="empty" @select="drillBucket" />
+        :series="cacheSeries" area :baseline="CACHE_HIT_RATE_BASELINE * 100" :value-format="percent" :empty="empty" :loading="loading" @select="drillBucket" />
     </div>
 
     <!-- Top 榜单：Business Insights 嵌套柔灰圆角行 -->
@@ -324,7 +336,7 @@ function openRow(row: ChannelModelRow) {
       <section v-for="r in rankings" :key="r.title" class="ranking surface-card">
         <header class="ranking-head">
           <h3 class="section-title">{{ r.title }}</h3>
-          <span class="hint">按费用 · 点击下钻</span>
+          <span class="hint">按费用排序</span>
         </header>
         <p v-if="!r.rows.length" class="none">这段时间没有请求</p>
         <div v-else class="rank-list">
@@ -405,10 +417,20 @@ function openRow(row: ChannelModelRow) {
         :loading="loading"
       />
     </section>
+    </template>
   </div>
 </template>
 
 <style scoped>
+/* 切换时间范围时，旧数据变淡，表示正在换成新数据 */
+.stats > * {
+  transition: opacity 0.15s;
+}
+
+.stats.stale > *:not(.subbar) {
+  opacity: 0.5;
+}
+
 .subbar {
   display: flex;
   justify-content: space-between;

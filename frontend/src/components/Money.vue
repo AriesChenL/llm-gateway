@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 
 /** 美元金额：固定 6 位小数，前 3 位小数正常显示、后 3 位尾数调淡，量级一眼可读又不丢精度。 */
-const props = defineProps<{ value: number | string | null | undefined; strong?: boolean }>()
+const props = defineProps<{ value: number | string | null | undefined; strong?: boolean; /** 上游没返回用量，按内容长度估算 */ estimated?: boolean }>()
 
 const parts = computed(() => {
   const n = Number(props.value ?? 0)
@@ -13,7 +13,7 @@ const parts = computed(() => {
 </script>
 
 <template>
-  <span class="money num" :class="{ strong }">{{ parts.sign }}${{ parts.head }}<span class="tail">{{ parts.tail }}</span></span>
+  <span class="money num" :class="{ strong }" :title="estimated ? '上游没返回完整用量，按内容长度估算' : undefined"><template v-if="estimated">≈ </template>{{ parts.sign }}${{ parts.head }}<span class="tail">{{ parts.tail }}</span></span>
 </template>
 
 <style scoped>

@@ -198,3 +198,15 @@ export function parseTagFilter(raw: string): { tagKey?: string; tagValue?: strin
   if (!key) return {}
   return val ? { tagKey: key, tagValue: val } : { tagKey: key }
 }
+
+/** 回复没有正常结束时的说明：被截断、被安全策略拦下；正常结束返回 null。 */
+export function finishNotice(reason?: string | null): { label: string; text: string } | null {
+  const r = (reason ?? '').toLowerCase()
+  if (['length', 'max_tokens', 'max_output_tokens', 'incomplete', 'model_context_window_exceeded'].includes(r)) {
+    return { label: '已截断', text: '回复到达长度上限后被截断，可以调大最大输出长度后重试' }
+  }
+  if (['content_filter', 'refusal', 'safety', 'prohibited_content', 'blocklist', 'recitation', 'spii'].includes(r)) {
+    return { label: '被过滤', text: '上游的安全策略拦下了这次回复，可以换个说法或换渠道再试' }
+  }
+  return null
+}

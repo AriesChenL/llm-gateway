@@ -20,6 +20,9 @@ import {
 import { matchOfficialModel } from '../utils/officialPricing'
 import { hasActiveFallbackPolicy } from '../utils/fallback'
 import StatusBadge from '../components/StatusBadge.vue'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useLoad } from '../composables/useLoad'
+import LoadError from '../components/LoadError.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import AppPagination from '../components/AppPagination.vue'
@@ -33,7 +36,6 @@ const route = useRoute()
 const router = useRouter()
 const { refresh: refreshLookups } = useLookups()
 const rows = ref<CatalogModel[]>([])
-const loading = ref(true)
 const search = ref('')
 
 const filtered = computed(() => {
@@ -103,14 +105,9 @@ const rules: FormRules = {
   name: [{ required: true, message: '请填写对外模型名', trigger: 'blur' }],
 }
 
-async function load() {
-  loading.value = true
-  try {
-    rows.value = await api<CatalogModel[]>('GET', '/models')
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, loadError, load } = useLoad(async () => {
+  rows.value = await api<CatalogModel[]>('GET', '/models')
+}, () => rows.value.length > 0)
 
 async function loadOfficialCatalog(force = false) {
   if (!force && (officialCatalog.value || loadingOfficial.value)) return
@@ -198,6 +195,8 @@ function initEditor(data: PricingEditorData) {
   })
 }
 
+const { beforeClose } = useUnsavedGuard(() => dialog.value, () => [form.value, pricingEditorRef.value?.getPayload()])
+
 function openCreate() {
   editing.value = false
   form.value = blank()
@@ -265,7 +264,7 @@ async function save() {
 }
 
 async function remove(m: CatalogModel) {
-  await confirmDanger(`确认从目录删除「${m.name}」？`, '它的别名会一起删除，之后用这个名字或别名的请求会返回「模型不存在」。还有渠道在提供它时无法删除。')
+  await confirmDanger(`删除模型「${m.name}」？`, '它的别名会一起删除，之后用这个名字或别名的请求会返回「模型不存在」。还有渠道在提供它时无法删除。', '删除')
   await api('DELETE', `/models?name=${encodeURIComponent(m.name)}`)
   toast.success(`模型「${m.name}」已删除`)
   await Promise.all([load(), refreshLookups()])
@@ -307,6 +306,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
     </div>
 
     <TableSkeleton v-if="loading && !rows.length" :cols="4" :rows="4" />
+    <LoadError v-else-if="loadError" what="模型" :message="loadError" :loading="loading" @retry="load" />
     <EmptyState v-else-if="!rows.length" title="模型目录是空的" description="先添加一个对外模型（统一名），或直接一键导入主流厂商官方模型价格。">
       <div class="empty-actions">
         <el-button type="primary" @click="openOfficialDialog"><PhSparkle :size="14" weight="fill" />一键配置官方价格</el-button>
@@ -469,11 +469,12 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
     <el-dialog
       append-to-body
       v-model="dialog"
+      :before-close="beforeClose"
       :title="editing ? '编辑模型' : '新增模型'"
       :width="dialogWidth"
       class="model-dialog"
     >
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="88px" @submit.prevent>
+      <el-form id="model-form" ref="formRef" :model="form" :rules="rules" label-width="88px" @submit.prevent="save">
         <el-form-item label="对外模型名" prop="name">
           <el-input v-model="form.name" :disabled="editing" class="mono-input" placeholder="比如 claude-sonnet-4.5" />
         </el-form-item>
@@ -538,7 +539,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存模型</el-button>
+        <el-button type="primary" :loading="saving" native-type="submit" form="model-form">保存模型</el-button>
       </template>
     </el-dialog>
 

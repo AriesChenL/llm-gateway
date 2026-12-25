@@ -14,12 +14,14 @@ import {
   PhWrench,
   PhX,
 } from '@phosphor-icons/vue'
-import { api, copyText, fmtDurationHuman, fmtInt, fmtMs, fmtPercent, fmtTime, type SessionSummary } from '../api'
+import { api, ApiError, copyText, fmtDurationHuman, fmtInt, fmtMs, fmtPercent, fmtTime, type SessionSummary } from '../api'
 import { useLookups } from '../lookups'
 import { fallbackReasonLabel } from '../utils/fallback'
-import { extractLastInputCue, parseResponsePreview } from '../utils/session'
+import { extractLastInputCue, finishNotice, parseResponsePreview } from '../utils/session'
 import type { Log } from './TraceDrawer.vue'
+import { useLoad } from '../composables/useLoad'
 import CodeBlock from './CodeBlock.vue'
+import LoadError from './LoadError.vue'
 import Money from './Money.vue'
 import StatusBadge from './StatusBadge.vue'
 import { statusKind } from './status'
@@ -30,19 +32,20 @@ interface SessionDetailResponse {
   truncated: boolean
 }
 
+/** covered：正在看其中一步的 Trace，先收起自己，保留内容和滚动位置 */
 const props = defineProps<{
   sessionId: string | null
+  covered?: boolean
 }>()
 
 const emit = defineEmits<{
   close: []
-  openTrace: [log: Log]
+  openTrace: [log: Log, turns: Log[]]
 }>()
 
 const router = useRouter()
 const { channelName, userName, keyLabel } = useLookups()
 
-const loading = ref(false)
 const detail = ref<SessionDetailResponse | null>(null)
 const expandedReqIds = ref<Set<string>>(new Set())
 const expandedReasoningIds = ref<Set<string>>(new Set())
@@ -72,26 +75,22 @@ function formatSpanMs(ms: number): string {
 
 const mergedTagEntries = computed(() => Object.entries(summary.value?.customHeaders ?? {}))
 
+const { loading, loadError, load } = useLoad(async () => {
+  const res = await api<SessionDetailResponse>('GET', `/sessions/detail?sessionId=${encodeURIComponent(props.sessionId!)}`)
+    .catch((e) => {
+      if (e instanceof ApiError && /not found/i.test(e.message)) e.message = '没有找到这个会话，可能已经超过保留时间'
+      throw e
+    })
+  return () => { detail.value = res }
+}, () => false)
+
 watch(
   () => props.sessionId,
-  async (sid) => {
+  (sid) => {
     expandedReqIds.value = new Set()
     expandedReasoningIds.value = new Set()
-    if (!sid) {
-      detail.value = null
-      return
-    }
-    loading.value = true
-    try {
-      detail.value = await api<SessionDetailResponse>(
-        'GET',
-        `/sessions/detail?sessionId=${encodeURIComponent(sid)}`,
-      )
-    } catch {
-      detail.value = null
-    } finally {
-      loading.value = false
-    }
+    detail.value = null
+    if (sid) load()
   },
   { immediate: true },
 )
@@ -141,10 +140,11 @@ function openInLogs() {
 <template>
   <el-drawer
     append-to-body
-    :model-value="sessionId != null"
+    :model-value="sessionId != null && !covered"
+    title="会话回溯"
     size="min(880px, 95vw)"
     :with-header="false"
-    @close="emit('close')"
+    @close="covered || emit('close')"
   >
     <div v-if="sessionId" class="replay">
       <header class="top">
@@ -173,6 +173,8 @@ function openInLogs() {
         <el-skeleton :rows="6" animated />
       </div>
 
+      <LoadError v-else-if="loadError" what="会话" :message="loadError" :loading="loading" @retry="load" />
+
       <div v-else-if="summary" class="body">
         <!-- 会话汇总指标条 -->
         <div class="kpi-strip">
@@ -184,7 +186,7 @@ function openInLogs() {
           <div class="metric">
             <span>累计 Token（入 / 缓读 / 出）</span>
             <strong class="num mono">{{ fmtInt(summary.inputTokens) }} / {{ fmtInt(summary.cacheReadTokens) }} / {{ fmtInt(summary.outputTokens) }}</strong>
-            <small class="num">缓存命中 {{ summary.cacheHitRate == null ? '—' : fmtPercent(summary.cacheHitRate) }}</small>
+            <small class="num">缓存命中 {{ summary.cacheHitRate == null ? '-' : fmtPercent(summary.cacheHitRate) }}</small>
           </div>
           <div class="metric">
             <span>会话总费用</span>
@@ -233,8 +235,8 @@ function openInLogs() {
               <div class="turn-meta num">
                 <span class="offset"><PhClock :size="12" />{{ offsetFromStart(turn.createdAt) }}</span>
                 <span>{{ fmtMs(turn.ttftMs) }} / {{ fmtMs(turn.durationMs) }}</span>
-                <span><Money :value="turn.cost" /></span>
-                <button type="button" class="mini-link" @click="emit('openTrace', turn)">完整 Trace</button>
+                <span><Money :value="turn.cost" :estimated="turn.usageEstimated" /></span>
+                <button type="button" class="mini-link" @click="emit('openTrace', turn, turns)">完整 Trace</button>
               </div>
             </div>
 
@@ -263,6 +265,8 @@ function openInLogs() {
             <!-- 模型响应与 Tool Call 预览 -->
             <template v-if="parseResponsePreview(turn.responsePreview)">
               <div class="resp-box">
+                <StatusBadge v-if="finishNotice(parseResponsePreview(turn.responsePreview)!.stopReason)" kind="warn"
+                  :label="finishNotice(parseResponsePreview(turn.responsePreview)!.stopReason)!.text" />
                 <div
                   v-if="parseResponsePreview(turn.responsePreview)!.reasoning"
                   class="reasoning-wrap"
@@ -270,6 +274,7 @@ function openInLogs() {
                   <button
                     type="button"
                     class="turn-collapse-btn"
+                    :aria-expanded="expandedReasoningIds.has(turn.traceId)"
                     @click="toggleReasoning(turn.traceId)"
                   >
                     <PhCaretRight :size="12" :class="{ rotated: expandedReasoningIds.has(turn.traceId) }" />
@@ -308,7 +313,7 @@ function openInLogs() {
 
             <!-- 可折叠的发往上游请求快照 -->
             <div v-if="turn.requestPreview" class="req-toggle-wrap">
-              <button type="button" class="turn-collapse-btn" @click="toggleReqPreview(turn.traceId)">
+              <button type="button" class="turn-collapse-btn" :aria-expanded="expandedReqIds.has(turn.traceId)" @click="toggleReqPreview(turn.traceId)">
                 <PhCaretRight :size="12" :class="{ rotated: expandedReqIds.has(turn.traceId) }" />
                 <PhCode :size="13" />
                 <span>发往上游请求快照（{{ fmtInt(turn.requestPreview.length) }} 字符）</span>

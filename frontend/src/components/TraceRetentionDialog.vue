@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { PhBroom, PhClockCounterClockwise, PhDatabase } from '@phosphor-icons/vue'
 import { api, fmtAgo, fmtInt, fmtTime, type TraceRetentionRequest, type TraceRetentionView } from '../api'
-import { toast } from '../notify'
+import { confirmDanger, toast } from '../notify'
+import { useUnsavedGuard } from '../composables/useUnsavedGuard'
+import { useLoad } from '../composables/useLoad'
+import LoadError from './LoadError.vue'
 
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; cleaned: [] }>()
 
-const loading = ref(false)
 const saving = ref(false)
 const running = ref(false)
 const view = ref<TraceRetentionView | null>(null)
@@ -31,26 +33,23 @@ function syncForm(data: TraceRetentionView) {
   }
 }
 
-async function load() {
-  loading.value = true
-  try {
-    syncForm(await api<TraceRetentionView>('GET', '/logs/retention'))
-  } finally {
-    loading.value = false
-  }
-}
+const { beforeClose, mark } = useUnsavedGuard(() => props.modelValue, () => form.value)
+const { loading, loadError, load } = useLoad(async () => {
+  syncForm(await api<TraceRetentionView>('GET', '/logs/retention'))
+  mark()
+}, () => false)
+
+const daysError = computed(() =>
+  form.value.limitPreview && form.value.limitLogs && form.value.previewDays > form.value.logDays
+    ? '快照的保留天数不能大于完整日志的保留天数' : '')
 
 watch(() => props.modelValue, (open) => {
   if (open) load()
 })
 
-function buildPayload(): TraceRetentionRequest | null {
+function buildPayload(): TraceRetentionRequest {
   const previewRetentionDays = form.value.limitPreview ? form.value.previewDays : null
   const logRetentionDays = form.value.limitLogs ? form.value.logDays : null
-  if (previewRetentionDays != null && logRetentionDays != null && previewRetentionDays > logRetentionDays) {
-    toast.error('请求快照保留天数不能大于完整 Trace 保留天数')
-    return null
-  }
   return {
     previewRetentionDays,
     logRetentionDays,
@@ -60,10 +59,10 @@ function buildPayload(): TraceRetentionRequest | null {
 
 async function save() {
   const payload = buildPayload()
-  if (!payload) return
   saving.value = true
   try {
     syncForm(await api<TraceRetentionView>('PUT', '/logs/retention', payload))
+    mark()
     toast.success('Trace 留存策略已保存')
   } finally {
     saving.value = false
@@ -72,12 +71,17 @@ async function save() {
 
 async function runNow() {
   const payload = buildPayload()
-  if (!payload) return
+  const effects = [
+    payload.previewRetentionDays != null && `清空 ${payload.previewRetentionDays} 天前的请求快照`,
+    payload.logRetentionDays != null && `删除 ${payload.logRetentionDays} 天前的完整日志`,
+  ].filter(Boolean).join('，')
+  await confirmDanger('立即清理过期 Trace？', `会先保存当前设置，然后${effects}。清理后无法恢复。`, '保存并清理')
   running.value = true
   try {
     await api<TraceRetentionView>('PUT', '/logs/retention', payload)
     const res = await api<TraceRetentionView>('POST', '/logs/retention/run', {})
     syncForm(res)
+    mark()
     toast.success(`清理完成：清空快照 ${fmtInt(res.lastPreviewsCleared)} 条，删除过期日志 ${fmtInt(res.lastLogsDeleted)} 条`)
     emit('cleaned')
   } finally {
@@ -91,10 +95,12 @@ async function runNow() {
     append-to-body
     :model-value="modelValue"
     title="Trace 日志留存与自动清理"
+    :before-close="beforeClose"
     width="560px"
     @close="emit('update:modelValue', false)"
   >
-    <div v-loading="loading" class="retention-body">
+    <LoadError v-if="loadError" what="留存设置" :message="loadError" :loading="loading" @retry="load" />
+    <div v-else v-loading="loading" class="retention-body">
       <div v-if="view" class="stat-cards">
         <div class="stat-card">
           <span class="stat-lbl"><PhDatabase :size="13" />当前 Trace 总数</span>
@@ -115,34 +121,35 @@ async function runNow() {
 
       <el-form label-width="112px" class="retention-form" @submit.prevent>
         <el-form-item label="定时自动清理">
-          <el-switch v-model="form.autoCleanupEnabled" />
-          <span class="switch-text">{{ form.autoCleanupEnabled ? '每小时分批检查并清理（不阻塞转发）' : '已暂停自动清理，仅手动触发' }}</span>
+          <el-switch v-model="form.autoCleanupEnabled" aria-label="定时自动清理" />
+          <span class="switch-text">{{ form.autoCleanupEnabled ? '每小时检查一次' : '已关闭，只能手动清理' }}</span>
         </el-form-item>
 
         <el-form-item label="一级 · 请求快照">
           <div class="tier-row">
-            <el-switch v-model="form.limitPreview" />
+            <el-switch v-model="form.limitPreview" aria-label="限制请求快照保留时间" />
             <template v-if="form.limitPreview">
               <span class="tier-text">保留</span>
-              <el-input-number v-model="form.previewDays" :min="1" :max="3650" size="small" />
+              <el-input-number v-model="form.previewDays" :min="1" :max="3650" size="small" aria-label="请求快照保留天数" />
               <span class="tier-text">天</span>
             </template>
             <span v-else class="switch-text">永久保留</span>
           </div>
-          <div class="form-hint">到期后仅清空大体积请求体 JSON 快照（request_preview），保留前缀哈希、Token 用量与费用记录。</div>
+          <div v-if="daysError" class="form-hint err" role="alert">{{ daysError }}</div>
+          <div v-else class="form-hint">到期后只清空请求和响应正文，用量和费用记录保留。</div>
         </el-form-item>
 
         <el-form-item label="二级 · 完整日志">
           <div class="tier-row">
-            <el-switch v-model="form.limitLogs" />
+            <el-switch v-model="form.limitLogs" aria-label="限制完整日志保留时间" />
             <template v-if="form.limitLogs">
               <span class="tier-text">保留</span>
-              <el-input-number v-model="form.logDays" :min="1" :max="3650" size="small" />
+              <el-input-number v-model="form.logDays" :min="1" :max="3650" size="small" aria-label="完整日志保留天数" />
               <span class="tier-text">天</span>
             </template>
             <span v-else class="switch-text">永久保留</span>
           </div>
-          <div class="form-hint">到期后按 5,000 条/批安全删除过期 Trace 行，防止 PostgreSQL 表膨胀拖慢查询。</div>
+          <div class="form-hint">到期后整条 Trace 会被删除，统计里也查不到。</div>
         </el-form-item>
       </el-form>
 
@@ -156,12 +163,12 @@ async function runNow() {
 
     <template #footer>
       <div class="dialog-foot">
-        <el-button :loading="running" :disabled="saving || loading" @click="runNow">
-          <PhBroom v-if="!running" :size="14" />立即执行清理
+        <el-button :loading="running" :disabled="saving || loading || !!loadError || !!daysError || (!form.limitPreview && !form.limitLogs)" @click="runNow">
+          <PhBroom v-if="!running" :size="14" />立即清理
         </el-button>
         <div class="foot-right">
-          <el-button @click="emit('update:modelValue', false)">关闭</el-button>
-          <el-button type="primary" :loading="saving" :disabled="running || loading" @click="save">保存策略</el-button>
+          <el-button @click="emit('update:modelValue', false)">取消</el-button>
+          <el-button type="primary" :loading="saving" :disabled="running || loading || !!loadError || !!daysError" @click="save">保存</el-button>
         </div>
       </div>
     </template>
@@ -169,6 +176,9 @@ async function runNow() {
 </template>
 
 <style scoped>
+.form-hint.err {
+  color: var(--err-text);
+}
 .retention-body {
   display: flex;
   flex-direction: column;

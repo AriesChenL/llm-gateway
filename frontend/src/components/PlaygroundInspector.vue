@@ -165,7 +165,7 @@ const hitRate = computed(() => {
   return calcCacheHitRate(u.cacheReadTokens, totalInput.value) ?? 0
 })
 
-const hitRatePercent = computed(() => fmtPercent(hitRate.value, 1, '0.0%'))
+const hitRatePercent = computed(() => (usage.value ? fmtPercent(hitRate.value, 1, '0.0%') : '-'))
 
 const hitRateTone = computed<'ok' | 'info' | 'neutral'>(() => {
   if (hitRate.value >= CACHE_HIT_RATE_BASELINE) return 'ok'
@@ -177,7 +177,7 @@ const cacheStatusTag = computed<{ kind: BadgeKind; label: string }>(() => {
   if (!props.turn) return { kind: 'neutral', label: '等待请求' }
   if (props.turn.status === 'streaming') return { kind: 'info', label: '统计中…' }
   const u = usage.value
-  if (!u || totalInput.value === 0) return { kind: 'neutral', label: '无输入统计' }
+  if (!u || totalInput.value === 0) return { kind: 'neutral', label: '暂无统计' }
   if (u.cacheReadTokens > 0) {
     return hitRate.value >= CACHE_HIT_RATE_BASELINE
       ? { kind: 'ok', label: '达标命中' }
@@ -504,7 +504,7 @@ function openTrace() {
           </div>
           <div class="metric-cell is-cost">
             <span class="m-label">本轮费用</span>
-            <b class="m-val"><Money :value="usage?.costUsd ?? 0" strong /></b>
+            <b class="m-val"><Money v-if="usage" :value="usage.costUsd" strong /><template v-else>-</template></b>
           </div>
         </div>
 
