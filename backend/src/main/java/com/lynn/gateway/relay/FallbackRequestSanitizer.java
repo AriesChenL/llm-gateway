@@ -138,7 +138,7 @@ public final class FallbackRequestSanitizer {
     }
 
     /**
-     * 对跨协议 SDK 路径的统一 {@link CanonicalRequest} 做降级兼容清洗。
+     * 对跨协议转发的统一 {@link CanonicalRequest} 做降级兼容清洗。
      */
     public static CanonicalRequest sanitizeCanonicalRequest(CanonicalRequest request,
                                                             Protocol targetProtocol,
@@ -194,7 +194,10 @@ public final class FallbackRequestSanitizer {
                 request.topP(),
                 request.maxTokens(),
                 request.stopSequences(),
-                cleanedExtra);
+                cleanedExtra,
+                modelSwitched
+                        ? new CanonicalRequest.Options(request.options().responseFormat(), null, request.options().parallelToolCalls())
+                        : request.options());
     }
 
     // ---------- 各协议直通清洗实现 ----------

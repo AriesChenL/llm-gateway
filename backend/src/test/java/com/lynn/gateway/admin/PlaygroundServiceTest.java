@@ -32,13 +32,6 @@ import com.lynn.gateway.repository.RequestLogRepository;
 import com.lynn.gateway.routing.AffinityChannelSelector;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamProperties;
-import com.lynn.gateway.upstream.sdk.AnthropicSdkExecutor;
-import com.lynn.gateway.upstream.sdk.DeepSeekSdkExecutor;
-import com.lynn.gateway.upstream.sdk.GeminiSdkExecutor;
-import com.lynn.gateway.upstream.sdk.GlmSdkExecutor;
-import com.lynn.gateway.upstream.sdk.OpenAiResponsesSdkExecutor;
-import com.lynn.gateway.upstream.sdk.OpenAiSdkExecutor;
-import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -116,30 +109,12 @@ class PlaygroundServiceTest {
         UpstreamClient upstream = new UpstreamClient(upstreamProps);
         track(upstream::shutdown);
 
-        OpenAiSdkExecutor openAiSdk = new OpenAiSdkExecutor(upstreamProps);
-        OpenAiResponsesSdkExecutor openAiResponsesSdk = new OpenAiResponsesSdkExecutor(upstreamProps);
-        AnthropicSdkExecutor anthropicSdk = new AnthropicSdkExecutor(upstreamProps);
-        GeminiSdkExecutor geminiSdk = new GeminiSdkExecutor(upstreamProps);
-        DeepSeekSdkExecutor deepSeekSdk = new DeepSeekSdkExecutor(upstreamProps);
-        GlmSdkExecutor glmSdk = new GlmSdkExecutor(upstreamProps, upstream, glmAdapter, json);
-        VendorSdkRegistry sdkRegistry = new VendorSdkRegistry(List.of(
-                openAiSdk, openAiResponsesSdk, anthropicSdk, geminiSdk, deepSeekSdk, glmSdk));
-        track(() -> {
-            openAiSdk.close();
-            openAiResponsesSdk.close();
-            anthropicSdk.close();
-            geminiSdk.close();
-            deepSeekSdk.close();
-            glmSdk.close();
-        });
-
         PlaygroundService service = new PlaygroundService(
                 catalog,
                 channelRepo,
                 new AffinityChannelSelector(),
                 health,
                 protocols,
-                sdkRegistry,
                 upstream,
                 new PricingCalculator(),
                 logRepo,

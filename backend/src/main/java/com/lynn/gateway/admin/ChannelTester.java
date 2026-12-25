@@ -16,8 +16,6 @@ import com.lynn.gateway.upstream.ProxyConfig;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamOrigin;
 import com.lynn.gateway.upstream.UpstreamResponse;
-import com.lynn.gateway.upstream.sdk.SdkInvocationException;
-import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -41,18 +39,16 @@ public class ChannelTester {
     private final JsonMapper json;
     private final ProtocolRegistry protocols;
     private final EmbeddingRegistry embeddings;
-    private final VendorSdkRegistry sdkRegistry;
     private final AdminAuditService audit;
 
     public ChannelTester(ChannelRepository channels, UpstreamClient upstream, JsonMapper json,
-                         ProtocolRegistry protocols, EmbeddingRegistry embeddings, VendorSdkRegistry sdkRegistry,
+                         ProtocolRegistry protocols, EmbeddingRegistry embeddings,
                          AdminAuditService audit) {
         this.channels = channels;
         this.upstream = upstream;
         this.json = json;
         this.protocols = protocols;
         this.embeddings = embeddings;
-        this.sdkRegistry = sdkRegistry;
         this.audit = audit;
     }
 
@@ -71,10 +67,6 @@ public class ChannelTester {
             if (embOpt.isPresent()) {
                 return probeEmbedding(channel, protocol, embOpt.get(), model, upstreamModel);
             }
-        }
-
-        if (protocol.usesSdkForAdminProbe()) {
-            return sdkRegistry.require(protocol.protocol()).probe(channel, model, upstreamModel);
         }
 
         long started = System.nanoTime();
@@ -154,19 +146,6 @@ public class ChannelTester {
         audit.record("channel.probe_models", "channel", stored == null ? null : Long.toString(stored.getId()),
                 "拉取上游模型列表：" + baseUrl, null, null);
         Channel probe = new Channel(0, "probe", protocol.id(), baseUrl, key, proxyUrl, Map.of(), 0, 1);
-        if (protocol.usesSdkForAdminProbe()) {
-            try {
-                List<String> ids = sdkRegistry.require(protocol.protocol()).listModels(probe);
-                return new UpstreamModels(ids.stream().distinct().sorted().toList());
-            } catch (SdkInvocationException e) {
-                String msg = e.isHttpError()
-                        ? (e.errorBody().contains("HTTP") ? e.errorBody()
-                                : protocol.formatUpstreamModelsError(e.statusCode(), e.errorBody()))
-                        : "cannot reach upstream: " + e.getMessage();
-                throw new GatewayException(502, "upstream_error", msg);
-            }
-        }
-
         try {
             UpstreamResponse res = upstream.get(probe, protocol, protocol.modelsPath());
             byte[] body;

@@ -158,27 +158,6 @@ class TraceDiagnosticsTest {
     }
 
     @Test
-    void captureUpstreamProducesWirePreviewAndMatchesPassthroughHashes() {
-        CanonicalRequest ir = new CanonicalRequest(
-                "glm-5.4",
-                true,
-                List.of(new CanonicalMessage(CanonicalMessage.Role.SYSTEM, List.of(new ContentPart.TextPart("You are GLM")))),
-                List.of(
-                        new CanonicalMessage(CanonicalMessage.Role.USER, List.of(new ContentPart.TextPart("first question"))),
-                        new CanonicalMessage(CanonicalMessage.Role.ASSISTANT, List.of(new ContentPart.TextPart("first answer"))),
-                        new CanonicalMessage(CanonicalMessage.Role.USER, List.of(new ContentPart.TextPart("second question")))),
-                List.of(), null, null, null, null, List.of(), Map.of());
-
-        TracePrefixSnapshot fromSdk = diagnostics.captureUpstream(glm, ir);
-        TracePrefixSnapshot fromPassthrough = diagnostics.captureBody(glm, glm.encodeRequest(ir));
-
-        assertThat(fromSdk.systemHash()).isEqualTo(fromPassthrough.systemHash());
-        assertThat(fromSdk.prefixHash()).isEqualTo(fromPassthrough.prefixHash());
-        assertThat(fromSdk.messageCount()).isEqualTo(4);
-        assertThat(fromSdk.requestPreview()).contains("\"model\":\"glm-5.4\"").contains("second question");
-    }
-
-    @Test
     void redactsBase64ImagesWithoutMutatingOriginalBodyOrCollidingHashes() {
         String imgA = "A".repeat(200);
         String imgB = "B".repeat(200);

@@ -3,6 +3,7 @@ package com.lynn.gateway.protocol;
 import com.lynn.gateway.domain.Usage;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
+import com.lynn.gateway.protocol.ir.CanonicalTool;
 import com.lynn.gateway.protocol.ir.StopReason;
 import com.lynn.gateway.protocol.ir.StreamDecoder;
 import com.lynn.gateway.protocol.ir.StreamEncoder;
@@ -12,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -38,15 +40,6 @@ public interface ProtocolAdapter {
     /** 是否作为对外标准入口协议（支持 {@code /v1/*} 入口解码、编码以及 Playground 入口调试）。 */
     default boolean supportsIngress() {
         return false;
-    }
-
-    /**
-     * 后台「测试渠道」与「拉取上游模型」是否优先通过官方 SDK 执行器完成。
-     * 默认仅非入口直通协议（如 Gemini / DeepSeek / GLM 及未来新增的纯上游厂商协议）走官方 SDK，
-     * 新增厂商协议无需修改 {@code ChannelTester}。
-     */
-    default boolean usesSdkForAdminProbe() {
-        return !supportsIngress();
     }
 
     /** 协议默认请求路径（静态路径或模板路径）。 */
@@ -76,6 +69,9 @@ public interface ProtocolAdapter {
             JsonNode val = "stream_options".equals(e.getKey()) && e.getValue().isObject()
                     ? e.getValue().deepCopy() : e.getValue();
             copy.set(e.getKey(), val);
+        }
+        for (String history : List.of("messages", "input")) {
+            if (copy.has(history)) copy.set(history, ToolCallIds.stripSignatures(copy.get(history)));
         }
         copy.put("model", upstreamModel);
         prepare(copy, stream);
@@ -154,6 +150,30 @@ public interface ProtocolAdapter {
     /** 按本协议格式生成的错误响应体。 */
     String errorBody(String type, String message);
 
+    /** 把上游错误转成本协议的错误体：类型按 HTTP 状态给，上下文超长用客户端认得的写法，便于它自动压缩重试。 */
+    default String upstreamErrorBody(int status, String message) {
+        return errorBody(errorType(status), message);
+    }
+
+    static String errorType(int status) {
+        return switch (status) {
+            case 401 -> "authentication_error";
+            case 403 -> "permission_error";
+            case 404 -> "not_found_error";
+            case 413 -> "request_too_large";
+            case 429 -> "rate_limit_error";
+            case 529 -> "overloaded_error";
+            default -> status >= 500 ? "api_error" : "invalid_request_error";
+        };
+    }
+
+    static boolean isContextOverflow(String message) {
+        String m = message.toLowerCase(Locale.ROOT);
+        return m.contains("context_length_exceeded") || m.contains("prompt is too long")
+                || m.contains("maximum context length") || m.contains("exceeds the context window")
+                || m.contains("input token count");
+    }
+
     /** 流式响应已经开始后出错时，告诉调用方内容不完整的 SSE 帧。 */
     default String streamErrorFrame(String type, String message) {
         return "data: " + errorBody(type, message) + "\n\n";
@@ -186,6 +206,16 @@ public interface ProtocolAdapter {
 
     /** 创建有状态的上游 SSE 流式解码器。 */
     StreamDecoder newStreamDecoder(String externalModel);
+
+    /** 编码非流式响应；{@code tools} 是本次请求声明的工具，用来还原被改写过的工具形态。 */
+    default ObjectNode encodeResponse(CanonicalResponse response, List<CanonicalTool> tools) {
+        return encodeResponse(response);
+    }
+
+    /** 创建流式编码器；{@code tools} 含义同 {@link #encodeResponse(CanonicalResponse, List)}。 */
+    default StreamEncoder newStreamEncoder(String externalModel, List<CanonicalTool> tools) {
+        return newStreamEncoder(externalModel);
+    }
 
     /** 创建有状态的入口 SSE 流式编码器。 */
     default StreamEncoder newStreamEncoder(String externalModel) {

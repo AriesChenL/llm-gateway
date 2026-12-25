@@ -50,7 +50,6 @@ class ProtocolRegistryTest {
         assertThat(registry.requireIngress("openai_responses").protocol()).isEqualTo(Protocol.OPENAI_RESPONSES);
         assertThat(registry.requireIngress("anthropic").protocol()).isEqualTo(Protocol.ANTHROPIC);
 
-        // 非入口上游协议默认通过官方 SDK 探活/拉取模型，无需在 ChannelTester 中硬编码分支
         assertThat(registry.findIngress("gemini")).isEmpty();
         assertThat(registry.findIngress("deepseek")).isEmpty();
         assertThat(registry.findIngress("glm")).isEmpty();
@@ -58,12 +57,6 @@ class ProtocolRegistryTest {
                 .isInstanceOf(GatewayException.class)
                 .hasMessageContaining("ingress protocol must be one of [anthropic, openai, openai_responses]");
 
-        assertThat(registry.require("openai").usesSdkForAdminProbe()).isFalse();
-        assertThat(registry.require("openai_responses").usesSdkForAdminProbe()).isFalse();
-        assertThat(registry.require("anthropic").usesSdkForAdminProbe()).isFalse();
-        assertThat(registry.require("gemini").usesSdkForAdminProbe()).isTrue();
-        assertThat(registry.require("deepseek").usesSdkForAdminProbe()).isTrue();
-        assertThat(registry.require("glm").usesSdkForAdminProbe()).isTrue();
     }
 
     @Test

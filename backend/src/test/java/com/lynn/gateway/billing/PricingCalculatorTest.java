@@ -385,13 +385,6 @@ class PricingCalculatorTest {
         assertThat(json3).doesNotContain("\"empty\"");
         PricingRules back3 = j3.readValue(json3, PricingRules.class);
         assertThat(back3).isEqualTo(original);
-
-        // Jackson 2 (classpath 兼容)
-        com.fasterxml.jackson.databind.ObjectMapper j2 = new com.fasterxml.jackson.databind.ObjectMapper();
-        String json2 = j2.writeValueAsString(original);
-        assertThat(json2).doesNotContain("\"empty\"");
-        PricingRules back2 = j2.readValue(json2, PricingRules.class);
-        assertThat(back2).isEqualTo(original);
     }
 
     private static void assertBadRequest(PricingRules rules) {

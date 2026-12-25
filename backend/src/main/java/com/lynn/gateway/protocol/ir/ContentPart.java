@@ -1,9 +1,11 @@
 package com.lynn.gateway.protocol.ir;
 
+import java.util.List;
+import java.util.stream.Collectors;
 import tools.jackson.databind.JsonNode;
 
 /**
- * 内部统一内容块（Canonical IR）：覆盖普通文本、深度思考/推理内容、多模态图片、工具调用与工具结果。
+ * 内部统一内容块（Canonical IR）：覆盖普通文本、深度思考/推理内容、图片与文件、工具调用与工具结果。
  */
 public sealed interface ContentPart {
 
@@ -33,13 +35,34 @@ public sealed interface ContentPart {
         }
     }
 
+    /** 文件（如 PDF）：base64 内联数据或远程 URL。 */
+    record FilePart(String mimeType, String base64Data, String url, String filename) implements ContentPart {
+        public String dataUri() {
+            return "data:" + mimeType + ";base64," + base64Data;
+        }
+    }
+
     /** 模型发起的工具调用。 */
     record ToolCallPart(String id, String name, JsonNode arguments) implements ContentPart {}
 
-    /** 调用方回传的工具执行结果。 */
-    record ToolResultPart(String toolCallId, String name, String content, boolean isError) implements ContentPart {
+    /** 调用方回传的工具执行结果，可同时包含文本、图片与文件。 */
+    record ToolResultPart(String toolCallId, String name, List<ContentPart> content, boolean isError) implements ContentPart {
         public ToolResultPart {
-            content = content == null ? "" : content;
+            content = content == null ? List.of() : List.copyOf(content);
+        }
+
+        public ToolResultPart(String toolCallId, String name, String text, boolean isError) {
+            this(toolCallId, name, text == null || text.isEmpty() ? List.of() : List.of(new TextPart(text)), isError);
+        }
+
+        public String text() {
+            return content.stream().filter(TextPart.class::isInstance).map(p -> ((TextPart) p).text())
+                    .collect(Collectors.joining("\n"));
+        }
+
+        /** 文本以外的内容；多数协议的工具结果只能放文本，要另找位置放。 */
+        public List<ContentPart> media() {
+            return content.stream().filter(p -> !(p instanceof TextPart)).toList();
         }
     }
 }

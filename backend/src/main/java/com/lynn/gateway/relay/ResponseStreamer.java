@@ -1,7 +1,6 @@
 package com.lynn.gateway.relay;
 
 import com.lynn.gateway.billing.TokenEstimator;
-import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.observability.ResponsePreviewCapture;
 import com.lynn.gateway.observability.TraceProperties;
@@ -10,12 +9,11 @@ import com.lynn.gateway.protocol.embedding.EmbeddingAdapter;
 import com.lynn.gateway.protocol.ir.CanonicalRequest;
 import com.lynn.gateway.protocol.ir.CanonicalResponse;
 import com.lynn.gateway.protocol.ir.CanonicalStreamEvent;
+import com.lynn.gateway.protocol.ir.CanonicalTool;
 import com.lynn.gateway.protocol.ir.CanonicalUsage;
+import com.lynn.gateway.protocol.ir.StreamDecoder;
 import com.lynn.gateway.protocol.ir.StreamEncoder;
 import com.lynn.gateway.upstream.UpstreamResponse;
-import com.lynn.gateway.upstream.sdk.SdkInvocationException;
-import com.lynn.gateway.upstream.sdk.VendorSdkExecutor;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -25,7 +23,6 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -37,7 +34,7 @@ import tools.jackson.databind.node.ObjectNode;
  * 把上游响应转给调用方，顺带读取用量：
  * <ul>
  *   <li>入口与上游协议一致时，保持零损耗原样透传</li>
- *   <li>跨协议或官方 SDK 路径时，将统一 IR 响应/实时流事件编码回入口协议格式</li>
+ *   <li>跨协议时，经统一 IR 解码上游响应并编码回入口协议格式</li>
  * </ul>
  * 读上游出错抛 {@link UpstreamStreamException}，写调用方出错抛 {@link ClientDisconnectedException}，
  * 方便熔断器区分是谁的问题。
@@ -194,72 +191,99 @@ public class ResponseStreamer {
         write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
     }
 
-    /** 将官方 SDK 返回的统一非流式响应编码为入口协议 JSON 并返回。 */
-    public void writeCanonicalResponse(RelayContext ctx, CanonicalResponse canonical) throws IOException {
+    /** 将统一非流式响应编码为入口协议 JSON 并返回。 */
+    private void writeCanonicalResponse(RelayContext ctx, CanonicalResponse canonical, List<CanonicalTool> tools) throws IOException {
         canonical.usage().applyTo(ctx.usage());
         if (ctx.usage().output == 0) ctx.deliveredTokens(TokenEstimator.ofJson(json.valueToTree(canonical.content())));
         ctx.responsePreview(ResponsePreviewCapture.fromCanonical(canonical, traceProperties, json));
-        ObjectNode encoded = ctx.protocol().encodeResponse(canonical);
+        ObjectNode encoded = ctx.protocol().encodeResponse(canonical, tools);
         HttpServletResponse res = ctx.response();
         res.setStatus(200);
         res.setContentType("application/json");
         writeBody(res.getOutputStream(), json.writeValueAsBytes(encoded));
     }
 
-    /**
-     * 通过厂商官方 SDK 发起流式调用，并把逐帧统一流事件实时编码为入口协议 SSE 输出。
-     *
-     * <p>响应头延迟到第一帧到达时才提交，提交前先执行 {@code onBeforeCommit}（切换计价模型、记录渠道）：
-     * <ul>
-     *   <li>首字节前的 401/429/5xx 等错误原样抛出 {@link SdkInvocationException}，由 {@code ForwardFilter} 切换渠道；</li>
-     *   <li>首字节已发出后中断，包装为 {@link UpstreamStreamException} 记录流故障；</li>
-     *   <li>开启内容检测且后面还有候选时，先缓冲首段内容，命中空响应 / 拒答就放弃，不污染 {@code ctx.usage()}。</li>
-     * </ul>
-     */
-    public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
-                              String externalModel, FallbackPolicy.FallbackTriggers triggers,
-                              boolean allowContentFallback, HttpServletRequest clientReq, Runnable onBeforeCommit)
-            throws SdkInvocationException, IOException {
-        StreamEncoder encoder = ctx.protocol().newStreamEncoder(externalModel);
-        ResponsePreviewCapture.StreamCollector previewCollector =
-                ResponsePreviewCapture.newStreamCollector(traceProperties, json);
+    /** 跨协议转发成功的响应：上游协议 → 统一 IR → 入口协议，流式与非流式共用同一套失败判定。 */
+    public void translate(RelayContext ctx, ProtocolAdapter upstreamProtocol, UpstreamResponse upstream,
+                          CanonicalRequest request, String externalModel, FallbackPolicy.FallbackTriggers triggers,
+                          boolean allowContentFallback, Runnable onBeforeCommit) throws IOException {
         boolean inspect = allowContentFallback && triggers != null && triggers.needsResponseInspection();
-        ResponseQualityInspector.StreamQualityGate gate =
-                inspect ? new ResponseQualityInspector.StreamQualityGate(triggers) : null;
-        SdkFrameWriter out = new SdkFrameWriter(ctx, onBeforeCommit, !inspect);
-        AtomicReference<ResponseFallbackTriggeredException> triggeredRef = new AtomicReference<>();
-
-        try {
-            sdk.stream(channel, request, clientReq, event -> {
-                previewCollector.onCanonicalEvent(event);
-                if (gate != null && !gate.released()) {
-                    try {
-                        gate.onCanonicalEvent(event);
-                    } catch (ResponseFallbackTriggeredException ex) {
-                        // 有的 SDK 会把回调里的异常包一层，这里留一份原样抛出
-                        triggeredRef.set(ex);
-                        throw ex;
-                    }
-                    out.accept(event, encoder.encode(event));
-                    if (gate.released()) out.release();
-                    return;
+        try (InputStream in = upstream.body()) {
+            if (ctx.stream()) {
+                translateStream(ctx, upstreamProtocol, in, request, externalModel,
+                        inspect ? new ResponseQualityInspector.StreamQualityGate(triggers) : null, onBeforeCommit);
+                return;
+            }
+            byte[] body = readAll(in);
+            rejectErrorBody(body);
+            CanonicalResponse decoded;
+            try {
+                decoded = upstreamProtocol.decodeResponse(json.readTree(body), externalModel);
+            } catch (JacksonException e) {
+                throw new UpstreamStreamException("upstream returned a malformed body: " + snippet(body), false);
+            }
+            if (inspect) {
+                ResponseQualityInspector.InspectionResult check = ResponseQualityInspector.inspectCanonical(decoded, triggers);
+                if (check.rejected()) {
+                    throw new ResponseFallbackTriggeredException(check.fallbackReasonCode(), check.detail());
                 }
-                out.accept(event, encoder.encode(event));
-            });
+            }
+            onBeforeCommit.run();
+            writeCanonicalResponse(ctx, decoded, request.tools());
+        }
+    }
+
+    /**
+     * 逐帧解码上游 SSE 并实时编码为入口协议输出。响应头延迟到第一帧输出时才提交；
+     * 上游报错、断流或缺结束标记一律抛出 {@link UpstreamStreamException}，绝不补一个「正常结束」。
+     */
+    private void translateStream(RelayContext ctx, ProtocolAdapter upstreamProtocol, InputStream in,
+                                 CanonicalRequest request, String externalModel,
+                                 ResponseQualityInspector.StreamQualityGate gate, Runnable onBeforeCommit)
+            throws IOException {
+        StreamDecoder decoder = upstreamProtocol.newStreamDecoder(externalModel);
+        StreamEncoder encoder = ctx.protocol().newStreamEncoder(externalModel, request.tools());
+        ResponsePreviewCapture.StreamCollector collector =
+                ResponsePreviewCapture.newStreamCollector(traceProperties, json);
+        FrameWriter out = new FrameWriter(ctx, onBeforeCommit, gate == null);
+        BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        boolean finished = false;
+        try {
+            String line;
+            while ((line = readLine(reader)) != null) {
+                if (!line.startsWith("data:")) continue;
+                JsonNode data = parseData(line.substring(5).trim());
+                if (data == null) continue;
+                String error = StreamSignals.errorOf(data);
+                if (error != null) throw new UpstreamStreamException("upstream reported an error: " + error, false);
+                for (CanonicalStreamEvent event : decoder.decode(data)) {
+                    finished |= event instanceof CanonicalStreamEvent.MessageEnd;
+                    collector.onCanonicalEvent(event);
+                    if (gate != null && !gate.released()) gate.onCanonicalEvent(event);
+                    out.accept(event, encoder.encode(event));
+                    if (gate != null && gate.released()) out.release();
+                }
+            }
+            if (!finished) throw new UpstreamStreamException("upstream closed the stream before it finished", false);
             if (gate != null && !gate.released()) gate.onStreamEnd();
             out.accept(null, encoder.finish());
             out.release();
-        } catch (SdkInvocationException e) {
-            if (triggeredRef.get() != null) throw triggeredRef.get();
-            if (out.committed()) throw new UpstreamStreamException(new IOException(e.getMessage(), e));
-            throw e;
         } finally {
-            finishPreview(ctx, previewCollector);
+            finishPreview(ctx, collector);
+        }
+    }
+
+    private JsonNode parseData(String data) {
+        if (data.isEmpty() || "[DONE]".equals(data)) return null;
+        try {
+            return json.readTree(data);
+        } catch (JacksonException e) {
+            return null;
         }
     }
 
     /** 把编码好的 SSE 帧写给调用方；放行之前先缓冲，用量也等放行后才计入。 */
-    private static final class SdkFrameWriter {
+    private static final class FrameWriter {
         private final RelayContext ctx;
         private final Runnable onBeforeCommit;
         private final List<String> buffered = new ArrayList<>();
@@ -267,13 +291,11 @@ public class ResponseStreamer {
         private boolean released;
         private boolean committed;
 
-        SdkFrameWriter(RelayContext ctx, Runnable onBeforeCommit, boolean released) {
+        FrameWriter(RelayContext ctx, Runnable onBeforeCommit, boolean released) {
             this.ctx = ctx;
             this.onBeforeCommit = onBeforeCommit;
             this.released = released;
         }
-
-        boolean committed() { return committed; }
 
         void accept(CanonicalStreamEvent event, List<String> frames) throws ClientDisconnectedException {
             if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
@@ -351,19 +373,9 @@ public class ResponseStreamer {
         } else {
             res.setContentType("application/json");
             String msg = upstreamProtocol.extractErrorMessage(body);
-            byte[] translated = ctx.protocol().errorBody("upstream_error", msg).getBytes(StandardCharsets.UTF_8);
+            byte[] translated = ctx.protocol().upstreamErrorBody(status, msg).getBytes(StandardCharsets.UTF_8);
             writeBody(res.getOutputStream(), translated);
         }
-    }
-
-    /** 把官方 SDK 返回的非故障 4xx 错误转成入口协议错误体返回。 */
-    public void writeSdkClientError(RelayContext ctx, int status, String message) throws IOException {
-        HttpServletResponse res = ctx.response();
-        res.setStatus(status);
-        res.setContentType("application/json");
-        ctx.failed(null, message);
-        byte[] translated = ctx.protocol().errorBody("upstream_error", message).getBytes(StandardCharsets.UTF_8);
-        writeBody(res.getOutputStream(), translated);
     }
 
     /** 读完上游响应体，读失败算上游故障。 */

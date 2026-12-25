@@ -39,12 +39,18 @@ final class PlaygroundStreamAccumulator {
     private String id = "";
     private StopReason stopReason = StopReason.STOP;
     private String nativeFinishReason;
+    private boolean finished;
     private CanonicalUsage usage = CanonicalUsage.EMPTY;
 
     PlaygroundStreamAccumulator(String externalModel, ProtocolAdapter ingressAdapter, JsonMapper json) {
         this.externalModel = externalModel;
         this.ingressAdapter = ingressAdapter;
         this.json = json;
+    }
+
+    /** 是否收到过结束标记；没有就说明内容被截断。 */
+    boolean finished() {
+        return finished;
     }
 
     void captureNativeFinishReason(JsonNode node) {
@@ -79,7 +85,10 @@ final class PlaygroundStreamAccumulator {
                 acc.completeArgs = tc.arguments();
             }
             case CanonicalStreamEvent.UsageDelta ud -> this.usage = ud.usage();
-            case CanonicalStreamEvent.MessageEnd end -> this.stopReason = end.stopReason();
+            case CanonicalStreamEvent.MessageEnd end -> {
+                this.stopReason = end.stopReason();
+                this.finished = true;
+            }
         }
     }
 

@@ -21,6 +21,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -34,6 +36,10 @@ import tools.jackson.databind.node.ObjectNode;
 public class AnthropicMessagesAdapter implements ProtocolAdapter {
     private static final String DEFAULT_VERSION = "2023-06-01";
     private static final int DEFAULT_MAX_TOKENS = 4096;
+    /** 由网关补在非 Anthropic 模型思考块上的签名。 */
+    private static final String FOREIGN_SIGNATURE = "llmgw-foreign-thinking";
+    private static final Pattern MODEL_VERSION =
+            Pattern.compile("(?:opus|sonnet|haiku|fable|mythos)-(\\d{1,2})(?:-(\\d{1,2}))?(?!\\d)");
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @Override
@@ -191,6 +197,13 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
     }
 
     @Override
+    public String upstreamErrorBody(int status, String message) {
+        // Claude Code 靠这句话识别上下文超长并自动压缩
+        return errorBody(ProtocolAdapter.errorType(status), ProtocolAdapter.isContextOverflow(message)
+                && !message.contains("prompt is too long") ? "prompt is too long: " + message : message);
+    }
+
+    @Override
     public String streamErrorFrame(String type, String message) {
         return "event: error\n" + ProtocolAdapter.super.streamErrorFrame(type, message);
     }
@@ -234,20 +247,31 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
         for (JsonNode m : body.path("messages")) {
             if (!m.isObject()) continue;
             String roleStr = m.path("role").asString("user");
-            CanonicalMessage.Role role = "assistant".equals(roleStr)
-                    ? CanonicalMessage.Role.ASSISTANT : CanonicalMessage.Role.USER;
+            CanonicalMessage.Role role = switch (roleStr) {
+                case "assistant" -> CanonicalMessage.Role.ASSISTANT;
+                case "system" -> CanonicalMessage.Role.SYSTEM; // Claude Code 会在对话中途插入系统提醒
+                default -> CanonicalMessage.Role.USER;
+            };
             List<ContentPart> parts = decodeContentBlocks(m.get("content"));
             messages.add(new CanonicalMessage(role, parts));
         }
 
         List<CanonicalTool> tools = new ArrayList<>();
+        String serverTool = null;
         for (JsonNode t : body.path("tools")) {
             if (!t.isObject()) continue;
+            String type = t.path("type").asString("custom");
+            if (!"custom".equals(type)) {
+                serverTool = type;
+                continue;
+            }
             String name = t.path("name").asString("");
             if (!name.isEmpty()) {
                 tools.add(new CanonicalTool(name, t.path("description").asString(""), t.get("input_schema")));
             }
         }
+        // web_search 等由 Anthropic 服务端执行，其他上游没有；只剩它时继续发出去只会得到编造的结果
+        if (tools.isEmpty() && serverTool != null) throw MediaParts.unsupported("server tool " + serverTool);
 
         CanonicalToolChoice toolChoice = decodeToolChoice(body.get("tool_choice"));
         Double temperature = body.path("temperature").isNumber() ? body.get("temperature").asDouble() : null;
@@ -260,7 +284,50 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
         }
 
         return new CanonicalRequest(upstreamModel, stream, systemMessages, messages, tools, toolChoice,
-                temperature, topP, maxTokens, stopSequences, Map.of());
+                temperature, topP, maxTokens, stopSequences, Map.of(), decodeOptions(body));
+    }
+
+    private static CanonicalRequest.Options decodeOptions(ObjectNode body) {
+        JsonNode output = body.path("output_config");
+        JsonNode format = output.path("format").isObject() ? output.path("format") : body.path("output_format");
+        CanonicalRequest.ResponseFormat responseFormat = "json_schema".equals(format.path("type").asString(""))
+                ? new CanonicalRequest.ResponseFormat("response", format.get("schema"), true) : null;
+        String effort = output.path("effort").asString("");
+        JsonNode thinking = body.path("thinking");
+        if ("disabled".equals(thinking.path("type").asString(""))) {
+            effort = "none";
+        } else if (effort.isEmpty() && thinking.path("budget_tokens").isNumber()) {
+            long budget = thinking.get("budget_tokens").asLong();
+            effort = budget <= 4096 ? "low" : budget <= 16384 ? "medium" : "high";
+        }
+        JsonNode noParallel = body.path("tool_choice").path("disable_parallel_tool_use");
+        return new CanonicalRequest.Options(responseFormat, effort.isEmpty() ? null : effort,
+                noParallel.isBoolean() ? !noParallel.asBoolean() : null);
+    }
+
+    /** 历史里由网关补签的思考块来自别的模型，官方上游校验签名会 400，直通前去掉。 */
+    @Override
+    public ObjectNode preparePassthroughBody(ObjectNode originalBody, String upstreamModel, boolean stream) {
+        ObjectNode copy = ProtocolAdapter.super.preparePassthroughBody(originalBody, upstreamModel, stream);
+        ArrayNode messages = JsonNodeFactory.instance.arrayNode();
+        boolean changed = false;
+        for (JsonNode message : copy.path("messages")) {
+            ArrayNode kept = JsonNodeFactory.instance.arrayNode();
+            for (JsonNode block : message.path("content")) {
+                if (!block.path("signature").asString("").startsWith(FOREIGN_SIGNATURE)) kept.add(block);
+            }
+            if (!message.path("content").isArray() || kept.size() == message.path("content").size()) {
+                messages.add(message);
+                continue;
+            }
+            changed = true;
+            if (kept.isEmpty()) continue;
+            ObjectNode cleaned = ((ObjectNode) message).deepCopy();
+            cleaned.set("content", kept);
+            messages.add(cleaned);
+        }
+        if (changed) copy.set("messages", messages);
+        return copy;
     }
 
     // ---------- IR 编码：CanonicalRequest → Anthropic Messages 请求 ----------
@@ -269,20 +336,24 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
     public ObjectNode encodeRequest(CanonicalRequest request) {
         ObjectNode body = JsonNodeFactory.instance.objectNode()
                 .put("model", request.model())
-                .put("max_tokens", request.maxTokens() != null ? request.maxTokens() : DEFAULT_MAX_TOKENS);
+                .put("max_tokens", request.maxTokens() != null ? request.maxTokens() : defaultMaxTokens(request.model()));
         if (request.stream()) body.put("stream", true);
 
         String sys = request.joinedSystemText();
-        if (!sys.isEmpty()) body.put("system", sys);
+        CanonicalRequest.ResponseFormat format = request.options().responseFormat();
+        if (format != null && format.schema() == null) {
+            sys = (sys.isEmpty() ? "" : sys + "\n\n") + AbstractOpenAiChatAdapter.jsonInstruction(format);
+        }
+        if (!sys.isEmpty()) body.putArray("system").addObject().put("type", "text").put("text", sys);
 
         ArrayNode messagesArr = body.putArray("messages");
         String lastRole = null;
         ArrayNode lastBlocks = null;
 
         for (CanonicalMessage msg : request.messages()) {
-            if (msg.role() == CanonicalMessage.Role.SYSTEM) continue;
+            // 中途的系统提醒并入 user 消息，不能丢
             String anthropicRole = msg.role() == CanonicalMessage.Role.ASSISTANT ? "assistant" : "user";
-            List<ObjectNode> blocks = encodeAnthropicBlocks(msg);
+            List<ObjectNode> blocks = encodeAnthropicBlocks(msg.parts());
             if (blocks.isEmpty()) continue;
 
             if (anthropicRole.equals(lastRole)) {
@@ -296,7 +367,8 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
             }
         }
 
-        if (request.temperature() != null) body.put("temperature", request.temperature());
+        // OpenAI 的取值范围是 0-2，Anthropic 是 0-1
+        if (request.temperature() != null) body.put("temperature", Math.min(1.0, request.temperature()));
         if (request.topP() != null) body.put("top_p", request.topP());
         if (!request.stopSequences().isEmpty()) {
             ArrayNode stops = body.putArray("stop_sequences");
@@ -327,7 +399,59 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
             }
         }
 
+        applyOptions(body, request);
+        // OpenAI 类客户端没有办法标记缓存断点，多轮对话由网关补上，否则每一轮都按全价输入计费
+        if (request.messages().size() > 1 || !request.tools().isEmpty()) {
+            markCacheable(body.path("system"));
+            markCacheable(messagesArr.path(messagesArr.size() - 1).path("content"));
+        }
         return body;
+    }
+
+    private static void applyOptions(ObjectNode body, CanonicalRequest request) {
+        CanonicalRequest.Options options = request.options();
+        if (options.responseFormat() != null && options.responseFormat().schema() != null) {
+            ObjectNode format = body.withObject("/output_config").putObject("format").put("type", "json_schema");
+            format.set("schema", options.responseFormat().schema());
+        }
+        if (options.reasoningEffort() != null && supportsEffort(request.model())) {
+            body.withObject("/output_config").put("effort", switch (options.reasoningEffort()) {
+                case "none", "minimal" -> "low";
+                case "xhigh" -> supportsXhigh(request.model()) ? "xhigh" : "high";
+                default -> options.reasoningEffort();
+            });
+        }
+        if (Boolean.FALSE.equals(options.parallelToolCalls()) && !request.tools().isEmpty()) {
+            ObjectNode choice = body.withObject("/tool_choice");
+            if (!choice.has("type")) choice.put("type", "auto");
+            if (!"none".equals(choice.path("type").asString(""))) choice.put("disable_parallel_tool_use", true);
+        }
+    }
+
+    private static void markCacheable(JsonNode blocks) {
+        if (blocks.path(blocks.size() - 1) instanceof ObjectNode last) {
+            last.putObject("cache_control").put("type", "ephemeral");
+        }
+    }
+
+    /** 老模型的输出上限很低，其余给足，避免长代码被截断。 */
+    private static int defaultMaxTokens(String model) {
+        return model.contains("claude-3") ? DEFAULT_MAX_TOKENS : 32_000;
+    }
+
+    /** Opus 4.5、4.6 及以后的模型才接受 effort（platform.claude.com/docs/en/build-with-claude/effort）。 */
+    private static boolean supportsEffort(String model) {
+        return version(model) >= 406 || model.contains("opus-4-5");
+    }
+
+    private static boolean supportsXhigh(String model) {
+        return version(model) >= 407;
+    }
+
+    /** claude-opus-4-7 → 407；识别不出时按不支持处理。 */
+    private static int version(String model) {
+        Matcher m = MODEL_VERSION.matcher(model);
+        return m.find() ? Integer.parseInt(m.group(1)) * 100 + (m.group(2) == null ? 0 : Integer.parseInt(m.group(2))) : 0;
     }
 
     // ---------- IR 解码：Anthropic Messages 非流式响应 → CanonicalResponse ----------
@@ -382,7 +506,8 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
             switch (part) {
                 case ContentPart.ReasoningPart r -> {
                     if (!r.text().isEmpty()) {
-                        contentArr.addObject().put("type", "thinking").put("thinking", r.text());
+                        contentArr.addObject().put("type", "thinking").put("thinking", r.text())
+                                .put("signature", FOREIGN_SIGNATURE);
                     }
                 }
                 case ContentPart.TextPart t -> {
@@ -514,13 +639,6 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
                 default -> {}
             }
             return out;
-        }
-
-        @Override
-        public List<CanonicalStreamEvent> finish() {
-            if (finished) return List.of();
-            finished = true;
-            return List.of(new CanonicalStreamEvent.MessageEnd(sawToolCalls ? StopReason.TOOL_CALLS : StopReason.STOP));
         }
     }
 
@@ -703,6 +821,13 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
 
         private void closeCurrentBlock(List<String> frames) {
             if (openKind == OpenKind.NONE) return;
+            if (openKind == OpenKind.THINKING) {
+                // 客户端只会回传带签名的思考块，DeepSeek 等上游下一轮又必须拿到它
+                ObjectNode signed = JsonNodeFactory.instance.objectNode()
+                        .put("type", "content_block_delta").put("index", openBlockIndex);
+                signed.putObject("delta").put("type", "signature_delta").put("signature", FOREIGN_SIGNATURE);
+                frames.add(sse("content_block_delta", signed));
+            }
             ObjectNode stop = JsonNodeFactory.instance.objectNode()
                     .put("type", "content_block_stop")
                     .put("index", openBlockIndex);
@@ -753,9 +878,11 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
                     case "tool_result" -> {
                         String id = b.path("tool_use_id").asString("");
                         boolean isError = b.path("is_error").asBoolean(false);
-                        String text = extractToolResultText(b.get("content"));
-                        parts.add(new ContentPart.ToolResultPart(id, null, text, isError));
+                        parts.add(new ContentPart.ToolResultPart(id, null, decodeContentBlocks(b.get("content")), isError));
                     }
+                    case "document" -> parts.add(decodeDocument(b));
+                    case "tool_reference" -> parts.add(new ContentPart.TextPart(
+                            "Tool available: " + b.path("tool_name").asString("")));
                     default -> {}
                 }
             }
@@ -763,29 +890,35 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
         return parts;
     }
 
-    private static String extractToolResultText(JsonNode content) {
-        if (content == null || content.isNull()) return "";
-        if (content.isString()) return content.asString("");
-        if (content.isArray()) {
-            StringBuilder sb = new StringBuilder();
-            for (JsonNode b : content) {
-                String text = b.path("text").asString("");
-                if (!text.isEmpty()) {
-                    if (!sb.isEmpty()) sb.append('\n');
-                    sb.append(text);
-                }
-            }
-            return sb.toString();
-        }
-        return content.toString();
+    private static ContentPart decodeDocument(JsonNode block) {
+        JsonNode src = block.path("source");
+        String title = block.path("title").asString(null);
+        return switch (src.path("type").asString("")) {
+            case "base64" -> new ContentPart.FilePart(src.path("media_type").asString("application/pdf"),
+                    src.path("data").asString(""), null, title);
+            case "url" -> new ContentPart.FilePart("application/pdf", null, src.path("url").asString(""), title);
+            case "text" -> new ContentPart.TextPart(src.path("data").asString(""));
+            default -> throw MediaParts.unsupported("documents with source type " + src.path("type").asString(""));
+        };
     }
 
-    private static List<ObjectNode> encodeAnthropicBlocks(CanonicalMessage msg) {
+    private static ObjectNode encodeDocument(ContentPart.FilePart file) {
+        if (!"application/pdf".equals(file.mimeType())) throw MediaParts.unsupported("files of type " + file.mimeType());
+        ObjectNode node = JsonNodeFactory.instance.objectNode().put("type", "document");
+        if (file.filename() != null) node.put("title", file.filename());
+        ObjectNode source = node.putObject("source");
+        if (file.url() != null) source.put("type", "url").put("url", file.url());
+        else source.put("type", "base64").put("media_type", file.mimeType()).put("data", file.base64Data());
+        return node;
+    }
+
+    private static List<ObjectNode> encodeAnthropicBlocks(List<ContentPart> parts) {
         List<ObjectNode> blocks = new ArrayList<>();
-        for (ContentPart part : msg.parts()) {
+        for (ContentPart part : parts) {
             switch (part) {
                 case ContentPart.TextPart t -> {
-                    if (!t.text().isEmpty() || msg.parts().size() == 1) {
+                    // Anthropic 不接受空文本块
+                    if (!t.text().isBlank()) {
                         blocks.add(JsonNodeFactory.instance.objectNode().put("type", "text").put("text", t.text()));
                     }
                 }
@@ -806,10 +939,11 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
                         blocks.add(node);
                     }
                 }
+                case ContentPart.FilePart file -> blocks.add(encodeDocument(file));
                 case ContentPart.ToolCallPart tc -> {
                     ObjectNode node = JsonNodeFactory.instance.objectNode()
                             .put("type", "tool_use")
-                            .put("id", tc.id() != null && !tc.id().isEmpty() ? tc.id() : "toolu_" + shortId())
+                            .put("id", ToolCallIds.forUpstream(tc.id()))
                             .put("name", tc.name());
                     node.set("input", tc.arguments() != null && tc.arguments().isObject()
                             ? tc.arguments() : JsonNodeFactory.instance.objectNode());
@@ -818,8 +952,9 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
                 case ContentPart.ToolResultPart tr -> {
                     ObjectNode node = JsonNodeFactory.instance.objectNode()
                             .put("type", "tool_result")
-                            .put("tool_use_id", tr.toolCallId() != null ? tr.toolCallId() : "")
-                            .put("content", tr.content());
+                            .put("tool_use_id", ToolCallIds.forUpstream(tr.toolCallId()));
+                    if (tr.media().isEmpty()) node.put("content", tr.text());
+                    else encodeAnthropicBlocks(tr.content()).forEach(node.withArray("/content")::add);
                     if (tr.isError()) node.put("is_error", true);
                     blocks.add(node);
                 }
@@ -847,7 +982,8 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
             return StopReason.TOOL_CALLS;
         }
         return switch (reason == null ? "" : reason) {
-            case "max_tokens" -> StopReason.LENGTH;
+            case "max_tokens", "model_context_window_exceeded" -> StopReason.LENGTH;
+            case "refusal" -> StopReason.CONTENT_FILTER;
             case "tool_use" -> StopReason.TOOL_CALLS;
             case "end_turn", "stop_sequence", "" -> StopReason.STOP;
             default -> StopReason.OTHER;
@@ -856,7 +992,8 @@ public class AnthropicMessagesAdapter implements ProtocolAdapter {
 
     private static String toAnthropicStopReason(StopReason reason) {
         return switch (reason == null ? StopReason.STOP : reason) {
-            case STOP, CONTENT_FILTER, OTHER -> "end_turn";
+            case STOP, OTHER -> "end_turn";
+            case CONTENT_FILTER -> "refusal";
             case LENGTH -> "max_tokens";
             case TOOL_CALLS -> "tool_use";
         };

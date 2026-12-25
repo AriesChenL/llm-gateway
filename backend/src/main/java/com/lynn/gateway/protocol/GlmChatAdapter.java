@@ -1,9 +1,12 @@
 package com.lynn.gateway.protocol;
 
 import com.lynn.gateway.domain.Usage;
+import com.lynn.gateway.protocol.ir.CanonicalRequest;
+import com.lynn.gateway.protocol.ir.ContentPart;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -23,6 +26,8 @@ import tools.jackson.databind.node.ObjectNode;
  */
 @Component
 public class GlmChatAdapter extends AbstractOpenAiChatAdapter {
+    /** GLM-5.2 起才认 reasoning_effort。 */
+    private static final Pattern EFFORT_MODELS = Pattern.compile("glm-(5\\.[2-9]|[6-9])", Pattern.CASE_INSENSITIVE);
 
     @Override
     public Protocol protocol() {
@@ -120,5 +125,37 @@ public class GlmChatAdapter extends AbstractOpenAiChatAdapter {
             // 非 JSON 错误体按原文返回
         }
         return raw;
+    }
+
+    /** 智谱要求保留历史思考时原样传回。 */
+    @Override
+    protected boolean echoesReasoning(CanonicalRequest request) {
+        return request.messages().stream().flatMap(m -> m.parts().stream())
+                .anyMatch(ContentPart.ReasoningPart.class::isInstance);
+    }
+
+    /** {@code tool_choice} 只支持 auto，结构化输出只支持 json_object（docs.bigmodel.cn 对话补全）。 */
+    @Override
+    protected void applyOptions(ObjectNode body, CanonicalRequest request) {
+        JsonNode toolChoice = body.remove("tool_choice");
+        if (toolChoice != null && "none".equals(toolChoice.asString(""))) body.remove("tools");
+        applyJsonObjectOnly(body, request);
+        String effort = request.options().reasoningEffort();
+        if ("none".equals(effort)) {
+            body.putObject("thinking").put("type", "disabled");
+        } else if (effort != null && EFFORT_MODELS.matcher(request.model()).find()) {
+            body.put("reasoning_effort", switch (effort) {
+                case "minimal", "low" -> "low";
+                case "xhigh", "max" -> "max";
+                default -> "high";
+            });
+        }
+    }
+
+    @Override
+    protected void encodeFile(ObjectNode target, ContentPart.FilePart file) {
+        if (file.filename() != null) target.put("filename", file.filename());
+        if (file.url() != null) target.put("file_url", file.url());
+        else target.put("file_data", file.dataUri());
     }
 }

@@ -21,7 +21,20 @@ public record CanonicalRequest(
         Double topP,
         Integer maxTokens,
         List<String> stopSequences,
-        Map<String, JsonNode> extraParams) {
+        Map<String, JsonNode> extraParams,
+        Options options) {
+
+    /**
+     * 各家字段名不同、但含义相通的可选能力；null 表示调用方没有指定。
+     *
+     * @param reasoningEffort none / minimal / low / medium / high / xhigh / max
+     */
+    public record Options(ResponseFormat responseFormat, String reasoningEffort, Boolean parallelToolCalls) {
+        public static final Options NONE = new Options(null, null, null);
+    }
+
+    /** 结构化输出；{@code schema} 为 null 表示只要求合法 JSON。 */
+    public record ResponseFormat(String name, JsonNode schema, Boolean strict) {}
 
     public CanonicalRequest {
         systemMessages = systemMessages == null ? List.of() : List.copyOf(systemMessages);
@@ -29,11 +42,20 @@ public record CanonicalRequest(
         tools = tools == null ? List.of() : List.copyOf(tools);
         stopSequences = stopSequences == null ? List.of() : List.copyOf(stopSequences);
         extraParams = extraParams == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(extraParams));
+        options = options == null ? Options.NONE : options;
+    }
+
+    public CanonicalRequest(String model, boolean stream, List<CanonicalMessage> systemMessages,
+                            List<CanonicalMessage> messages, List<CanonicalTool> tools, CanonicalToolChoice toolChoice,
+                            Double temperature, Double topP, Integer maxTokens, List<String> stopSequences,
+                            Map<String, JsonNode> extraParams) {
+        this(model, stream, systemMessages, messages, tools, toolChoice, temperature, topP, maxTokens,
+                stopSequences, extraParams, Options.NONE);
     }
 
     public CanonicalRequest withModel(String upstreamModel) {
         return new CanonicalRequest(upstreamModel, stream, systemMessages, messages, tools, toolChoice,
-                temperature, topP, maxTokens, stopSequences, extraParams);
+                temperature, topP, maxTokens, stopSequences, extraParams, options);
     }
 
     /** 合并全部 system 指令文本；无 system 指令时返回空字符串。 */

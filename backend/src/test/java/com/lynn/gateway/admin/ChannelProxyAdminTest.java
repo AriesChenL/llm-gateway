@@ -25,13 +25,6 @@ import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.upstream.ProxySupport;
 import com.lynn.gateway.upstream.UpstreamClient;
 import com.lynn.gateway.upstream.UpstreamProperties;
-import com.lynn.gateway.upstream.sdk.AnthropicSdkExecutor;
-import com.lynn.gateway.upstream.sdk.DeepSeekSdkExecutor;
-import com.lynn.gateway.upstream.sdk.GeminiSdkExecutor;
-import com.lynn.gateway.upstream.sdk.GlmSdkExecutor;
-import com.lynn.gateway.upstream.sdk.OpenAiResponsesSdkExecutor;
-import com.lynn.gateway.upstream.sdk.OpenAiSdkExecutor;
-import com.lynn.gateway.upstream.sdk.VendorSdkRegistry;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -156,19 +149,6 @@ class ChannelProxyAdminTest {
         ProtocolRegistry protocols = new ProtocolRegistry(List.of(
                 new OpenAiChatAdapter(), new OpenAiResponsesAdapter(), new AnthropicMessagesAdapter(),
                 new GeminiGenerateContentAdapter(), new DeepSeekChatAdapter(), glmAdapter));
-        OpenAiSdkExecutor oaExec = new OpenAiSdkExecutor(props);
-        OpenAiResponsesSdkExecutor respExec = new OpenAiResponsesSdkExecutor(props);
-        AnthropicSdkExecutor anExec = new AnthropicSdkExecutor(props);
-        GeminiSdkExecutor gmExec = new GeminiSdkExecutor(props);
-        DeepSeekSdkExecutor dsExec = new DeepSeekSdkExecutor(props);
-        GlmSdkExecutor glmExec = new GlmSdkExecutor(props, upstreamClient, glmAdapter, json);
-        track(oaExec::close);
-        track(respExec::close);
-        track(anExec::close);
-        track(gmExec::close);
-        track(dsExec::close);
-        track(glmExec::close);
-        VendorSdkRegistry sdkRegistry = new VendorSdkRegistry(List.of(oaExec, respExec, anExec, gmExec, dsExec, glmExec));
 
         MockUpstream upstream = track(new MockUpstream());
         MockAuthProxy proxy = track(new MockAuthProxy("puser", "ppass"));
@@ -182,7 +162,7 @@ class ChannelProxyAdminTest {
         when(channelRepo.findById(42L)).thenReturn(Optional.of(savedChannel));
 
         ChannelTester tester = new ChannelTester(channelRepo, upstreamClient, json, protocols,
-                new com.lynn.gateway.protocol.embedding.EmbeddingRegistry(List.of()), sdkRegistry,
+                new com.lynn.gateway.protocol.embedding.EmbeddingRegistry(List.of()),
                 com.lynn.gateway.audit.AdminAuditService.NOOP);
 
         // 1. 新建态 openai + 临时代理
