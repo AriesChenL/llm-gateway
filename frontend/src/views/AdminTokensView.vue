@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { PhCopy, PhInfo, PhPlus, PhTerminalWindow } from '@phosphor-icons/vue'
+import { PhCopy, PhInfo, PhPlus, PhShieldWarning, PhTerminalWindow } from '@phosphor-icons/vue'
 import {
   api,
   copyText,
@@ -276,7 +276,7 @@ async function remove(row: AdminTokenView) {
       </el-table>
     </section>
 
-    <section class="panel cli-guide-panel">
+    <section class="panel panel-body cli-guide-panel">
       <div class="guide-head">
         <PhTerminalWindow :size="16" class="guide-icon" />
         <h3>llmgw CLI 快速上手（供外部 Agent 调用）</h3>
@@ -335,11 +335,13 @@ async function remove(row: AdminTokenView) {
       :model-value="createdToken != null"
       title="Agent 管理令牌已签发（请立即保存）"
       width="620px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
       @close="createdToken = null"
     >
       <div v-if="createdToken" class="created-body">
-        <div class="info-strip">
-          <PhInfo :size="14" />
+        <div class="warn-box">
+          <PhShieldWarning :size="16" />
           <span>明文令牌仅展示这一次，关闭弹窗后无法再次查看；如丢失请吊销并重新签发。</span>
         </div>
 
@@ -402,8 +404,8 @@ async function remove(row: AdminTokenView) {
   border-color: var(--accent-border);
 }
 .scope-chip.s-admin {
-  color: var(--warn);
-  background: var(--warn-soft);
+  color: var(--warn-text);
+  background: var(--warn-bg);
   border-color: var(--warn-border);
 }
 .muted-sm {

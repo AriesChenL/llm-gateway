@@ -448,7 +448,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="actions" label="操作" width="204" align="right" header-align="right" fixed="right" :resizable="false">
+      <el-table-column column-key="actions" label="操作" width="216" align="right" header-align="right" fixed="right" :resizable="false">
         <template #default="{ row }">
           <div class="table-ops">
             <button type="button" class="op-btn" @click="openFallbackEditor(row.name)">降级路径</button>
@@ -634,6 +634,10 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 .aliases { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .aliases .lbl { font-size: 12px; color: var(--text-tertiary); margin-right: 2px; }
 .alias {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   padding: 2px 7px;
   border-radius: var(--r-sm);
@@ -643,7 +647,7 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 }
 .prices {
   display: grid;
-  grid-template-columns: auto 68px auto 68px;
+  grid-template-columns: auto minmax(68px, max-content) auto minmax(68px, max-content);
   gap: 4px 12px;
   align-items: baseline;
   font-size: 13px;
@@ -715,24 +719,18 @@ function overrideSummary(w: NonNullable<NonNullable<CatalogModel['pricingRules']
 .chip.off { color: var(--text-tertiary); border-style: dashed; }
 .chip.off .dot { background: var(--text-disabled); }
 .small { font-size: 12px; }
-.form-hint { font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
 .switch-text { margin-left: 10px; font-size: 13px; color: var(--text-secondary); }
 .priced-switch-item { margin-bottom: 12px; }
 .editor-divider {
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
 }
-.mono-input :deep(.el-input__inner), .mono-input :deep(.el-select__selected-item) { font-family: var(--font-mono), monospace; }
 </style>
 
 <style>
 /* 弹窗动态拓宽平滑过渡 + 滚动体限制 */
 .model-dialog.el-dialog {
   transition: width 200ms var(--ease-out);
-}
-.model-dialog .el-dialog__body {
-  max-height: 76vh;
-  overflow-y: auto;
 }
 
 /* L3 实色价格规则详情 Popover */

@@ -61,7 +61,7 @@ export const CHANNEL_TEMPLATES: readonly ChannelTemplate[] = [
     namePlaceholder: '例如 openai-primary',
     protocol: 'openai',
     allowedProtocols: ['openai', 'openai_responses'],
-    protocolBadge: 'Chat / Responses',
+    protocolBadge: 'openai',
     baseUrl: 'https://api.openai.com',
     baseUrlPlaceholder: 'https://api.openai.com',
     apiKeyPlaceholder: 'sk-proj-... 或 sk-...',

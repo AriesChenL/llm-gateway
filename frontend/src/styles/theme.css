@@ -32,11 +32,13 @@
   --table-scrollbar-thumb-hover: #6B7280;
   --table-scrollbar-track: #EEF0F4;
   --backdrop-scrim: rgba(15, 23, 42, 0.28);
+  /* 未选中的开关、复选框：要能一眼看出是控件 */
+  --control-off: #9CA3AF;
 
   /* 文字与中性边框 */
   --text-primary: #111318;
   --text-secondary: #4B5563;
-  --text-tertiary: #8C93A1;
+  --text-tertiary: #667085;
   --text-disabled: #C0C6D0;
   --border-subtle: #EEF0F4;
   --border-default: #E4E7EC;
@@ -170,10 +172,11 @@ html.dark {
   --table-scrollbar-thumb-hover: #6B7280;
   --table-scrollbar-track: rgba(255, 255, 255, 0.05);
   --backdrop-scrim: rgba(0, 0, 0, 0.56);
+  --control-off: #5B6475;
 
   --text-primary: #F3F4F6;
   --text-secondary: #A1AAB8;
-  --text-tertiary: #6B7280;
+  --text-tertiary: #8B95A5;
   --text-disabled: #4B5262;
   --border-subtle: rgba(255, 255, 255, 0.06);
   --border-default: rgba(255, 255, 255, 0.11);
@@ -238,7 +241,7 @@ html.dark {
   --tok-num: #FBBF24;
 
   --chart-grid: rgba(255, 255, 255, 0.06);
-  --chart-axis: #6B7280;
+  --chart-axis: #8B95A5;
 
   --shadow-card: none;
   --shadow-control: 0 1px 2px rgba(0, 0, 0, 0.25);
@@ -260,6 +263,10 @@ html.dark {
   --el-color-warning: var(--warn-dot);
   --el-color-danger: var(--err-dot);
   --el-color-error: var(--err-dot);
+  --el-color-info: var(--text-tertiary);
+
+  --el-component-size: 36px;
+  --el-component-size-small: 30px;
 
   --el-font-family: var(--font-sans);
   --el-font-size-base: 14px;
@@ -350,6 +357,49 @@ textarea:focus-visible {
   overflow: hidden;
 }
 
+/* 页面顶部的一排指标卡 */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 20px;
+}
+
+.kpi-label {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.kpi-value {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+.kpi-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 960px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+/* .panel 自身不带内边距（表格要铺满），放普通内容时加这个类 */
+.panel-body {
+  padding: 20px;
+}
+
 .panel-toolbar {
   display: flex;
   align-items: center;
@@ -368,6 +418,7 @@ textarea:focus-visible {
 
 .toolbar-title {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   min-width: 0;
@@ -376,6 +427,7 @@ textarea:focus-visible {
 .toolbar-title h2,
 .toolbar-title h3 {
   margin: 0;
+  white-space: nowrap;
   font-size: 16px;
   font-weight: 600;
   line-height: 24px;
@@ -388,7 +440,6 @@ textarea:focus-visible {
   font-weight: 400;
   line-height: 18px;
   color: var(--text-tertiary);
-  white-space: nowrap;
 }
 
 .toolbar-right {
@@ -401,7 +452,7 @@ textarea:focus-visible {
 
 .info-strip {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   padding: 10px 20px;
   font-size: 13px;
@@ -414,6 +465,47 @@ textarea:focus-visible {
 .info-strip svg {
   color: var(--text-tertiary);
   flex: none;
+  margin-top: 3px;
+}
+
+/* 弹窗里没有整宽面板可贴，改成独立圆角块 */
+.el-dialog .info-strip {
+  padding: 10px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-md);
+}
+
+/* 需要立刻处理的提醒，如「只显示这一次」 */
+.warn-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--r-md);
+}
+.warn-box svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.mono-input .el-input__inner,
+.mono-input .el-select__selected-item {
+  font-family: var(--font-mono);
+}
+
+/* 表单项下方的说明 */
+.form-hint {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--text-tertiary);
 }
 
 .section-title {
@@ -628,7 +720,8 @@ textarea:focus-visible {
 /* 保留原生列宽拖拽能力，隐藏常态纵向格线，悬停或拖拽表头边界时才浮现 2px 参考线 */
 .el-table--border::before,
 .el-table--border::after,
-.el-table--border .el-table__inner-wrapper::after {
+.el-table--border .el-table__inner-wrapper::after,
+.el-table__border-left-patch {
   display: none;
 }
 
@@ -685,8 +778,9 @@ textarea:focus-visible {
   box-shadow: inset 2px 0 0 var(--primary-bg);
 }
 
-.el-table .el-table__row.is-off > td:not(.el-table-fixed-column--right) {
-  opacity: 0.6;
+/* 停用行的文字变淡；开关保持原样，否则看不出能重新打开 */
+.el-table .el-table__row.is-off > td:not(.el-table-fixed-column--right) .cell > :not(.el-switch) {
+  opacity: 0.65;
 }
 
 .el-table__empty-block {
@@ -752,7 +846,7 @@ textarea:focus-visible {
 }
 
 .el-table:not(.is-scrolling-none) .el-table__body tr:last-child td.el-table__cell {
-  padding-bottom: 16px;
+  padding-bottom: 22px;
 }
 
 /* 右侧固定操作列 100% 不透字实色底 + 横滑柔和左影 */
@@ -793,6 +887,34 @@ textarea:focus-visible {
 .el-table .el-table__header-wrapper tr th.el-table-fixed-column--right.is-first-column::before,
 .el-table .el-table__body-wrapper tr td.el-table-fixed-column--right.is-first-column::before {
   box-shadow: none !important;
+}
+
+/* 右侧还有没显示的列时，用渐隐提示可以横向滚动（有固定列的表自带阴影） */
+.el-table:is(.is-scrolling-left, .is-scrolling-middle):not(:has(.el-table-fixed-column--right))::after {
+  content: '';
+  display: block;
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 28px;
+  height: auto;
+  background: linear-gradient(to right, transparent, var(--surface-card));
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* 数字双行单元格：主值在上，次要值在下，避免一列塞三个长数字 */
+.num-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.num-col small {
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 /* 表格单行省略与右侧小胶囊操作钮体系 */
@@ -941,9 +1063,50 @@ textarea:focus-visible {
   box-shadow: 0 0 0 1px var(--err-dot) inset, var(--err-ring);
 }
 
+.el-form-item {
+  margin-bottom: 22px;
+}
+
 .el-form-item__error {
+  padding-top: 4px;
   color: var(--err-text);
   font-size: 12px;
+}
+
+/* 最后一项的报错文字落在弹窗自己的内边距里，不需要再留空 */
+.el-dialog__body > .el-form > .el-form-item:last-child {
+  margin-bottom: 0;
+}
+
+/* 与 36px 的控件对齐 */
+.el-form:not(.el-form--label-top) .el-form-item--default .el-form-item__label {
+  height: 36px;
+  line-height: 36px;
+}
+
+.el-form:not(.el-form--label-top) .el-form-item--default .el-form-item__content {
+  min-height: 36px;
+}
+
+.el-select__wrapper {
+  min-height: var(--el-component-size);
+}
+
+.el-select--small .el-select__wrapper {
+  min-height: var(--el-component-size-small);
+}
+
+/* 多选标签与边框留出和文字相近的距离 */
+.el-select__selection.is-near {
+  margin-left: -4px;
+}
+
+.el-checkbox {
+  --el-checkbox-border-radius: 4px;
+  --el-checkbox-input-border: 1px solid var(--control-off);
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
 }
 
 .el-form-item__label {
@@ -1033,7 +1196,7 @@ textarea:focus-visible {
   padding: 0 16px;
 }
 
-.el-button--default:not(.is-link):not(.is-text) {
+.el-button:not(.el-button--primary):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info):not(.is-link):not(.is-text) {
   --el-button-bg-color: var(--surface-card);
   --el-button-border-color: var(--border-default);
   --el-button-hover-bg-color: var(--surface-card-nested);
@@ -1059,6 +1222,12 @@ textarea:focus-visible {
 }
 .el-button.is-link + .el-button.is-link {
   margin-left: 10px;
+}
+
+/* 这些容器已用 gap 排开，去掉 Element 相邻按钮自带的外边距，否则间距翻倍 */
+:is(.page-actions, .actions, .card-actions, .import-btns, .expiry-row, .top-ops, .foot-right, .foot-btns,
+  .op-footer-btns, .op-quick-actions, .tpl-notice-ops, .err-actions, .empty-actions, .timeline-ops) > .el-button + .el-button {
+  margin-left: 0;
 }
 
 /* 样式 A · 胶囊筛选 Tab（segmented radio-group） */
@@ -1130,7 +1299,7 @@ textarea:focus-visible {
 
 .el-switch {
   --el-switch-on-color: var(--brand-accent);
-  --el-switch-off-color: var(--surface-recessed-strong);
+  --el-switch-off-color: var(--control-off);
 }
 
 .el-switch__core {
@@ -1179,7 +1348,6 @@ textarea:focus-visible {
 .el-message-box,
 .el-drawer,
 .el-popper.is-light,
-.el-select-dropdown,
 .el-picker__popper,
 .el-dropdown__popper,
 .el-notification {
@@ -1188,14 +1356,30 @@ textarea:focus-visible {
   box-shadow: var(--shadow-overlay) !important;
 }
 
+.el-popper.is-light {
+  border-radius: var(--r-md);
+}
+
+/* 弹窗不超出屏幕：头尾固定，内容区滚动 */
 .el-dialog {
+  --el-dialog-margin-top: 6vh;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 32px);
+  max-height: 88dvh;
+  margin-bottom: 6vh;
   border-radius: var(--r-modal);
   padding: 0;
   overflow: hidden;
 }
 
+.el-dialog__header,
+.el-dialog__footer {
+  flex: none;
+}
+
 .el-dialog__header {
-  padding: 18px 22px;
+  padding: 18px 56px 18px 22px; /* 右侧给关闭按钮留位 */
   margin: 0;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -1214,6 +1398,9 @@ textarea:focus-visible {
 }
 
 .el-dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   padding: 20px 22px;
   color: var(--text-primary);
 }
@@ -1226,14 +1413,29 @@ textarea:focus-visible {
 
 /* 浮岛抽屉 */
 .el-drawer.rtl {
+  max-width: calc(100vw - 24px);
   margin: 12px;
   height: calc(100% - 24px) !important;
   border-radius: var(--r-modal);
   overflow: hidden;
 }
 
+.el-drawer__header {
+  margin: 0;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
 .el-drawer__body {
   padding: 0;
+}
+
+/* 不带标题栏的抽屉自己排版到边，带标题栏的由这里统一留白 */
+.el-drawer__header + .el-drawer__body {
+  padding: 20px 22px;
 }
 
 .el-popper.is-light .el-popper__arrow::before {
@@ -1246,6 +1448,16 @@ textarea:focus-visible {
   color: #F3F4F6;
   border-radius: var(--r-sm);
   font-size: 12px;
+  max-width: min(420px, calc(100vw - 24px));
+}
+
+.el-popper.tip-pre {
+  white-space: pre-line;
+}
+
+html.dark .el-popper.is-dark .el-popper__arrow::before {
+  background: #242937;
+  border-color: var(--border-default);
 }
 
 html.dark .el-popper.is-dark {
@@ -1650,5 +1862,32 @@ html.theme-transition .playground .message-stream * {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- 手机：弹窗表单改上下排列，表格不再固定操作列 ---------- */
+
+@media (max-width: 767px) {
+  .el-dialog__body .el-form-item {
+    display: block;
+  }
+
+  .el-dialog__body .el-form-item__label {
+    width: auto !important;
+    justify-content: flex-start;
+  }
+
+  .el-dialog__body .el-form-item__content {
+    margin-left: 0 !important;
+  }
+
+  /* Element 自己带了 !important，选择器要比它更具体 */
+  .el-table .el-table__inner-wrapper :is(.el-table__header-wrapper, .el-table__body-wrapper) tr :is(th, td).el-table-fixed-column--right {
+    position: static !important;
+  }
+
+  .panel-toolbar .toolbar-right {
+    width: 100%;
+    margin-left: 0;
   }
 }

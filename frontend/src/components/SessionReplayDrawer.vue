@@ -341,8 +341,8 @@ function openInLogs() {
   flex-wrap: wrap;
 }
 .top-main {
-  min-width: 0;
-  flex: 1;
+  min-width: min(100%, 320px);
+  flex: 1 1 320px;
 }
 .title-line {
   display: flex;
@@ -398,7 +398,7 @@ function openInLogs() {
   flex-direction: column;
   gap: 3px;
 }
-.metric span {
+.metric > span {
   font-size: 11px;
   color: var(--text-tertiary);
 }
@@ -563,7 +563,7 @@ function openInLogs() {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: var(--r-xs);
-  background: var(--bg-subtle);
+  background: var(--surface-recessed);
   color: var(--text-secondary);
 }
 .io-text {
@@ -574,9 +574,9 @@ function openInLogs() {
 .turn-error {
   padding: 8px 10px;
   border-radius: var(--r-sm);
-  background: var(--err-soft);
+  background: var(--err-bg);
   border: 1px solid var(--err-border);
-  color: var(--err);
+  color: var(--err-text);
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;

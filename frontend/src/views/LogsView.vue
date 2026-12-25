@@ -304,10 +304,10 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
       @header-dragend="onHeaderDragend"
       @dblclick="onHeaderDblClick"
       @row-click="(_row: Log, _c: unknown, e: Event) => { selected = rows.indexOf(_row); (e.target as HTMLElement).blur?.() }">
-      <el-table-column column-key="createdAt" label="时间" :width="colWidth('createdAt')" min-width="148">
+      <el-table-column column-key="createdAt" label="时间" :width="colWidth('createdAt')" min-width="150">
         <template #default="{ row }"><el-tooltip :content="fmtTime(row.createdAt)"><span class="num time-cell nowrap">{{ fmtShortTime(row.createdAt) }}</span></el-tooltip></template>
       </el-table-column>
-      <el-table-column column-key="userKey" label="用户 / Key" :width="colWidth('userKey')" min-width="184">
+      <el-table-column column-key="userKey" label="用户 / Key" :width="colWidth('userKey')" min-width="140">
         <template #default="{ row }">
           <div class="two-line">
             <span class="primary-line" :title="userName(row.userId)">{{ userName(row.userId) }}</span>
@@ -315,7 +315,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="model" label="模型" :width="colWidth('model')" min-width="216">
+      <el-table-column column-key="model" label="模型" :width="colWidth('model')" min-width="170">
         <template #default="{ row }">
           <div class="two-line">
             <span class="mono mono-line" :title="row.model">{{ row.model }}</span>
@@ -326,10 +326,10 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="channel" label="渠道" :width="colWidth('channel')" min-width="184" show-overflow-tooltip>
+      <el-table-column column-key="channel" label="渠道" :width="colWidth('channel')" min-width="136" show-overflow-tooltip>
         <template #default="{ row }"><span class="cell-ellipsis">{{ row.channelId == null ? '-' : channelName(row.channelId) }}</span></template>
       </el-table-column>
-      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="148">
+      <el-table-column column-key="status" label="状态" :width="colWidth('status')" min-width="158">
         <template #default="{ row }">
           <div class="badges">
             <StatusBadge :kind="row.statusCode == null ? 'err' : statusKind(row.statusCode)" :label="row.statusCode ?? (row.error ? '中断' : '-')" />
@@ -339,15 +339,18 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="latency" label="首字 / 总耗时" :width="colWidth('latency')" min-width="164" align="right" header-align="right">
-        <template #default="{ row }"><span class="num mono-cell nowrap">{{ row.ttftMs == null ? '–' : fmtInt(row.ttftMs) }} / {{ fmtInt(row.durationMs) }} ms</span></template>
+      <el-table-column column-key="latency" label="耗时 / 首字" :width="colWidth('latency')" min-width="112" align="right" header-align="right">
+        <template #default="{ row }"><div class="num-col num"><span class="mono-cell">{{ fmtInt(row.durationMs) }} ms</span><small>首字 {{ row.ttftMs == null ? '–' : `${fmtInt(row.ttftMs)} ms` }}</small></div></template>
       </el-table-column>
-      <el-table-column column-key="tokens" label="输入 / 缓存读 / 输出" :width="colWidth('tokens')" min-width="206" align="right" header-align="right">
+      <el-table-column column-key="tokens" label="输入 / 输出" :width="colWidth('tokens')" min-width="156" align="right" header-align="right">
         <template #default="{ row }">
-          <span class="num mono-cell nowrap">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.cacheReadTokens) }} / {{ fmtInt(row.outputTokens) }}</span>
+          <div class="num-col num">
+            <span class="mono-cell">{{ fmtInt(row.inputTokens) }} / {{ fmtInt(row.outputTokens) }}</span>
+            <small>缓存读 {{ fmtInt(row.cacheReadTokens) }}</small>
+          </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="124" align="right" header-align="right">
+      <el-table-column column-key="cost" label="费用" :width="colWidth('cost')" min-width="116" align="right" header-align="right">
         <template #default="{ row }"><Money :value="row.cost" /></template>
       </el-table-column>
     </el-table>
@@ -373,8 +376,8 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
 }
 .trace-input { width: 196px; }
 .w-range { width: 112px; }
-.w-custom { width: 270px; }
-.w-md { width: 148px; }
+.filters-wrap :deep(.w-custom) { width: 270px; flex: none; }
+.w-md { width: 132px; }
 .w-sm { width: 116px; }
 .prefix-chip {
   display: inline-flex;
@@ -437,8 +440,7 @@ const keyOptions = computed(() => lookups.keys.filter((k) => !filter.userId || S
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: nowrap;
-  white-space: nowrap;
+  flex-wrap: wrap;
 }
 .nowrap { white-space: nowrap; }
 .clickable :deep(.el-table__row) { cursor: pointer; }

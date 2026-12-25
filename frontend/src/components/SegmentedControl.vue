@@ -42,6 +42,17 @@ const { style: thumbStyle, ready, visible, update } = useSlidingIndicator({
   axis: 'x',
 })
 
+/** 选项比容器宽时可横向滚动，选中项始终滚进可见区。 */
+watch(activeKey, () => nextTick(() => {
+  const box = containerRef.value
+  const el = box?.querySelector<HTMLElement>('.seg-option.is-active')
+  if (!box || !el || box.scrollWidth <= box.clientWidth) return
+  if (el.offsetLeft < box.scrollLeft) box.scrollLeft = el.offsetLeft - 3
+  else if (el.offsetLeft + el.offsetWidth > box.scrollLeft + box.clientWidth) {
+    box.scrollLeft = el.offsetLeft + el.offsetWidth - box.clientWidth + 3
+  }
+}), { immediate: true })
+
 watch(labelsSignature, () => {
   nextTick(update)
 })
@@ -162,6 +173,8 @@ defineExpose({ update })
   background: var(--surface-recessed);
   border: 1px solid var(--border-subtle);
   max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   vertical-align: middle;
 }
 
@@ -200,6 +213,7 @@ defineExpose({ update })
 .seg-option {
   position: relative;
   z-index: 1;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;

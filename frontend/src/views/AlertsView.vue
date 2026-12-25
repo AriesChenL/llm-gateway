@@ -247,7 +247,14 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
     </EmptyState>
 
     <el-table v-else :data="rows" border :fit="true" :row-class-name="rowClass">
-      <el-table-column label="通道名称" min-width="200">
+      <el-table-column label="启用" width="78">
+        <template #default="{ row }: { row: AlertWebhook }">
+          <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name}`"
+            @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))" />
+        </template>
+      </el-table-column>
+
+      <el-table-column label="通道名称" min-width="190">
         <template #default="{ row }: { row: AlertWebhook }">
           <div class="name-cell">
             <span class="primary-cell">{{ row.name }}</span>
@@ -256,7 +263,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
         </template>
       </el-table-column>
 
-      <el-table-column label="类型" width="136">
+      <el-table-column label="类型" width="120">
         <template #default="{ row }: { row: AlertWebhook }">
           <div class="provider-col">
             <span class="provider-pill">{{ providerLabel(row.provider) }}</span>
@@ -265,7 +272,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
         </template>
       </el-table-column>
 
-      <el-table-column label="订阅事件" min-width="260">
+      <el-table-column label="订阅事件" min-width="240">
         <template #default="{ row }: { row: AlertWebhook }">
           <div class="event-chips">
             <span v-for="ev in row.events" :key="ev" class="ev-chip">{{ eventLabel(ev) }}</span>
@@ -273,7 +280,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
         </template>
       </el-table-column>
 
-      <el-table-column label="阈值与冷却" width="176">
+      <el-table-column label="阈值与冷却" width="160">
         <template #default="{ row }: { row: AlertWebhook }">
           <div class="meta-col num">
             <span>冷却 {{ row.cooldownSeconds === 0 ? '不限' : fmtDurationHuman(row.cooldownSeconds) }}</span>
@@ -282,7 +289,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
         </template>
       </el-table-column>
 
-      <el-table-column label="最近投递" width="154">
+      <el-table-column label="最近投递" width="136">
         <template #default="{ row }: { row: AlertWebhook }">
           <template v-if="row.lastTriggeredAt">
             <el-tooltip :content="row.lastError ? `${fmtTime(row.lastTriggeredAt)} · ${row.lastError}` : fmtTime(row.lastTriggeredAt)">
@@ -296,14 +303,7 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
         </template>
       </el-table-column>
 
-      <el-table-column label="启用" width="76" align="center" header-align="center">
-        <template #default="{ row }: { row: AlertWebhook }">
-          <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name}`"
-            @change="(v: string | number | boolean) => toggleEnabled(row, Boolean(v))" />
-        </template>
-      </el-table-column>
-
-      <el-table-column label="操作" width="196" align="right" header-align="right" fixed="right">
+      <el-table-column label="操作" width="206" align="right" header-align="right" fixed="right">
         <template #default="{ row }: { row: AlertWebhook }">
           <div class="table-ops">
             <button type="button" class="op-btn primary" :disabled="testingId === row.id" @click="sendTest(row)">
@@ -453,11 +453,6 @@ const rowClass = ({ row }: { row: AlertWebhook }) => (row.enabled ? '' : 'is-off
   gap: 8px;
   width: 100%;
   margin-top: 4px;
-}
-.form-hint {
-  font-size: 12px;
-  color: var(--text-tertiary);
-  line-height: 1.4;
 }
 .ev-select-all {
   width: 100%;

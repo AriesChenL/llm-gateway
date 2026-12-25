@@ -267,12 +267,12 @@ async function syncUnpricedCatalog() {
         size="sm"
         aria-label="按厂商筛选"
       />
-      <el-input v-model="search" placeholder="搜索模型名 / OpenRouter ID…" clearable class="op-search">
-        <template #prefix><PhMagnifyingGlass :size="14" /></template>
-      </el-input>
     </div>
 
     <div class="op-quickbar">
+      <el-input v-model="search" placeholder="搜索模型名 / OpenRouter ID…" clearable class="op-search">
+        <template #prefix><PhMagnifyingGlass :size="14" /></template>
+      </el-input>
       <div class="op-quick-actions">
         <button type="button" class="op-chip-btn" @click="selectPopular">
           <PhSparkle :size="12" weight="fill" />选中热门
@@ -381,6 +381,9 @@ async function syncUnpricedCatalog() {
   background: var(--warn-bg);
   color: var(--warn-text);
 }
+.op-head-left svg {
+  flex: none;
+}
 .op-head-left {
   display: flex;
   align-items: center;
@@ -416,10 +419,11 @@ async function syncUnpricedCatalog() {
   margin-bottom: 10px;
 }
 .op-search {
-  width: 230px;
+  width: 280px;
 }
 
 .op-quickbar {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -461,7 +465,8 @@ async function syncUnpricedCatalog() {
 }
 
 .op-list {
-  max-height: 430px;
+  flex: 1 1 auto;
+  min-height: 180px;
   overflow-y: auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-md);
@@ -543,9 +548,9 @@ async function syncUnpricedCatalog() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+}
+.op-note > span + span {
+  margin-left: 8px;
 }
 .op-or-id {
   font-size: 11px;
@@ -637,5 +642,19 @@ async function syncUnpricedCatalog() {
     grid-column: 2;
     justify-content: flex-start;
   }
+}
+</style>
+
+<style>
+/* 只让模型列表滚动，筛选和已选数量一直看得见 */
+.official-pricing-dialog .el-dialog__body {
+  display: flex;
+  flex-direction: column;
+}
+.official-pricing-dialog .el-dialog__body > * {
+  flex-shrink: 0;
+}
+.official-pricing-dialog .op-list {
+  flex-shrink: 1;
 }
 </style>

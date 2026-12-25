@@ -307,7 +307,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
         <el-table v-else :data="pagedRules" border :fit="true" :row-class-name="rowClass"
           :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
           @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-          <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="78" align="center" header-align="center">
+          <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="78">
             <template #default="{ row }"><el-switch :model-value="row.enabled" :aria-label="'启用 ' + row.name" @change="(v: boolean) => toggleRule(row, v)" /></template>
           </el-table-column>
           <el-table-column column-key="name" label="名称" :width="colWidth('name')" min-width="184" show-overflow-tooltip>
@@ -324,7 +324,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
               </div>
             </template>
           </el-table-column>
-          <el-table-column column-key="openSeconds" label="熔断时长" :width="colWidth('openSeconds')" min-width="126" align="right" header-align="right">
+          <el-table-column column-key="openSeconds" label="熔断时长" :width="colWidth('openSeconds')" min-width="150" show-overflow-tooltip align="right" header-align="right">
             <template #default="{ row }"><span class="num nowrap">{{ fmtDurationHuman(row.openSeconds) }}</span></template>
           </el-table-column>
           <el-table-column column-key="actions" label="操作" width="148" align="right" header-align="right" fixed="right" :resizable="false">
@@ -404,6 +404,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
   color: var(--text-secondary);
 }
 .notice-banner svg { color: var(--text-tertiary); flex: none; }
+.notice-banner > span:not(.src) { flex: 1 1 200px; min-width: 0; }
 .notice-banner .src { margin-left: auto; flex: none; }
 
 .primary-cell {
@@ -414,7 +415,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 
 .rate-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
   gap: 14px 24px;
   padding: 20px;
   max-width: 1120px;
@@ -437,7 +438,7 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 .summary b { color: var(--text-primary); font-family: var(--font-mono), monospace; font-weight: 600; }
 .err { color: var(--err-text); }
 
-.builtins { list-style: none; margin: 0; padding: 4px 0; max-width: 1120px; box-sizing: border-box; }
+.builtins { list-style: none; margin: 0; padding: 4px 0; }
 .builtins li { display: flex; align-items: center; gap: 14px; padding: 14px 20px; }
 .builtins li + li { border-top: 1px solid var(--border-subtle); }
 .builtins .desc { flex: 1; display: flex; flex-direction: column; gap: 3px; }
@@ -450,6 +451,11 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
 .cond .k { font-size: 12px; color: var(--text-tertiary); margin-right: 2px; }
 .cond .and { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0 4px; }
 .chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
   font-size: 12px;
   padding: 2px 8px;
   border-radius: var(--r-sm);
@@ -457,6 +463,9 @@ const rowClass = ({ row }: { row: Rule }) => (row.enabled ? '' : 'is-off')
   border: 1px solid var(--border-subtle);
 }
 .nowrap { white-space: nowrap; }
-.form-hint { font-size: 12px; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; }
-.mono-input :deep(.el-input__inner) { font-family: var(--font-mono), monospace; }
+@media (max-width: 767px) {
+  .builtins li { flex-wrap: wrap; }
+  .builtins .desc { flex-basis: calc(100% - 60px); }
+  .notice-banner { flex-wrap: wrap; }
+}
 </style>

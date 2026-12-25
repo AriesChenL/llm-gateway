@@ -45,7 +45,7 @@ const router = createRouter({
     { path: '/breaker', component: BreakerView, meta: { title: '熔断策略', subtitle: '渠道出错时什么情况下暂停使用、暂停多久，保存后立即生效' } },
     { path: '/keys', component: KeysView, meta: { title: 'API Key', subtitle: '所有密钥的用户、上限、最近使用和近 24 小时用量' } },
     { path: '/tokens', component: AdminTokensView, meta: { title: 'Agent 令牌', subtitle: '给外部 Agent 与 llmgw CLI 签发按权限隔离、可随时吊销的管理访问令牌' } },
-    { path: '/users', component: UsersView, meta: { title: '用户', subtitle: '余额、倍率和充值' } },
+    { path: '/users', component: UsersView, meta: { title: '用户', subtitle: '余额与充值' } },
     { path: '/setup', component: SetupView, meta: { title: '快速开始', subtitle: '接好第一个上游，拿到可以直接用的 API Key' } },
     { path: '/guide', component: GuideView, meta: { title: '接入指南', subtitle: '使用任意标准协议接入网关，一份 Key 透明调用全部上游模型' } },
   ],

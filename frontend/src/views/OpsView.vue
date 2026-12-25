@@ -21,6 +21,7 @@ import {
   type ConfigSnapshot,
 } from '../api'
 import { confirmDanger, toast } from '../notify'
+import AppPagination from '../components/AppPagination.vue'
 import EmptyState from '../components/EmptyState.vue'
 import TableSkeleton from '../components/TableSkeleton.vue'
 
@@ -208,11 +209,11 @@ async function applyImport() {
       </el-button>
     </Teleport>
 
-    <div class="ops-tabs" role="tablist">
-      <button type="button" class="ops-tab" :class="{ active: activeTab === 'audit' }" @click="activeTab = 'audit'">
+    <div class="underline-tabs" role="tablist">
+      <button type="button" role="tab" class="underline-tab" :aria-selected="activeTab === 'audit'" :class="{ active: activeTab === 'audit' }" @click="activeTab = 'audit'">
         操作审计日志
       </button>
-      <button type="button" class="ops-tab" :class="{ active: activeTab === 'backup' }" @click="activeTab = 'backup'">
+      <button type="button" role="tab" class="underline-tab" :aria-selected="activeTab === 'backup'" :class="{ active: activeTab === 'backup' }" @click="activeTab = 'backup'">
         配置快照导入导出
       </button>
     </div>
@@ -224,8 +225,8 @@ async function applyImport() {
           <h2>后台变更审计日志</h2>
           <span class="toolbar-count num">共 {{ auditPage.total }} 条</span>
         </div>
-        <div class="toolbar-filters">
-          <el-select v-model="resourceFilter" style="width: 140px">
+        <div class="toolbar-right">
+          <el-select v-model="resourceFilter" :empty-values="[null, undefined]" style="width: 140px">
             <el-option v-for="o in RESOURCE_OPTIONS" :key="o.value" :value="o.value" :label="o.label" />
           </el-select>
           <el-input
@@ -243,6 +244,9 @@ async function applyImport() {
       </div>
 
       <TableSkeleton v-if="auditLoading && !auditPage.items.length" :cols="6" :rows="5" />
+      <EmptyState v-else-if="!auditPage.items.length && (searchQuery.trim() || resourceFilter)" title="没有匹配的审计记录" description="换个关键词，或重置筛选后再试。">
+        <el-button @click="searchQuery = ''; resourceFilter = ''; currentPage = 1; loadAudit()">重置筛选</el-button>
+      </EmptyState>
       <EmptyState
         v-else-if="!auditPage.items.length"
         title="暂无审计记录"
@@ -251,7 +255,7 @@ async function applyImport() {
 
       <template v-else>
         <el-table :data="auditPage.items" border :fit="true">
-          <el-table-column label="时间" width="172">
+          <el-table-column label="时间" width="182">
             <template #default="{ row }: { row: AuditLogView }">
               <span class="num muted-sm">{{ fmtTime(row.createdAt) }}</span>
             </template>
@@ -280,22 +284,21 @@ async function applyImport() {
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="108" align="right" header-align="right" fixed="right">
+          <el-table-column label="操作" width="124" align="right" header-align="right" fixed="right">
             <template #default="{ row }: { row: AuditLogView }">
               <button type="button" class="op-btn primary" @click="detailItem = row">对比快照</button>
             </template>
           </el-table-column>
         </el-table>
 
-        <div class="pager-bar">
-          <el-pagination
-            v-model:current-page="currentPage"
-            v-model:page-size="pageSize"
-            layout="total, prev, pager, next"
-            :total="auditPage.total"
-            @current-change="loadAudit"
-          />
-        </div>
+        <AppPagination
+          v-model:page="currentPage"
+          v-model:page-size="pageSize"
+          :total="auditPage.total"
+          :loading="auditLoading"
+          @change="loadAudit"
+          @size-change="currentPage = 1; loadAudit()"
+        />
       </template>
     </section>
 
@@ -412,37 +415,12 @@ async function applyImport() {
   flex-direction: column;
   gap: 16px;
 }
-.ops-tabs {
-  display: inline-flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.ops-tab {
-  border: none;
-  background: transparent;
-  padding: 9px 16px;
-  font-size: 14px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-}
-.ops-tab.active {
-  color: var(--text-primary);
-  font-weight: 600;
-  border-bottom-color: var(--accent);
-}
-.toolbar-filters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 .muted-sm {
   font-size: 12px;
   color: var(--text-tertiary);
 }
 .res-pill {
+  display: inline-block;
   font-size: 12px;
   padding: 2px 8px;
   border-radius: var(--r-sm);
@@ -471,12 +449,6 @@ async function applyImport() {
   color: var(--accent);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-}
-.pager-bar {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border-subtle);
 }
 .backup-grid {
   display: flex;
@@ -610,9 +582,14 @@ async function applyImport() {
   margin-bottom: 16px;
   font-size: 13px;
 }
+.drawer-meta > div:first-child,
+.drawer-meta-grid > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
 .drawer-meta .k {
-  display: inline-block;
-  min-width: 64px;
   color: var(--text-tertiary);
   font-size: 12px;
 }

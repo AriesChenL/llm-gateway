@@ -530,8 +530,7 @@ function goTrace() {
               :class="{ active: activeProtocol === proto.id }"
               @click="activeProtocol = proto.id"
             >
-              <span>{{ proto.label }}</span>
-              <code class="mono">{{ proto.path }}</code>
+              {{ proto.label }}
             </button>
             <span
               v-show="protoBarVisible"
@@ -642,7 +641,7 @@ function goTrace() {
 
 .config-grid {
   display: grid;
-  grid-template-columns: minmax(260px, 1.35fr) minmax(220px, 1fr) minmax(250px, 1.15fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
   gap: 14px;
   padding: 18px 20px;
 }
@@ -655,6 +654,7 @@ function goTrace() {
 }
 
 .cfg-label {
+  min-height: 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -987,10 +987,10 @@ function goTrace() {
   padding: 0 20px;
   gap: 16px;
   background: var(--surface-card);
-  flex-wrap: wrap;
 }
 
 .subbar-label {
+  flex: none;
   font-size: 12px;
   font-weight: 500;
   color: var(--text-tertiary);
@@ -1002,7 +1002,13 @@ function goTrace() {
   display: flex;
   align-items: center;
   gap: 24px;
-  flex-wrap: wrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.subbar-items .underline-tabs__bar {
+  bottom: 0; /* 容器可横向滚动，伸出去会被裁掉 */
 }
 
 .code-stage {

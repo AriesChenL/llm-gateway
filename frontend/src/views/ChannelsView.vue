@@ -207,19 +207,16 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
     <el-table v-else :data="pagedRows" border :fit="true" :row-class-name="rowClass"
       :header-cell-class-name="headerCellClass" @mousemove="onHeaderMouseMove" @mousedown.capture="onHeaderMouseDown"
       @header-dragend="onHeaderDragend" @dblclick="onHeaderDblClick">
-      <el-table-column column-key="id" label="ID" :width="colWidth('id')" min-width="64" align="right" header-align="right">
-        <template #default="{ row }"><span class="num muted">{{ row.id }}</span></template>
+      <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="78">
+        <template #default="{ row }">
+          <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name}`" @change="(v: string | number | boolean) => toggle(row, Boolean(v))" />
+        </template>
       </el-table-column>
-      <el-table-column column-key="name" label="名称" :width="colWidth('name')" min-width="204" show-overflow-tooltip>
-        <template #default="{ row }"><span class="primary-cell cell-ellipsis">{{ row.name }}</span></template>
-      </el-table-column>
-      <el-table-column column-key="protocol" label="协议" :width="colWidth('protocol')" min-width="148">
-        <template #default="{ row }"><span class="channel-proto mono" :style="protocolBadgeStyle(row.protocol)">{{ getProtocolBadgeLabel(row.protocol) }}</span></template>
-      </el-table-column>
-      <el-table-column column-key="baseUrl" label="Base URL" :width="colWidth('baseUrl')" min-width="280">
+      <el-table-column column-key="name" label="名称 / 地址" :width="colWidth('name')" min-width="212">
         <template #default="{ row }">
           <div class="url-cell">
-            <span class="mono url cell-ellipsis" :title="row.baseUrl">{{ row.baseUrl }}</span>
+            <span class="primary-cell cell-ellipsis" :title="row.name">{{ row.name }}</span>
+            <span class="mono url cell-ellipsis" :title="row.baseUrl">#{{ row.id }} · {{ row.baseUrl }}</span>
             <span v-if="row.proxyUrl" class="proxy-tag mono" :title="`转发代理：${row.proxyUrl}`">
               <PhGlobe :size="12" class="proxy-tag-icon" />
               <span class="proxy-tag-text">代理 {{ formatProxyHostPort(row.proxyUrl) }}</span>
@@ -227,28 +224,7 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
           </div>
         </template>
       </el-table-column>
-      <el-table-column column-key="deployments" label="提供的模型（对外 → 上游）" :width="colWidth('deployments')" min-width="350">
-        <template #default="{ row }">
-          <div class="chips">
-            <span v-for="(up, m) in row.deployments" :key="m" class="chip mono" :title="up !== m ? `${m} → ${up}` : String(m)">
-              <span class="chip-text">{{ m }}</span>
-              <template v-if="up !== m"><PhArrowRight :size="10" class="chip-arrow" /><span class="chip-text">{{ up }}</span></template>
-            </span>
-          </div>
-        </template>
-      </el-table-column>
-      <el-table-column column-key="priority" prop="priority" label="优先级" :width="colWidth('priority')" min-width="80" align="right" header-align="right">
-        <template #default="{ row }"><span class="num">{{ row.priority }}</span></template>
-      </el-table-column>
-      <el-table-column column-key="weight" prop="weight" label="权重" :width="colWidth('weight')" min-width="72" align="right" header-align="right">
-        <template #default="{ row }"><span class="num">{{ row.weight }}</span></template>
-      </el-table-column>
-      <el-table-column column-key="priceMultiplier" label="计费倍率" :width="colWidth('priceMultiplier')" min-width="96" align="right" header-align="right">
-        <template #default="{ row }">
-          <span class="ratio mono" :class="ratioTone(Number(row.priceMultiplier ?? 1))">{{ formatRatio(Number(row.priceMultiplier ?? 1)) }}×</span>
-        </template>
-      </el-table-column>
-      <el-table-column column-key="health" label="健康状态" :width="colWidth('health')" min-width="138">
+      <el-table-column column-key="health" label="健康状态" :width="colWidth('health')" min-width="118">
         <template #default="{ row }">
           <template v-if="health[row.id]">
             <el-popover v-if="health[row.id].state !== 'CLOSED'" placement="bottom-end" :width="280" trigger="hover">
@@ -278,9 +254,25 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
           </template>
         </template>
       </el-table-column>
-      <el-table-column column-key="enabled" label="启用" :width="colWidth('enabled')" min-width="78" align="center" header-align="center">
+      <el-table-column column-key="protocol" label="协议" :width="colWidth('protocol')" min-width="124">
+        <template #default="{ row }"><span class="channel-proto mono" :style="protocolBadgeStyle(row.protocol)">{{ getProtocolBadgeLabel(row.protocol) }}</span></template>
+      </el-table-column>
+      <el-table-column column-key="deployments" label="提供的模型（对外 → 上游）" :width="colWidth('deployments')" min-width="220">
         <template #default="{ row }">
-          <el-switch :model-value="row.enabled" :aria-label="`启用 ${row.name}`" @change="(v: string | number | boolean) => toggle(row, Boolean(v))" />
+          <div class="chips">
+            <span v-for="(up, m) in row.deployments" :key="m" class="chip mono" :title="up !== m ? `${m} → ${up}` : String(m)">
+              <span class="chip-text">{{ m }}</span>
+              <template v-if="up !== m"><PhArrowRight :size="10" class="chip-arrow" /><span class="chip-text">{{ up }}</span></template>
+            </span>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column column-key="priority" label="优先级 / 权重" :width="colWidth('priority')" min-width="112" align="right" header-align="right">
+        <template #default="{ row }"><span class="num">{{ row.priority }} / {{ row.weight }}</span></template>
+      </el-table-column>
+      <el-table-column column-key="priceMultiplier" label="计费倍率" :width="colWidth('priceMultiplier')" min-width="92" align="right" header-align="right">
+        <template #default="{ row }">
+          <span class="ratio mono" :class="ratioTone(Number(row.priceMultiplier ?? 1))">{{ formatRatio(Number(row.priceMultiplier ?? 1)) }}×</span>
         </template>
       </el-table-column>
       <el-table-column column-key="actions" label="操作" width="184" align="right" header-align="right" fixed="right" :resizable="false">
@@ -437,15 +429,11 @@ const formatRatio = (ratio: number) => (Number.isFinite(ratio) ? Number(ratio.to
 .breaker-pop p { margin: 0 0 4px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
 .breaker-pop .t { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--err-text); margin-bottom: 6px; }
 
-.mono-input :deep(.el-input__inner),
-.mono-input :deep(.el-select__selected-item),
-:deep(.mono-input .el-input__inner) {
-  font-family: var(--font-mono), monospace;
-}
 
 .test-title { display: flex; align-items: center; gap: 8px; }
 .desc { margin: 0 0 14px; font-size: 13px; color: var(--text-secondary); line-height: 1.6; }
-.test-bar { display: flex; gap: 10px; margin-bottom: 14px; }
+.test-bar { display: flex; gap: 10px; }
+.test-bar + * { margin-top: 14px; }
 .result { border-radius: var(--r-lg); padding: 14px 16px; border: 1px solid; }
 .result.ok { background: var(--ok-bg); border-color: var(--ok-border); }
 .result.bad { background: var(--err-bg); border-color: var(--err-border); }
