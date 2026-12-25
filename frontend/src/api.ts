@@ -430,7 +430,8 @@ export interface PlaygroundStreamCallbacks {
 
 function handleAdminUnauthorized(): never {
   adminToken.clear()
-  toast.error('管理员 token 无效，请重新登录')
+  // 登录页自己在输入框下提示
+  if (location.pathname !== '/login') toast.error('登录已失效，请重新登录')
   if (unauthorizedHandler) {
     unauthorizedHandler()
   } else if (location.pathname !== '/login') {
