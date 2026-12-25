@@ -233,7 +233,7 @@ export const PROTOCOL_LIST: readonly ProtocolMeta[] = [
     endpointPath: '/v1/systemone',
     supportsIngress: false,
     badgeTone: {
-      color: '#b45309',
+      color: '#9A4508',
       bg: 'rgba(180, 83, 9, 0.1)',
       border: 'rgba(180, 83, 9, 0.28)',
       darkColor: '#fbbf24',
@@ -334,7 +334,7 @@ const EXTRA_PROTOCOL_META: Readonly<Record<string, Omit<ProtocolMeta, 'id'> & { 
       useCase: '分类、路由、审核、打分：直接拿到选项与概率，不用解析文本',
     },
     badgeTone: {
-      color: '#b45309',
+      color: '#9A4508',
       bg: 'rgba(180, 83, 9, 0.1)',
       border: 'rgba(180, 83, 9, 0.28)',
       darkColor: '#fbbf24',
