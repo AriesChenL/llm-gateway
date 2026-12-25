@@ -136,7 +136,7 @@ const GROUP_HELP: Record<string, string> = {
   logs: `llmgw logs — 请求 Trace 检索
 
 子命令:
-  llmgw logs list [--trace <uuid>] [--session <id>] [--model <name>] [--status ok|error|4xx|5xx|fallback]
+  llmgw logs list [--trace <uuid>] [--session <id>] [--model <name>] [--status ok|error|<状态码，如 429>]
                   [--user <id>] [--key <id>] [--channel <id>] [--client <app>] [--from <ISO>] [--to <ISO>]
                   [--page <n>] [--size <n>]
   llmgw logs show <traceId>                               查看单条请求的完整 Trace 详情（含 attempts 链路）
@@ -164,7 +164,7 @@ const GROUP_HELP: Record<string, string> = {
 
 子命令:
   llmgw config export [--out <file>]                      导出脱敏配置快照 JSON（默认打印到 stdout）
-  llmgw config import --file <file> [--mode merge|overwrite] [--dry-run]
+  llmgw config import --file <file> [--mode merge|skip_existing] [--dry-run]
                                                           导入配置快照（建议先带 --dry-run 预演）
 `,
   audit: `llmgw audit — 管理操作审计日志

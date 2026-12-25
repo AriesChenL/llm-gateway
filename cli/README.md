@@ -46,14 +46,16 @@ llmgw auth whoami
 | `llmgw users list/create/rename/topup` | 用户管理与余额充值 | `read` / `keys` |
 | `llmgw keys list/create/update/disable` | 业务 API Key 签发与治理 | `read` / `keys` |
 | `llmgw tokens list/create/update/revoke` | Agent 管理令牌生命周期 | `admin` |
-| `llmgw models list/set-fallback/clear-fallback/delete` | 模型目录与自定义降级路径 | `read` / `routing` |
-| `llmgw channels list/health/test/reset-breaker` | 渠道诊断与熔断重置 | `read` / `routing` |
+| `llmgw models list/set/set-fallback/clear-fallback/delete` | 模型目录、价格与自定义降级路径 | `read` / `routing` |
+| `llmgw channels list/create/health/test/reset-breaker` | 新增渠道、诊断与熔断重置 | `read` / `routing` |
 | `llmgw matrix` | 模型 × 渠道容灾矩阵 | `read` |
 | `llmgw logs list/show` | 请求 Trace 检索与详情 | `read` |
 | `llmgw sessions list/replay/settings/set-settings` | ReAct 会话归类、回溯与 Header 配置 | `read` / `routing` |
 | `llmgw stats summary/breakdown` | 用量统计与多维排行 | `read` |
 | `llmgw config export/import` | 脱敏配置快照导出/导入 | `read` / `admin` |
 | `llmgw audit list` | 管理操作审计日志（含 `cli:<name>` 操作者） | `read` |
+
+各厂商的 `--protocol` 取值与地址见 [SKILL.md](./SKILL.md#新增模型与上游渠道需要-routing)。
 
 ## 供 AI Agent 使用
 

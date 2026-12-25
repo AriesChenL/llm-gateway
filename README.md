@@ -62,18 +62,31 @@
 
 ### 上游渠道协议
 
-| 协议标识 | 适用厂商 / 渠道 | 渠道独立代理 | 上游模型拉取 | 备注 |
-| :--- | :--- | :---: | :---: | :--- |
-| `openai` | OpenAI 及任意 OpenAI 兼容中转 | ✅ | ✅ | 支持 Chat / Embeddings，流式自动补全 `include_usage` |
-| `openai_responses` | OpenAI Responses 原生上游 | ✅ | ✅ | 原生透传 `previous_response_id`、Reasoning 与内置工具 |
-| `anthropic` | Anthropic Claude 官方及兼容中转 | ✅ | ✅ | 原生保留 `anthropic-beta`、`cache_control`、`thinking` |
-| `gemini` | Google Gemini (AI Studio) | ✅ | ✅ | 思考签名自动往返，Agent 多轮工具调用可用；Embeddings 与 Gemini Decision 自动转译 |
-| `deepseek` | DeepSeek 官方 API | ✅ | ✅ | 完整解析缓存命中与推理字段，按要求回传历史思考内容 |
-| `glm` | 智谱 BigModel (GLM) | ✅ | ✅ | 对话与 Embeddings 均支持，兼容官方 v4 流式用量 |
-| `kimi` | Kimi（月之暗面，国内站 / 国际站） | ✅ | ✅ | 自动回传思考内容、去掉不可改的采样参数，缓存读写分开计费 |
-| `qwen` | 通义千问（阿里云百炼） | ✅ | ✅ | 自动处理思考模式与强制工具、结构化输出的冲突；区分限流与欠费 |
-| `openrouter` | OpenRouter | ✅ | ✅ | Chat / Responses / Messages / Decisions 全部原样直通，缓存标记与思考签名不丢失 |
-| `typesafe` | TypeSafe Jev | ✅ | ✅ | 只有决策接口，对话请求会自动跳过这类渠道 |
+全部支持独立代理与拉取上游模型列表；后台选厂商会自动填好地址。
+
+| 协议标识 | 适用厂商 / 渠道 | 官方地址 | 备注 |
+| :--- | :--- | :--- | :--- |
+| `openai` | OpenAI 及任意 OpenAI 兼容中转 | `https://api.openai.com` | 支持 Chat / Embeddings / Decisions，流式自动补全 `include_usage` |
+| `openai_responses` | OpenAI Responses 原生上游 | `https://api.openai.com` | 原生透传 `previous_response_id`、Reasoning 与内置工具 |
+| `anthropic` | Anthropic Claude 官方及兼容中转 | `https://api.anthropic.com` | 原生保留 `anthropic-beta`、`cache_control`、`thinking` |
+| `gemini` | Google Gemini (AI Studio) | `https://generativelanguage.googleapis.com` | 思考签名自动往返，Agent 多轮工具调用可用；Embeddings 与 Gemini Decision 自动转译 |
+| `deepseek` | DeepSeek 官方 API | `https://api.deepseek.com` | 完整解析缓存命中与推理字段，按要求回传历史思考内容 |
+| `kimi` | Kimi（月之暗面） | `https://api.moonshot.cn/v1`，国际站 `https://api.moonshot.ai/v1` | 两站的 Key 不通用；自动回传思考内容、去掉不可改的采样参数，缓存读写分开计费 |
+| `qwen` | 通义千问（阿里云百炼） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 自动处理思考模式与强制工具、结构化输出的冲突；区分限流与欠费；支持 Embeddings |
+| `glm` | 智谱 BigModel (GLM) | `https://open.bigmodel.cn/api/paas/v4` | 对话与 Embeddings 均支持，兼容官方 v4 流式用量 |
+| `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | Chat / Responses / Messages / Embeddings / Decisions 全部原样直通，缓存标记与思考签名不丢失 |
+| `typesafe` | TypeSafe Jev | `https://api.typesafe.ai` | 只有决策接口，对话请求会自动跳过这类渠道 |
+
+> [!IMPORTANT]
+> Kimi、通义千问、OpenRouter 与两家决策模型按官方文档适配并有自动化测试，但还没有用真实账号完整跑过，上线前请先用「测试」按钮和一次真实请求确认。包月的编程套餐（如百炼 Coding Plan）通常禁止接到自建后端，请使用按量付费的 Key。
+
+### 决策模型
+
+决策模型（TypeSafe Jev、Gemini Decision 等）不生成文本：给它一段内容和几个带类型的问题，它返回选项、分数与概率，适合分类、路由、审核和打分。
+
+- 各家用同一种写法调用 `POST /v1/decisions`，换模型不用改代码；Gemini 的字段差异由网关转换，它不支持的问题类型返回 400。
+- TypeSafe 官方 SDK 只要把 `base_url` 指到网关（不带 `/v1`）就能用。
+- 不能接到 Claude Code 等聊天客户端，后台的「模型调试」也暂不支持。
 
 ---
 
@@ -248,13 +261,13 @@ flowchart LR
 
 ## 🖥️ 管理后台一览
 
-按 **观测 / 路由 / 访问** 三大分组组织，支持浅色 / 深色 / 跟随系统主题切换与 `⌘K` / `Ctrl+K` 全局命令面板：
+按 **观测 / 路由 / 访问** 三大分组组织，支持浅色 / 深色 / 跟随系统主题、手机浏览器与 `⌘K` / `Ctrl+K` 全局命令面板：
 
 | 分组 | 页面 | 核心用途 |
 | :--- | :--- | :--- |
 | **观测** | **监控统计** · **请求 Trace** · **会话回溯** · **模型调试** · **告警通知** · **审计与备份** | 趋势看板与 2×2 Top 排行下钻；Trace 前缀缓存诊断、快照与两级留存清理；ReAct Agent 会话聚合、时间轴回溯与自定义 Header 配置；Playground 实时 SSE 原始帧调试；多通道 Webhook 告警配置；全量操作审计（含 `master` / `cli:<name>` 归属）与脱敏配置 Dry-Run 导入导出 |
 | **路由** | **渠道** · **模型** · **降级路径** · **容灾矩阵** · **熔断策略** | 渠道代理/连通性测试/拉取模型；OpenRouter 标价一键同步与阶梯/分时定价试算；可视化编排跨渠道/跨模型自定义降级路径、触发条件与兼容清洗开关；模型 × 渠道容灾覆盖与单点风险矩阵；热改熔断阈值、TTFT 软降级参数与自定义规则 |
-| **访问** | **API Key** · **Agent 令牌** · **用户** · **接入指南** | Key 限流（RPM/TPM）、周期预算与超限降级模型、模型白名单与有效期；签发/吊销按 Scope 隔离的 Agent 管理令牌并一键复制 CLI 登录命令；用户管理与余额充值；自动生成 curl / Python / Node.js / Claude Code / Codex CLI / Cursor 接入代码 |
+| **访问** | **API Key** · **Agent 令牌** · **用户** · **快速开始** · **接入指南** | 首次配置向导；Key 限流（RPM/TPM）、周期预算与超限降级模型、模型白名单与有效期；签发/吊销按 Scope 隔离的 Agent 管理令牌并一键复制 CLI 登录命令；用户管理与余额充值；自动生成 curl / Python / Node.js / Claude Code / Codex CLI / Cursor 接入代码（含决策接口） |
 
 ---
 
@@ -272,6 +285,7 @@ llmgw auth whoami
 
 # 常用操作（在管道或 Agent Shell 非 TTY 环境下自动输出纯 JSON，退出码 0/1/2/3）
 llmgw keys create --user 1 --name "react-agent" --rpm 60 --budget 20 --period monthly
+UPSTREAM_API_KEY=... llmgw channels create --name kimi --protocol kimi --base-url https://api.moonshot.cn/v1 --models kimi-k3.1-pro
 llmgw sessions list --tag-key agent --tag-value researcher --size 10
 llmgw sessions replay "react-sess-001"
 llmgw models set-fallback claude-sonnet-4-6 --steps "1:claude-sonnet-4-6,gpt-5.2,3:deepseek-chat!" --on-empty --on-refusal

@@ -1,6 +1,6 @@
 ---
 name: llm-gateway-cli
-description: Use the `llmgw` CLI to operate an LLM Gateway instance — issue scoped API keys, inspect ReAct Agent sessions and request traces, diagnose channel breakers, and configure custom cross-model fallback paths.
+description: Use the `llmgw` CLI to operate an LLM Gateway instance — issue scoped API keys, add upstream channels (OpenAI, Claude, Gemini, DeepSeek, Kimi, Qwen, GLM, OpenRouter, Jev), inspect ReAct Agent sessions and request traces, diagnose channel breakers, and configure custom cross-model fallback paths.
 ---
 
 # LLM Gateway Agent Skill (`llmgw`)
@@ -89,14 +89,36 @@ llmgw models set-fallback claude-sonnet-4-6 \
   --on-empty \
   --on-refusal
 
-# 新增模型与上游渠道（上游 Key 只从环境变量读取，不要写在命令里）
-llmgw models set deepseek-chat --input 0.28 --output 0.42 --cache-read 0.028
-UPSTREAM_API_KEY=... llmgw channels create --name deepseek --protocol deepseek \
-  --base-url https://api.deepseek.com --models deepseek-chat
-
 # 清空自定义降级策略，恢复默认同模型故障转移
 llmgw models clear-fallback claude-sonnet-4-6
 ```
+
+### 新增模型与上游渠道（需要 `routing`）
+
+先登记模型和价格（没定价的模型无法调用），再建渠道，最后发一次最小请求确认连通。上游 Key 只从环境变量读取，不要写在命令里。
+
+```bash
+llmgw models set kimi-k3.1-pro --input <美元/百万Token> --output <美元/百万Token> --cache-read <…> --cache-write <…>
+UPSTREAM_API_KEY=... llmgw channels create --name kimi --protocol kimi \
+  --base-url https://api.moonshot.cn/v1 --models kimi-k3.1-pro
+llmgw channels test <channelId> --model kimi-k3.1-pro
+```
+
+`--models` 可写成 `对外名=上游名`，例如 `jev=jev-1.16.0`。价格请以厂商官网为准，不要凭记忆填写。
+
+| 厂商 | `--protocol` | `--base-url` |
+| --- | --- | --- |
+| OpenAI 及兼容中转 | `openai` / `openai_responses` | `https://api.openai.com` 或中转地址 |
+| Claude | `anthropic` | `https://api.anthropic.com` |
+| Gemini（含 Gemini Decision） | `gemini` | `https://generativelanguage.googleapis.com` |
+| DeepSeek | `deepseek` | `https://api.deepseek.com` |
+| Kimi | `kimi` | `https://api.moonshot.cn/v1`；国际站 `https://api.moonshot.ai/v1`，Key 不通用 |
+| 通义千问 | `qwen` | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| 智谱 GLM | `glm` | `https://open.bigmodel.cn/api/paas/v4` |
+| OpenRouter | `openrouter` | `https://openrouter.ai/api/v1` |
+| TypeSafe Jev（决策模型） | `typesafe` | `https://api.typesafe.ai` |
+
+决策模型（Jev、Gemini Decision）只能用业务 API Key 调网关的 `POST /v1/decisions`，发到对话接口会返回 400。
 
 ### 用量统计与审计追踪（仅需 `read`）
 ```bash

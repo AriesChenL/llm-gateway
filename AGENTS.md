@@ -35,9 +35,16 @@ Layout (`com.lynn.gateway`):
 - Test: `cd frontend && npm run test:run` (Vitest + `@vue/test-utils` + `jsdom`, configured in `vite.config.ts`).
 - Check & build: `cd frontend && npm run build` (`vue-tsc -b && vite build`).
 - Production serving: `frontend/Dockerfile` builds `dist/` and serves it via `nginx:1.27-alpine` with `frontend/nginx.conf.template` (SPA fallback, `/assets/` immutable caching, `/v1/` and `/admin/` proxied to `BACKEND_UPSTREAM` with `proxy_buffering off` and `660s` read timeout for SSE, `/healthz` healthcheck, `/actuator/` kept internal).
-- Views (`src/router.ts`): `/stats`, `/logs`, `/playground`, `/channels`, `/models`, `/breaker`, `/keys`, `/users`, `/guide`, `/setup` (first-run wizard), `/login`.
+- Views (`src/router.ts`): `/stats`, `/logs`, `/sessions`, `/playground`, `/alerts`, `/ops`, `/channels`, `/models`, `/fallbacks`, `/matrix`, `/breaker`, `/keys`, `/tokens`, `/users`, `/guide`, `/setup` (first-run wizard), `/login`.
 - Styling & conventions:
   - Flat white card design tokens live in `src/styles/theme.css`; `src/theme.ts` manages `html.dark` (user toggle + `prefers-color-scheme`). Fonts: Geist / Geist Mono + PingFang SC; icons: Phosphor (tree-shaken by custom plugin in `vite.config.ts`).
+  - Layout rules (check at 1440, 1024 and 390 px, light and dark):
+    - `.panel` has no padding so tables can span it; anything else inside needs `.panel-toolbar`, `.panel-body` or its own padding.
+    - Table column `min-width`s should sum to at most 1142px so nothing scrolls at 1440. Put secondary numbers on a second line with `.num-col` instead of adding columns. The fixed action column needs the total button width + 37px.
+    - Reuse the shared classes in `theme.css` (`.kpi-grid` / `.kpi-card`, `.form-hint`, `.warn-box`, `.info-strip`, `.toolbar-right`, `.mono-input`) instead of redefining them in scoped styles. Only use CSS variables that `theme.css` defines; an undefined one fails silently.
+    - `.el-dialog` is already capped to the viewport with a scrolling body and fixed footer; don't add inner `max-height`s. Dialogs that show a secret once must disable closing by mask click and Esc.
+    - Flex containers with `gap` that hold several `el-button`s must be listed in the `margin-left: 0` rule in `theme.css`.
+  - A new upstream vendor needs one entry in `constants/protocols.ts` and one in `constants/channelTemplates.ts`.
   - Page header actions use `<Teleport to="#page-actions" defer>`.
   - Feedback goes through `notify.ts` (`toast.success/error/warning`, `confirmDanger()`); don't call `ElMessage` / `ElMessageBox` directly.
   - Every `el-dialog` / `el-drawer` should use `append-to-body`; each routed view must have a single root element (`mode="out-in"`).
