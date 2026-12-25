@@ -20,6 +20,8 @@ public class RequestBodyFilter implements RelayFilter {
     /** base64 图片会膨胀约 1/3；30MB 足够一个请求带几张大图。 */
     public static final int MAX_BODY = 30 * 1024 * 1024;
 
+    private static final int MAX_MODEL_NAME = 256;
+
     private final JsonMapper json;
 
     public RequestBodyFilter(JsonMapper json) {
@@ -41,6 +43,9 @@ public class RequestBodyFilter implements RelayFilter {
         if (!(parsed instanceof ObjectNode body)) throw GatewayException.badRequest("body must be a JSON object");
         String model = body.path("model").asString("");
         if (model.isEmpty()) throw GatewayException.badRequest("model is required");
+        if (model.length() > MAX_MODEL_NAME || model.chars().anyMatch(Character::isISOControl)) {
+            throw GatewayException.badRequest("model name is invalid");
+        }
         if (ctx.isEmbedding()) {
             validateEmbeddingBody(body);
             ctx.parsed(body, model, false);

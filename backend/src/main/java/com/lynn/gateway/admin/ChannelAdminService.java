@@ -15,6 +15,7 @@ import com.lynn.gateway.protocol.ProtocolRegistry;
 import com.lynn.gateway.repository.ChannelRepository;
 import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.upstream.ProxyConfig;
+import com.lynn.gateway.upstream.UpstreamOrigin;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -77,6 +78,7 @@ public class ChannelAdminService {
                 .orElseThrow(() -> GatewayException.notFound("channel " + id + " not found"));
         ChannelSummary before = channel.toSummary();
         String proxyUrl = ProxyConfig.resolveForUpdate(req.proxyUrl(), channel.getProxyUrl());
+        if (isBlank(req.apiKey())) UpstreamOrigin.requireSameForStoredKey(before.baseUrl(), req.baseUrl());
         Map<String, String> nextDeployments = deployments(req.deployments());
         checkPinnedChannelDeployments(id, channel.getName(), nextDeployments);
         configureWithDeployments(channel, req, proxyUrl, nextDeployments);

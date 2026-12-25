@@ -1,5 +1,6 @@
 package com.lynn.gateway.relay.filter;
 
+import com.lynn.gateway.catalog.RelayCatalog;
 import com.lynn.gateway.common.GatewayException;
 import com.lynn.gateway.ratelimit.KeyRateLimiter;
 import com.lynn.gateway.relay.FilterOrder;
@@ -17,25 +18,29 @@ import org.springframework.stereotype.Component;
 @Order(FilterOrder.RATE_LIMIT)
 public class RateLimitFilter implements RelayFilter {
     private final KeyRateLimiter limiter;
+    private final RelayCatalog catalog;
 
-    public RateLimitFilter(KeyRateLimiter limiter) {
+    public RateLimitFilter(KeyRateLimiter limiter, RelayCatalog catalog) {
         this.limiter = limiter;
+        this.catalog = catalog;
     }
 
     @Override
     public void apply(RelayContext ctx, RelayChain chain) throws IOException {
         Optional<Duration> rpmWait = limiter.tryAcquire(ctx.apiKey());
         if (rpmWait.isPresent()) {
-            throw new GatewayException(429, "rate_limit_error",
-                    "this API key is limited to " + ctx.apiKey().rpmLimit() + " requests per minute")
-                    .retryAfter(rpmWait.get());
+            throw limited(ctx, ctx.apiKey().rpmLimit() + " requests per minute", rpmWait.get());
         }
         Optional<Duration> tpmWait = limiter.checkTpm(ctx.apiKey());
         if (tpmWait.isPresent()) {
-            throw new GatewayException(429, "rate_limit_error",
-                    "this API key is limited to " + ctx.apiKey().tpmLimit() + " tokens per minute")
-                    .retryAfter(tpmWait.get());
+            throw limited(ctx, ctx.apiKey().tpmLimit() + " tokens per minute", tpmWait.get());
         }
         chain.next(ctx);
+    }
+
+    /** 此时还没走到模型解析，补解析一次，让 trace 仍能按真实模型统计 429。 */
+    private GatewayException limited(RelayContext ctx, String limit, Duration wait) {
+        catalog.resolveModel(ctx.model()).ifPresent(ctx::resolvedModel);
+        return new GatewayException(429, "rate_limit_error", "this API key is limited to " + limit).retryAfter(wait);
     }
 }

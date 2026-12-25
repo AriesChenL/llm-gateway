@@ -211,7 +211,7 @@ function createClient(flags: Record<string, string | boolean>, io: CliIo): Gatew
   const cfg = resolveAuth(strFlag(flags, 'url'), strFlag(flags, 'token'), io.env)
   if (!cfg) {
     throw new AuthError(
-      '尚未配置网关地址或管理令牌。请先运行 `llmgw auth login --url <url> --token <token>`，或设置环境变量 LLMGW_URL 与 LLMGW_TOKEN。',
+      '没有可用于该地址的管理令牌。请先运行 `llmgw auth login --url <url> --token <token>`，或设置环境变量 LLMGW_URL 与 LLMGW_TOKEN。',
       401,
       'not_authenticated',
     )

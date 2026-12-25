@@ -7,10 +7,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Optional;
 import org.jspecify.annotations.NonNull;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 
 /**
  * 保护 {@code /admin/**} 接口：
@@ -24,6 +27,9 @@ import org.springframework.web.servlet.HandlerInterceptor;
 public class AdminAuthInterceptor implements HandlerInterceptor {
     public static final String PRINCIPAL_ATTR = AdminAuthInterceptor.class.getName() + ".PRINCIPAL";
 
+    private static final Logger log = LoggerFactory.getLogger(AdminAuthInterceptor.class);
+    private static final int RECOMMENDED_TOKEN_LENGTH = 24;
+
     private final byte[] masterToken;
     private final AdminTokenService tokenService;
 
@@ -35,6 +41,10 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
     public AdminAuthInterceptor(@Value("${gateway.admin-token}") String token, AdminTokenService tokenService) {
         if (token == null || token.isBlank() || token.length() < 8) {
             throw new IllegalArgumentException("gateway.admin-token must be at least 8 non-blank chars");
+        }
+        if (token.length() < RECOMMENDED_TOKEN_LENGTH) {
+            log.warn("GATEWAY_ADMIN_TOKEN is shorter than {} chars, generate a stronger one with: openssl rand -hex 24",
+                    RECOMMENDED_TOKEN_LENGTH);
         }
         this.masterToken = token.getBytes(StandardCharsets.UTF_8);
         this.tokenService = tokenService;
@@ -57,13 +67,17 @@ public class AdminAuthInterceptor implements HandlerInterceptor {
         }
 
         if (principal == null) {
+            if (!given.isEmpty()) log.warn("admin login rejected: invalid token from {}", req.getRemoteAddr());
             res.setStatus(401);
             res.setContentType("application/json;charset=UTF-8");
             res.getWriter().write("{\"error\":\"invalid admin token\"}");
             return false;
         }
 
-        String required = AdminScope.requiredScope(req.getMethod(), req.getRequestURI());
+        // 用命中的路由模板判断：原始 URI 可以靠百分号编码伪装成别的路径
+        Object route = req.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        String required = AdminScope.requiredScope(req.getMethod(),
+                route != null ? route.toString() : req.getRequestURI());
         if (!AdminScope.permits(principal, required)) {
             res.setStatus(403);
             res.setContentType("application/json;charset=UTF-8");

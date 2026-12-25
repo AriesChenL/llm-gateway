@@ -9,19 +9,7 @@
       html { background: #F6F7F9; }
       html.dark { background: #0B0D11; }
     </style>
-    <script>
-      (() => {
-        try {
-          const saved = localStorage.getItem('llmgw-theme')
-          const dark = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-          const root = document.documentElement
-          root.classList.toggle('dark', dark)
-          if (localStorage.getItem('llmgw-sidebar-collapsed') === '1') {
-            root.classList.add('sidebar-collapsed')
-          }
-        } catch {}
-      })()
-    </script>
+    <script src="/theme-init.js"></script>
     <meta name="description" content="LLM Gateway 控制台：多协议模型路由、渠道容灾、监控统计与请求 Trace" />
     <title>LLM Gateway 控制台</title>
   </head>

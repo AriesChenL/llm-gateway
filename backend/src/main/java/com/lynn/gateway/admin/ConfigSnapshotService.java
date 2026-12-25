@@ -7,6 +7,7 @@ import com.lynn.gateway.admin.dto.ConfigSnapshot;
 import com.lynn.gateway.alert.AlertDispatcher;
 import com.lynn.gateway.alert.AlertEventType;
 import com.lynn.gateway.alert.AlertProvider;
+import com.lynn.gateway.alert.WebhookUrls;
 import com.lynn.gateway.audit.AdminAuditService;
 import com.lynn.gateway.billing.PricingRulesValidator;
 import com.lynn.gateway.breaker.BreakerSettings;
@@ -38,6 +39,7 @@ import com.lynn.gateway.repository.ModelRepository;
 import com.lynn.gateway.repository.TraceHeaderSettingsRepository;
 import com.lynn.gateway.repository.TraceRetentionRepository;
 import com.lynn.gateway.routing.FallbackPolicyValidator;
+import com.lynn.gateway.upstream.UpstreamOrigin;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.time.Duration;
@@ -60,7 +62,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 网关脱敏配置快照导出与安全导入服务：
  * <ul>
  *   <li>导出：包含模型目录、定价规则、降级链、熔断配置与自定义规则、渠道路由结构、告警通道结构与 Trace 留存策略；
- *       绝不导出上游明文 apiKey、代理密码或 Webhook 签名密钥。</li>
+ *       绝不导出上游明文 apiKey、代理密码、Webhook 完整地址或签名密钥。</li>
  *   <li>导入：支持 {@code dryRun} 预检以及 {@code merge} / {@code skip_existing} 两种合并策略，
  *       单事务原子生效并广播多实例缓存失效，同时自动写入操作审计日志。</li>
  * </ul>
@@ -171,7 +173,7 @@ public class ConfigSnapshotService {
                 .map(w -> new ConfigSnapshot.AlertWebhookEntry(
                         w.getName(),
                         w.getProvider(),
-                        w.getUrl(),
+                        WebhookUrls.mask(w.getUrl()),
                         List.copyOf(w.getEvents()),
                         w.getLowBalanceThreshold(),
                         w.getCooldownSeconds(),
@@ -344,6 +346,9 @@ public class ConfigSnapshotService {
             if (existing == null) {
                 channelsSkipped++;
                 warnings.add("渠道「" + name + "」在当前环境不存在，且快照不含明文上游 Key，已跳过（请到渠道页手动补充 Key 创建）");
+            } else if (merge && !UpstreamOrigin.same(existing.toSummary().baseUrl(), baseUrl)) {
+                channelsSkipped++;
+                warnings.add("渠道「" + name + "」在快照里的主机与当前不同，为避免把现有上游 Key 发到新地址已跳过（请到渠道页修改地址并重填 Key）");
             } else if (merge) {
                 channelsUpdated++;
                 plannedDeploymentsByName.put(name, deployments);
@@ -393,12 +398,17 @@ public class ConfigSnapshotService {
         for (ConfigSnapshot.AlertWebhookEntry entry : webhookEntries) {
             String name = requireNonBlank(entry.name(), "alertWebhook.name");
             String provider = AlertProvider.fromCode(entry.provider()).code();
-            String url = requireHttpUrl(entry.url(), "告警通道「" + name + "」的 Webhook URL");
             List<String> validEvents = validateEvents(entry.events());
             BigDecimal threshold = entry.lowBalanceThreshold() == null
                     ? new BigDecimal("5.000000") : entry.lowBalanceThreshold();
             int cooldown = Math.max(0, entry.cooldownSeconds());
             AlertWebhookEntity existing = existingWebhooks.get(name);
+            if (existing == null && WebhookUrls.isMasked(entry.url())) {
+                webhooksSkipped++;
+                warnings.add("告警通道「" + name + "」在当前环境不存在，且快照不含完整地址，已跳过（请到告警页手动创建）");
+                continue;
+            }
+            String url = WebhookUrls.resolve(entry.url(), existing == null ? null : existing.getUrl());
             if (existing == null) {
                 webhooksCreated++;
                 warnings.add("告警通道「" + name + "」已新建（快照不含签名密钥，如启用了验签请手动补填）");

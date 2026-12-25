@@ -6,6 +6,7 @@ import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import VChart from 'vue-echarts'
 import { isDark } from '../theme'
+import { escapeHtml } from '../utils/markdown'
 
 use([CanvasRenderer, BarChart, LineChart, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent])
 
@@ -73,11 +74,12 @@ const option = computed(() => {
         ? 'box-shadow: 0 20px 48px -10px rgba(0,0,0,0.65);'
         : 'box-shadow: 0 16px 40px -8px rgba(16,24,40,0.12);',
       textStyle: { color: ink, fontSize: 12 },
+      // 返回值会被 ECharts 当 HTML 插入，模型名等外部文本必须转义
       formatter: (items: { axisValue: string; marker: string; seriesName: string; value: number | null }[]) => {
         const rows = items.filter((i) => i.value != null && (!hasBar || i.value !== 0))
-          .map((i) => `<div style="display:flex;gap:12px;justify-content:space-between;line-height:20px"><span>${i.marker}${i.seriesName}</span>`
+          .map((i) => `<div style="display:flex;gap:12px;justify-content:space-between;line-height:20px"><span>${i.marker}${escapeHtml(i.seriesName)}</span>`
             + `<span style="font-family:'Geist Mono Variable',monospace;font-weight:500">${fmt(i.value as number)}</span></div>`).join('')
-        return `<div style="font-family:'Geist Mono Variable',monospace;font-size:12px;color:${ink3};margin-bottom:4px">${items[0]?.axisValue ?? ''}</div>`
+        return `<div style="font-family:'Geist Mono Variable',monospace;font-size:12px;color:${ink3};margin-bottom:4px">${escapeHtml(items[0]?.axisValue ?? '')}</div>`
           + (rows || `<div style="color:${ink3}">没有数据</div>`)
           + `<div style="margin-top:6px;color:${palette.value[0]};font-size:12px;font-weight:500">点击查看 Trace →</div>`
       },

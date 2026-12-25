@@ -157,6 +157,7 @@ class RelayIntegrationTest {
     @Autowired com.lynn.gateway.breaker.StoredBreakerSettings breakerSource;
     @Autowired org.springframework.cache.CacheManager caches;
     @Autowired JsonMapper json;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     final HttpClient client = HttpClient.newHttpClient();
     final List<Upstream> upstreams = new CopyOnWriteArrayList<>();
@@ -2308,5 +2309,112 @@ class RelayIntegrationTest {
             b.method(method, HttpRequest.BodyPublishers.noBody());
         }
         return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    // ---------- 安全加固 ----------
+
+    @Test
+    void malformedModelNamesAreRejectedAndNeverReachTracesOrMetrics() throws Exception {
+        for (String bad : List.of("x\\u0000", "x\\u001b[31m", "m".repeat(300))) {
+            HttpResponse<String> r = chatWith(KEY, bad);
+            assertThat(r.statusCode()).as(bad).isEqualTo(400);
+            assertThat(r.body()).contains("invalid_request_error");
+        }
+        assertThat(requestLogs.count()).isZero();
+    }
+
+    @Test
+    void unresolvedModelNamesAreReportedAsUnknownInTracesAndMetrics() throws Exception {
+        String evil = "<img src=x onerror=alert(1)>";
+        HttpResponse<String> r = chatWith(KEY, evil);
+
+        assertThat(r.statusCode()).isEqualTo(404);
+        RequestLog log = log(r);
+        assertThat(log.model()).isEqualTo("unknown");
+        assertThat(log.requestedModel()).isEqualTo(evil);
+        String metrics = client.send(HttpRequest.newBuilder(
+                        URI.create("http://localhost:" + port + "/actuator/prometheus")).GET().build(),
+                HttpResponse.BodyHandlers.ofString()).body();
+        assertThat(metrics).contains("model=\"unknown\"").doesNotContain("onerror");
+    }
+
+    @Test
+    void unknownModelsAlsoCountTowardsTheKeyRateLimit() throws Exception {
+        String key = json.readTree(admin("POST", "/admin/users/" + userId + "/keys",
+                "{\"name\":\"scanner\",\"rpmLimit\":2}").body()).path("key").asString();
+
+        assertThat(chatWith(key, "nope-1").statusCode()).isEqualTo(404);
+        assertThat(chatWith(key, "nope-2").statusCode()).isEqualTo(404);
+        assertThat(chatWith(key, "nope-3").statusCode()).isEqualTo(429);
+        // 真实模型被限流时，trace 里仍能看出是哪个模型
+        HttpResponse<String> limited = chatWith(key, "gpt-x");
+        assertThat(limited.statusCode()).isEqualTo(429);
+        assertThat(log(limited).model()).isEqualTo("gpt-x");
+    }
+
+    @Test
+    void storedUpstreamKeyIsNeverSentToADifferentHost() throws Exception {
+        Upstream original = jsonUpstream(200, "{}");
+        Upstream attacker = jsonUpstream(200, "{}");
+        long ch = channel("openai", original, "stored-key", "gpt-x", Map.of(), 0);
+        String token = json.readTree(admin("POST", "/admin/tokens",
+                "{\"name\":\"router\",\"scopes\":[\"routing\"]}").body()).path("token").asString();
+
+        HttpResponse<String> probe = adminWithToken(token, "POST", "/admin/channels/upstream-models",
+                "{\"channelId\":%d,\"baseUrl\":\"%s\"}".formatted(ch, attacker.url()));
+        assertThat(probe.statusCode()).isEqualTo(400);
+
+        String update = """
+                {"name":"c","protocol":"openai","baseUrl":"%s","apiKey":%s,"deployments":[{"model":"gpt-x"}]}""";
+        assertThat(adminWithToken(token, "PUT", "/admin/channels/" + ch, update.formatted(attacker.url(), "null"))
+                .statusCode()).isEqualTo(400);
+        assertThat(attacker.headers).isEmpty();
+
+        // 同一主机只改路径、或换主机时重填 Key，都照常允许
+        assertThat(adminWithToken(token, "PUT", "/admin/channels/" + ch, update.formatted(original.url() + "/proxy", "null"))
+                .statusCode()).isEqualTo(200);
+        assertThat(adminWithToken(token, "PUT", "/admin/channels/" + ch, update.formatted(attacker.url(), "\"new-key\""))
+                .statusCode()).isEqualTo(200);
+        // 探测会带着凭据访问外部地址，必须留下审计记录
+        adminWithToken(token, "POST", "/admin/channels/upstream-models", "{\"channelId\":" + ch + "}");
+        assertThat(admin("GET", "/admin/ops/audit-logs?resourceType=channel&size=20", null).body())
+                .contains("channel.probe_models").contains("cli:router");
+    }
+
+    @Test
+    void webhookAddressIsTreatedAsASecret() throws Exception {
+        Upstream receiver = jsonUpstream(200, "{\"ok\":true}");
+        String body = """
+                {"name":"hook-secret","provider":"generic","url":"%s","events":["channel_tripped"],"cooldownSeconds":0}""";
+        String real = receiver.url() + "/hook/very-secret-path";
+        HttpResponse<String> created = admin("POST", "/admin/alerts/webhooks", body.formatted(real));
+        long id = json.readTree(created.body()).path("id").asLong();
+        String masked = json.readTree(created.body()).path("url").asString();
+        assertThat(masked).isEqualTo(receiver.url() + "/****");
+
+        try {
+            assertThat(created.body()).doesNotContain("very-secret-path");
+            assertThat(admin("GET", "/admin/alerts/webhooks", null).body()).doesNotContain("very-secret-path");
+            assertThat(admin("GET", "/admin/ops/config/export", null).body()).doesNotContain("very-secret-path");
+            assertThat(admin("GET", "/admin/ops/audit-logs?size=50", null).body()).doesNotContain("very-secret-path");
+            assertThat(jdbc.queryForObject("select url from alert_webhooks where id = ?", String.class, id))
+                    .doesNotContain("very-secret-path");
+
+            // 把脱敏值原样传回来表示不改地址，投递仍然走真实地址
+            admin("PUT", "/admin/alerts/webhooks/" + id, body.formatted(masked));
+            admin("POST", "/admin/alerts/webhooks/" + id + "/test", "{}");
+            assertThat(receiver.headers.getLast()).containsEntry("path", "/hook/very-secret-path");
+            // 脱敏值不能当新地址用
+            assertThat(admin("POST", "/admin/alerts/webhooks", body.formatted(masked), ADMIN).statusCode()).isEqualTo(400);
+        } finally {
+            admin("DELETE", "/admin/alerts/webhooks/" + id, null);
+        }
+    }
+
+    @Test
+    void encodedAdminPathCannotBypassScopeCheck() throws Exception {
+        String readToken = json.readTree(admin("POST", "/admin/tokens",
+                "{\"name\":\"reader\",\"scopes\":[\"read\"]}").body()).path("token").asString();
+        assertThat(adminWithToken(readToken, "GET", "/admin/%74okens", null).statusCode()).isEqualTo(403);
     }
 }

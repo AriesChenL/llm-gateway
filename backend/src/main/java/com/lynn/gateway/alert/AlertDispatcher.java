@@ -113,7 +113,7 @@ public class AlertDispatcher implements AlertPublisher {
     @Transactional
     public AlertWebhookView create(AlertWebhookRequest req) {
         String provider = AlertProvider.fromCode(req.provider()).code();
-        String url = validateUrl(req.url());
+        String url = WebhookUrls.resolve(req.url(), null);
         List<String> events = validateEvents(req.events());
         String secret = req.secret() == null || req.secret().isBlank() ? null : req.secret().trim();
         BigDecimal threshold = req.lowBalanceThreshold() == null ? new BigDecimal("5.000000") : req.lowBalanceThreshold();
@@ -135,7 +135,7 @@ public class AlertDispatcher implements AlertPublisher {
                 .orElseThrow(() -> GatewayException.notFound("alert webhook " + id));
         AlertWebhookView before = AlertWebhookView.of(entity);
         String provider = AlertProvider.fromCode(req.provider()).code();
-        String url = validateUrl(req.url());
+        String url = WebhookUrls.resolve(req.url(), entity.getUrl());
         List<String> events = validateEvents(req.events());
         BigDecimal threshold = req.lowBalanceThreshold() == null ? new BigDecimal("5.000000") : req.lowBalanceThreshold();
         int cooldown = req.cooldownSeconds() == null ? 300 : req.cooldownSeconds();
@@ -338,21 +338,6 @@ public class AlertDispatcher implements AlertPublisher {
             log.warn("alert webhook {} ({}) delivery failed: {}", hook.getId(), hook.getName(), finalErr);
         }
         return new AlertTestResult(ok, statusCode, latencyMs, ok ? "投递成功" : (errMsg == null ? "投递失败" : errMsg));
-    }
-
-    private static String validateUrl(String raw) {
-        String trimmed = raw == null ? "" : raw.trim();
-        try {
-            URI uri = URI.create(trimmed);
-            String scheme = uri.getScheme();
-            if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
-                    || uri.getHost() == null || uri.getHost().isBlank()) {
-                throw GatewayException.badRequest("Webhook URL 必须是合法的 http 或 https 地址");
-            }
-            return trimmed;
-        } catch (IllegalArgumentException e) {
-            throw GatewayException.badRequest("Webhook URL 格式不合法");
-        }
     }
 
     private static List<String> validateEvents(List<String> rawEvents) {
