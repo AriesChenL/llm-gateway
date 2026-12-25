@@ -1,5 +1,6 @@
 package com.lynn.gateway.relay;
 
+import com.lynn.gateway.billing.TokenEstimator;
 import com.lynn.gateway.domain.Channel;
 import com.lynn.gateway.domain.FallbackPolicy;
 import com.lynn.gateway.observability.ResponsePreviewCapture;
@@ -24,8 +25,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -85,7 +86,9 @@ public class ResponseStreamer {
                 commitPassthroughHeaders(ctx.response(), upstream);
                 ctx.responsePreview(ResponsePreviewCapture.fromRawJson(
                         body, upstreamProtocol, candidateModel, traceProperties, json));
-                writeBody(ctx.response().getOutputStream(), readUsage(ctx, upstreamProtocol, body));
+                readUsage(ctx, upstreamProtocol, body);
+                if (ctx.usage().output == 0) ctx.deliveredTokens(estimateOutput(body));
+                writeBody(ctx.response().getOutputStream(), body);
                 return;
             }
 
@@ -120,62 +123,65 @@ public class ResponseStreamer {
         OutputStream out = null;
 
         String line;
-        while ((line = readLine(reader)) != null) {
-            if (!gate.released()) {
-                bufferedLines.add(line);
+        try {
+            while ((line = readLine(reader)) != null) {
+                if (!gate.released()) {
+                    bufferedLines.add(line);
+                    if (line.startsWith("data:")) {
+                        String data = line.substring(5).trim();
+                        if (!data.isEmpty() && !"[DONE]".equals(data)) {
+                            previewCollector.onRawSseData(data);
+                            if (data.contains("\"usage")) {
+                                bufferedUsageJson.add(data);
+                            }
+                            try {
+                                JsonNode node = json.readTree(data);
+                                gate.onSignal(ResponseQualityInspector.inspectRawStreamEvent(node));
+                            } catch (JacksonException ignored) {
+                                // 非 JSON 注释或心跳帧忽略
+                            }
+                        }
+                    }
+                    if (gate.released()) {
+                        if (onBeforeCommit != null) onBeforeCommit.run();
+                        commitPassthroughHeaders(ctx.response(), upstream);
+                        for (String usageJson : bufferedUsageJson) {
+                            readUsage(ctx, upstreamProtocol, usageJson);
+                        }
+                        bufferedUsageJson.clear();
+                        out = ctx.response().getOutputStream();
+                        flushBufferedPassthroughLines(ctx, out, bufferedLines);
+                        bufferedLines.clear();
+                    }
+                    continue;
+                }
+
+                if (!line.isEmpty()) ctx.firstByte();
                 if (line.startsWith("data:")) {
                     String data = line.substring(5).trim();
                     if (!data.isEmpty() && !"[DONE]".equals(data)) {
                         previewCollector.onRawSseData(data);
                         if (data.contains("\"usage")) {
-                            bufferedUsageJson.add(data);
-                        }
-                        try {
-                            JsonNode node = json.readTree(data);
-                            gate.onSignal(ResponseQualityInspector.inspectRawStreamEvent(node));
-                        } catch (JacksonException ignored) {
-                            // 非 JSON 注释或心跳帧忽略
+                            readUsage(ctx, upstreamProtocol, data);
                         }
                     }
                 }
-                if (gate.released()) {
-                    if (onBeforeCommit != null) onBeforeCommit.run();
-                    commitPassthroughHeaders(ctx.response(), upstream);
-                    for (String usageJson : bufferedUsageJson) {
-                        readUsage(ctx, upstreamProtocol, usageJson);
-                    }
-                    bufferedUsageJson.clear();
-                    out = ctx.response().getOutputStream();
-                    flushBufferedPassthroughLines(ctx, out, bufferedLines);
-                    bufferedLines.clear();
-                }
-                continue;
+                write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
             }
 
-            if (!line.isEmpty()) ctx.firstByte();
-            if (line.startsWith("data:")) {
-                String data = line.substring(5).trim();
-                if (!data.isEmpty() && !"[DONE]".equals(data)) {
-                    previewCollector.onRawSseData(data);
-                    if (data.contains("\"usage")) {
-                        readUsage(ctx, upstreamProtocol, data);
-                    }
+            if (!gate.released()) {
+                gate.onStreamEnd();
+                if (onBeforeCommit != null) onBeforeCommit.run();
+                commitPassthroughHeaders(ctx.response(), upstream);
+                for (String usageJson : bufferedUsageJson) {
+                    readUsage(ctx, upstreamProtocol, usageJson);
                 }
+                out = ctx.response().getOutputStream();
+                flushBufferedPassthroughLines(ctx, out, bufferedLines);
             }
-            write(out, (line + "\n").getBytes(StandardCharsets.UTF_8), line.isEmpty());
+        } finally {
+            finishPreview(ctx, previewCollector);
         }
-
-        if (!gate.released()) {
-            gate.onStreamEnd();
-            if (onBeforeCommit != null) onBeforeCommit.run();
-            commitPassthroughHeaders(ctx.response(), upstream);
-            for (String usageJson : bufferedUsageJson) {
-                readUsage(ctx, upstreamProtocol, usageJson);
-            }
-            out = ctx.response().getOutputStream();
-            flushBufferedPassthroughLines(ctx, out, bufferedLines);
-        }
-        ctx.responsePreview(previewCollector.finish());
         if (out != null) {
             write(out, new byte[0], true);
         }
@@ -192,6 +198,7 @@ public class ResponseStreamer {
     /** 将官方 SDK 返回的统一非流式响应编码为入口协议 JSON 并返回。 */
     public void writeCanonicalResponse(RelayContext ctx, CanonicalResponse canonical) throws IOException {
         canonical.usage().applyTo(ctx.usage());
+        if (ctx.usage().output == 0) ctx.deliveredTokens(TokenEstimator.ofJson(json.valueToTree(canonical.content())));
         ctx.responsePreview(ResponsePreviewCapture.fromCanonical(canonical, traceProperties, json));
         ObjectNode encoded = ctx.protocol().encodeResponse(canonical);
         HttpServletResponse res = ctx.response();
@@ -203,122 +210,111 @@ public class ResponseStreamer {
     /**
      * 通过厂商官方 SDK 发起流式调用，并把逐帧统一流事件实时编码为入口协议 SSE 输出。
      *
-     * <p>响应头延迟到第一帧事件到达时才提交：若官方 SDK 在首字节前抛出 401/429/5xx 等错误，
-     * 会保留 {@link SdkInvocationException} 供 {@code ForwardFilter} 熔断并无缝切换至下一渠道；
-     * 首字节已发出后若流中断，则包装为 {@link UpstreamStreamException} 记录流故障。
+     * <p>响应头延迟到第一帧到达时才提交，提交前先执行 {@code onBeforeCommit}（切换计价模型、记录渠道）：
+     * <ul>
+     *   <li>首字节前的 401/429/5xx 等错误原样抛出 {@link SdkInvocationException}，由 {@code ForwardFilter} 切换渠道；</li>
+     *   <li>首字节已发出后中断，包装为 {@link UpstreamStreamException} 记录流故障；</li>
+     *   <li>开启内容检测且后面还有候选时，先缓冲首段内容，命中空响应 / 拒答就放弃，不污染 {@code ctx.usage()}。</li>
+     * </ul>
      */
     public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
-                              String externalModel, String fallbackHeaderModel)
+                              String externalModel, FallbackPolicy.FallbackTriggers triggers,
+                              boolean allowContentFallback, HttpServletRequest clientReq, Runnable onBeforeCommit)
             throws SdkInvocationException, IOException {
-        streamFromSdk(ctx, sdk, channel, request, externalModel, fallbackHeaderModel, null, false);
-    }
-
-    /**
-     * 通过厂商官方 SDK 发起流式调用并支持可选的首段内容质量门控（空响应/拒答降级）。
-     * 当门控拒绝时，响应头尚未提交且不会污染 {@code ctx.usage()}。
-     */
-    public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
-                              String externalModel, String fallbackHeaderModel,
-                              FallbackPolicy.FallbackTriggers triggers, boolean allowContentFallback)
-            throws SdkInvocationException, IOException {
-        streamFromSdk(ctx, sdk, channel, request, externalModel, fallbackHeaderModel, triggers, allowContentFallback,
-                ctx.request());
-    }
-
-    public void streamFromSdk(RelayContext ctx, VendorSdkExecutor sdk, Channel channel, CanonicalRequest request,
-                              String externalModel, String fallbackHeaderModel,
-                              FallbackPolicy.FallbackTriggers triggers, boolean allowContentFallback,
-                              HttpServletRequest upstreamClientRequest)
-            throws SdkInvocationException, IOException {
-        HttpServletResponse res = ctx.response();
-        HttpServletRequest clientReq = upstreamClientRequest != null ? upstreamClientRequest : ctx.request();
         StreamEncoder encoder = ctx.protocol().newStreamEncoder(externalModel);
-        AtomicBoolean headersCommitted = new AtomicBoolean(false);
-        boolean inspect = allowContentFallback && triggers != null && triggers.needsResponseInspection();
         ResponsePreviewCapture.StreamCollector previewCollector =
                 ResponsePreviewCapture.newStreamCollector(traceProperties, json);
-
-        if (!inspect) {
-            try {
-                sdk.stream(channel, request, clientReq, event -> {
-                    previewCollector.onCanonicalEvent(event);
-                    if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
-                        usage.applyTo(ctx.usage());
-                    }
-                    List<String> frames = encoder.encode(event);
-                    writeSseFrames(ctx, res, headersCommitted, frames, fallbackHeaderModel);
-                });
-                writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
-                ctx.responsePreview(previewCollector.finish());
-            } catch (SdkInvocationException e) {
-                if (headersCommitted.get()) {
-                    ctx.responsePreview(previewCollector.finish());
-                    throw new UpstreamStreamException(new IOException(e));
-                }
-                throw e;
-            }
-            return;
-        }
-
-        ResponseQualityInspector.StreamQualityGate gate = new ResponseQualityInspector.StreamQualityGate(triggers);
-        List<String> bufferedFrames = new ArrayList<>();
-        List<CanonicalUsage> bufferedUsages = new ArrayList<>();
+        boolean inspect = allowContentFallback && triggers != null && triggers.needsResponseInspection();
+        ResponseQualityInspector.StreamQualityGate gate =
+                inspect ? new ResponseQualityInspector.StreamQualityGate(triggers) : null;
+        SdkFrameWriter out = new SdkFrameWriter(ctx, onBeforeCommit, !inspect);
         AtomicReference<ResponseFallbackTriggeredException> triggeredRef = new AtomicReference<>();
 
         try {
             sdk.stream(channel, request, clientReq, event -> {
                 previewCollector.onCanonicalEvent(event);
-                if (!gate.released()) {
-                    if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
-                        bufferedUsages.add(usage);
-                    }
+                if (gate != null && !gate.released()) {
                     try {
                         gate.onCanonicalEvent(event);
                     } catch (ResponseFallbackTriggeredException ex) {
+                        // 有的 SDK 会把回调里的异常包一层，这里留一份原样抛出
                         triggeredRef.set(ex);
                         throw ex;
                     }
-                    List<String> frames = encoder.encode(event);
-                    if (frames != null) bufferedFrames.addAll(frames);
-                    if (gate.released()) {
-                        for (CanonicalUsage u : bufferedUsages) u.applyTo(ctx.usage());
-                        bufferedUsages.clear();
-                        writeSseFrames(ctx, res, headersCommitted, bufferedFrames, fallbackHeaderModel);
-                        bufferedFrames.clear();
-                    }
+                    out.accept(event, encoder.encode(event));
+                    if (gate.released()) out.release();
                     return;
                 }
-
-                if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
-                    usage.applyTo(ctx.usage());
-                }
-                List<String> frames = encoder.encode(event);
-                writeSseFrames(ctx, res, headersCommitted, frames, fallbackHeaderModel);
+                out.accept(event, encoder.encode(event));
             });
-
-            if (!gate.released()) {
-                gate.onStreamEnd();
-                for (CanonicalUsage u : bufferedUsages) u.applyTo(ctx.usage());
-                bufferedUsages.clear();
-                List<String> finishFrames = encoder.finish();
-                if (finishFrames != null) bufferedFrames.addAll(finishFrames);
-                writeSseFrames(ctx, res, headersCommitted, bufferedFrames, fallbackHeaderModel);
-                bufferedFrames.clear();
-            } else {
-                writeSseFrames(ctx, res, headersCommitted, encoder.finish(), fallbackHeaderModel);
-            }
-            ctx.responsePreview(previewCollector.finish());
-        } catch (ResponseFallbackTriggeredException e) {
-            throw e;
+            if (gate != null && !gate.released()) gate.onStreamEnd();
+            out.accept(null, encoder.finish());
+            out.release();
         } catch (SdkInvocationException e) {
-            if (triggeredRef.get() != null) {
-                throw triggeredRef.get();
-            }
-            if (headersCommitted.get()) {
-                ctx.responsePreview(previewCollector.finish());
-                throw new UpstreamStreamException(new IOException(e));
-            }
+            if (triggeredRef.get() != null) throw triggeredRef.get();
+            if (out.committed()) throw new UpstreamStreamException(new IOException(e));
             throw e;
+        } finally {
+            finishPreview(ctx, previewCollector);
+        }
+    }
+
+    /** 把编码好的 SSE 帧写给调用方；放行之前先缓冲，用量也等放行后才计入。 */
+    private static final class SdkFrameWriter {
+        private final RelayContext ctx;
+        private final Runnable onBeforeCommit;
+        private final List<String> buffered = new ArrayList<>();
+        private CanonicalUsage bufferedUsage;
+        private boolean released;
+        private boolean committed;
+
+        SdkFrameWriter(RelayContext ctx, Runnable onBeforeCommit, boolean released) {
+            this.ctx = ctx;
+            this.onBeforeCommit = onBeforeCommit;
+            this.released = released;
+        }
+
+        boolean committed() { return committed; }
+
+        void accept(CanonicalStreamEvent event, List<String> frames) throws ClientDisconnectedException {
+            if (event instanceof CanonicalStreamEvent.UsageDelta(var usage)) {
+                if (released) usage.applyTo(ctx.usage());
+                else bufferedUsage = usage;
+            }
+            if (frames == null) return;
+            if (!released) {
+                buffered.addAll(frames);
+                return;
+            }
+            for (String frame : frames) writeFrame(frame);
+        }
+
+        void release() throws ClientDisconnectedException {
+            if (released) return;
+            released = true;
+            if (bufferedUsage != null) bufferedUsage.applyTo(ctx.usage());
+            for (String frame : buffered) writeFrame(frame);
+            buffered.clear();
+        }
+
+        private void writeFrame(String frame) throws ClientDisconnectedException {
+            if (frame == null || frame.isEmpty()) return;
+            HttpServletResponse res = ctx.response();
+            if (!committed) {
+                committed = true;
+                onBeforeCommit.run();
+                res.setStatus(200);
+                res.setContentType("text/event-stream; charset=utf-8");
+                res.setHeader("Cache-Control", "no-cache");
+            }
+            ctx.firstByte();
+            try {
+                OutputStream out = res.getOutputStream();
+                out.write(frame.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            } catch (IOException e) {
+                throw new ClientDisconnectedException(e);
+            }
         }
     }
 
@@ -406,39 +402,28 @@ public class ResponseStreamer {
             }
             write(out, new byte[0], true);
         } finally {
-            ctx.responsePreview(previewCollector.finish());
+            finishPreview(ctx, previewCollector);
         }
     }
 
-    private static void writeSseFrames(RelayContext ctx, HttpServletResponse res,
-                                       AtomicBoolean headersCommitted, List<String> frames,
-                                       String fallbackHeaderModel)
-            throws ClientDisconnectedException {
-        if (frames == null || frames.isEmpty()) return;
-        for (String frame : frames) {
-            if (frame == null || frame.isEmpty()) continue;
-            if (headersCommitted.compareAndSet(false, true)) {
-                res.setStatus(200);
-                res.setContentType("text/event-stream; charset=utf-8");
-                res.setHeader("Cache-Control", "no-cache");
-                if (fallbackHeaderModel != null) {
-                    res.setHeader("x-fallback-model", fallbackHeaderModel);
-                }
-            }
-            ctx.firstByte();
-            try {
-                OutputStream out = res.getOutputStream();
-                out.write(frame.getBytes(StandardCharsets.UTF_8));
-                out.flush();
-            } catch (IOException e) {
-                throw new ClientDisconnectedException(e);
-            }
-        }
-    }
-
-    private byte[] readUsage(RelayContext ctx, ProtocolAdapter upstreamProtocol, byte[] body) {
+    private void readUsage(RelayContext ctx, ProtocolAdapter upstreamProtocol, byte[] body) {
         readUsage(ctx, upstreamProtocol, new String(body, StandardCharsets.UTF_8));
-        return body;
+    }
+
+    /** 各协议的输出内容都在这几个顶层字段里，外层的 id、model 等不计入。 */
+    private double estimateOutput(byte[] body) {
+        try {
+            JsonNode root = json.readTree(body);
+            return Stream.of("choices", "content", "output", "candidates")
+                    .mapToDouble(k -> TokenEstimator.ofJson(root.get(k))).sum();
+        } catch (JacksonException e) {
+            return 0;
+        }
+    }
+
+    private static void finishPreview(RelayContext ctx, ResponsePreviewCapture.StreamCollector collector) {
+        ctx.responsePreview(collector.finish());
+        ctx.deliveredTokens(collector.estimatedTokens());
     }
 
     private void readUsage(RelayContext ctx, ProtocolAdapter upstreamProtocol, String jsonText) {

@@ -95,8 +95,9 @@ public final class OpenRouterPricingParser {
                     || inputPrice.signum() < 0 || outputPrice.signum() < 0) {
                 continue;
             }
-            BigDecimal cacheRead = nonNegativeOrZero(perMillionOrNull(pricing.get("input_cache_read")));
-            BigDecimal cacheWrite = nonNegativeOrZero(perMillionOrNull(pricing.get("input_cache_write")));
+            // 没标缓存价不等于免费，按普通输入价计
+            BigDecimal cacheRead = overridePrice(pricing.get("input_cache_read"), inputPrice);
+            BigDecimal cacheWrite = overridePrice(pricing.get("input_cache_write"), inputPrice);
 
             int slash = id.indexOf('/');
             String rawProvider = id.substring(0, slash).toLowerCase(Locale.ROOT);
@@ -291,10 +292,6 @@ public final class OpenRouterPricingParser {
         } catch (NumberFormatException e) {
             return null;
         }
-    }
-
-    private static BigDecimal nonNegativeOrZero(BigDecimal v) {
-        return v == null || v.signum() < 0 ? BigDecimal.ZERO : v;
     }
 
     private static BigDecimal overridePrice(JsonNode node, BigDecimal fallback) {

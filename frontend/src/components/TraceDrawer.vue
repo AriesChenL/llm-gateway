@@ -17,7 +17,7 @@ export interface Log {
   traceId: string; createdAt: string; userId: number; apiKeyId: number; model: string; requestedModel: string | null
   upstreamModel: string | null; stream: boolean; channelId: number | null; statusCode: number | null; error: string | null
   attempts: Attempt[]; ttftMs: number | null; durationMs: number
-  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number
+  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cost: number; usageEstimated?: boolean
   systemHash?: string | null; prefixHash?: string | null; messageCount?: number | null; requestPreview?: string | null
   responsePreview?: string | null; sessionId?: string | null; customHeaders?: Record<string, string> | null
   fallbackFromModel?: string | null; fallbackReason?: string | null; clientApp?: string | null
@@ -190,7 +190,7 @@ function openSessionReplay() {
           <div><span>缓存读</span><b class="num">{{ fmtInt(log.cacheReadTokens) }}</b></div>
           <div><span>缓存写</span><b class="num">{{ fmtInt(log.cacheWriteTokens) }}</b></div>
           <div><span>输出</span><b class="num">{{ fmtInt(log.outputTokens) }}</b></div>
-          <div class="cost"><span>费用</span><b><Money :value="log.cost" /></b></div>
+          <div class="cost"><span>费用<template v-if="log.usageEstimated">（上游未返回完整用量，按内容长度估算）</template></span><b><Money :value="log.cost" /></b></div>
         </div>
 
         <section v-if="hasPrefixDiagnostics" class="drawer-sec">

@@ -1,6 +1,8 @@
 package com.lynn.gateway.relay;
 
+import com.lynn.gateway.billing.BillingService;
 import com.lynn.gateway.billing.Quote;
+import com.lynn.gateway.billing.TokenEstimator;
 import com.lynn.gateway.domain.ApiKey;
 import com.lynn.gateway.domain.Attempt;
 import com.lynn.gateway.domain.RequestLog;
@@ -11,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +55,9 @@ public class RelayContext {
     private String sessionId;
     private Map<String, String> customHeaders;
     private String responsePreview;
+    private BillingService.Hold hold;
+    private double deliveredTokens;
+    private boolean usageEstimated;
 
     public RelayContext(ProtocolAdapter protocol, HttpServletRequest request, HttpServletResponse response) {
         this(protocol, RelayOperation.CHAT, request, response);
@@ -133,6 +139,32 @@ public class RelayContext {
         this.stream = stream;
     }
 
+    public BillingService.Hold hold() { return hold; }
+    public void hold(BillingService.Hold hold) { this.hold = hold; }
+
+    public long estimatedInputTokens() { return Math.round(TokenEstimator.ofJson(body)); }
+
+    /** 已读到的上游输出内容的估算 Token 数，仅在上游没给完整用量时使用。 */
+    public void deliveredTokens(double tokens) { this.deliveredTokens = tokens; }
+
+    /**
+     * 上游没给用量，或在最后的用量帧之前中断时，按已发送的请求与已收到的内容估算，避免按 0 计费。
+     * 只处理上游确实成功应答过的请求。
+     */
+    public void estimateMissingUsage() {
+        if (channelId == null || statusCode == null || statusCode / 100 != 2) return;
+        boolean noUsage = usage.totalInput() == 0 && usage.output == 0;
+        if (noUsage) {
+            usage.input = estimatedInputTokens();
+            usageEstimated = usage.input > 0;
+        }
+        long delivered = Math.round(deliveredTokens);
+        if (delivered > usage.output && (noUsage || error != null)) {
+            usage.output = delivered;
+            usageEstimated = true;
+        }
+    }
+
     public void quoted(Quote quote) { this.quote = quote; }
 
     /** 把调用方发来的名字（可能是别名）换成统一的对外模型名。 */
@@ -172,11 +204,12 @@ public class RelayContext {
     public RequestLog toLog(BigDecimal cost, int finalDurationMs) {
         TracePrefixSnapshot snap = deferredPrefixSnapshot != null ? deferredPrefixSnapshot.get() : null;
         if (snap == null) snap = TracePrefixSnapshot.EMPTY;
-        return new RequestLog(traceId, null, apiKey.userId(), apiKey.id(), traceProtocol(), reportedModel(),
+        return new RequestLog(traceId, startedAt.plusMillis(finalDurationMs).atOffset(ZoneOffset.UTC), apiKey.userId(), apiKey.id(), traceProtocol(), reportedModel(),
                 modelResolved ? requestedModel : model, stream, channelId,
                 upstreamModel, statusCode, error, List.copyOf(attempts), ttftMs, finalDurationMs,
                 usage.input, usage.output, usage.cacheRead, usage.cacheWrite, cost,
                 snap.systemHash(), snap.prefixHash(), snap.messageCount(), snap.requestPreview(),
-                fallbackFromModel, fallbackReason, clientApp, sessionId, customHeaders, responsePreview);
+                fallbackFromModel, fallbackReason, clientApp, sessionId, customHeaders, responsePreview,
+                usageEstimated);
     }
 }

@@ -111,19 +111,13 @@ public class AnalyticsRepository {
                                k.user_id, u.name,
                                (select max(l.created_at) from request_logs l where l.api_key_id = k.id),
                                coalesce(s.requests, 0), coalesce(s.cost, 0),
-                               case
-                                 when k.budget_usd is null then null
-                                 when coalesce(k.budget_period, 'monthly') = 'total' then
-                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id), 0)
-                                 when k.budget_period = 'daily' then
-                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id
-                                     and l.created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'), 0)
-                                 when k.budget_period = 'weekly' then
-                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id
-                                     and l.created_at >= date_trunc('week', now() at time zone 'UTC') at time zone 'UTC'), 0)
-                                 else
-                                   coalesce((select sum(l.cost) from request_logs l where l.api_key_id = k.id
-                                     and l.created_at >= date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'), 0)
+                               case when k.budget_usd is null then null else
+                                 coalesce((select sum(c.cost) from api_key_daily_costs c where c.api_key_id = k.id
+                                   and c.day >= case coalesce(k.budget_period, 'monthly')
+                                     when 'total' then date '-infinity'
+                                     when 'daily' then cast(now() at time zone 'UTC' as date)
+                                     when 'weekly' then cast(date_trunc('week', now() at time zone 'UTC') as date)
+                                     else cast(date_trunc('month', now() at time zone 'UTC') as date) end), 0)
                                end
                         from api_keys k
                         join users u on u.id = k.user_id

@@ -33,6 +33,8 @@ import org.springframework.stereotype.Component;
 public class PricingCalculator implements PricingPolicy {
     private static final BigDecimal MILLION = BigDecimal.valueOf(1_000_000L);
     private static final int COST_SCALE = 10;
+    /** Anthropic 缓存写入：5 分钟档是输入价的 1.25 倍，1 小时档是 2 倍，即在配置的写入价上再加 60%。 */
+    private static final BigDecimal LONG_CACHE_SURCHARGE = new BigDecimal("0.6");
 
     public record UnitPrices(
             BigDecimal inputPrice,
@@ -82,7 +84,14 @@ public class PricingCalculator implements PricingPolicy {
     @Override
     public BigDecimal cost(ModelPrice price, BigDecimal channelMultiplier, Usage usage, Instant timestamp) {
         if (price == null || usage == null) return BigDecimal.ZERO;
-        return calculate(price, usage.input, usage.cacheRead, usage.cacheWrite, usage.output, timestamp, channelMultiplier);
+        Breakdown base = calculateDetailed(price, usage.input, usage.cacheRead, usage.cacheWrite, usage.output,
+                timestamp, channelMultiplier);
+        long longCache = Math.clamp(usage.cacheWrite1h, 0, Math.max(0, usage.cacheWrite));
+        if (longCache == 0) return base.totalCostUsd();
+        BigDecimal surcharge = base.effectivePrices().cacheWritePrice()
+                .multiply(LONG_CACHE_SURCHARGE).multiply(BigDecimal.valueOf(longCache)).multiply(base.channelMultiplier())
+                .divide(MILLION, COST_SCALE, RoundingMode.HALF_UP);
+        return base.totalCostUsd().add(surcharge);
     }
 
     /**

@@ -22,7 +22,8 @@ RUN (command -v curl >/dev/null 2>&1 || (apt-get update && apt-get install -y --
     && useradd --system --gid gateway --home /app --shell /usr/sbin/nologin gateway
 
 COPY --from=build /workspace/target/*.jar /app/app.jar
-RUN chown -R gateway:gateway /app
+# 数据库故障时结算记录暂存在 /app/data，需要挂载持久卷
+RUN mkdir -p /app/data && chown -R gateway:gateway /app
 
 USER gateway
 
