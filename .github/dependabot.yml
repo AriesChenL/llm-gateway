@@ -8,10 +8,16 @@ updates:
     directory: /frontend
     schedule: { interval: weekly }
     groups: { frontend: { patterns: ['*'] } }
+    ignore:
+      # vue-tsc 还不支持 TypeScript 7，支持后删掉这条
+      - { dependency-name: typescript, update-types: ['version-update:semver-major'] }
   - package-ecosystem: npm
     directory: /cli
     schedule: { interval: weekly }
     groups: { cli: { patterns: ['*'] } }
+    ignore:
+      # 类型定义要跟着支持的最低 Node 版本走，不追最新
+      - { dependency-name: '@types/node', update-types: ['version-update:semver-major'] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
