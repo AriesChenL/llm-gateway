@@ -1,6 +1,6 @@
 /*
  * 全站外观，按 Apple 人机界面规范整理：
- * - 蓝色只表示「可以点、已选中」，绿 / 黄 / 红只表示状态，同一种颜色不表达两种意思
+ * - 主色只有黑白：浅色用近黑、深色用近白，表示「可以点、已选中」；绿 / 黄 / 红只表示状态
  * - 半透明材质只用在浮于内容之上的侧边栏和顶栏，内容区一律用实色
  * - 深色模式里，越靠前的层越亮；系统开启「增强对比度」「降低透明度」时有对应的配色
  * 浅色为默认值，html.dark 切换深色（跟随系统，见 theme.ts）。字号用整数 px，字重只用 400 / 500 / 600。
@@ -20,14 +20,14 @@
   --surface-input-hover: #FFFFFF;
   --surface-row-hover: #F7F7F9;
   --surface-row-hover-solid: #F7F7F9;
-  --surface-row-selected: #EAF2FE;
+  --surface-row-selected: #ECECEF;
   --surface-overlay: #FFFFFF;
 
   /* 表格固定列 100% 不透明实色与横向常显胶囊滚动条 */
   --table-fixed-bg: #FFFFFF;
   --table-fixed-header-bg: #FAFAFB;
   --table-fixed-hover-bg: #F7F7F9;
-  --table-fixed-selected-bg: #EAF2FE;
+  --table-fixed-selected-bg: #ECECEF;
   --table-fixed-off-bg: #FFFFFF;
   --table-fixed-shadow: -8px 0 12px -8px rgba(0, 0, 0, 0.08);
   --table-scrollbar-thumb: #A1A1A8;
@@ -60,17 +60,17 @@
   /* primary 是实心按钮，accent 是文字、描边和选中态；brand 只用于标志 */
   --brand-bg: #1D1D1F;
   --brand-ink: #FFFFFF;
-  --primary-bg: #1E6EF4;
-  --primary-hover: #1A63DD;
-  --primary-active: #1556C2;
+  --primary-bg: #1D1D1F;
+  --primary-hover: #3A3A3F;
+  --primary-active: #000000;
   --primary-ink: #FFFFFF;
   --brand-accent: #16A34A;
 
-  --accent: #1459CF;
-  --accent-hover: #104AB0;
-  --accent-active: #0D3F96;
-  --accent-soft: rgba(30, 110, 244, 0.10);
-  --accent-border: rgba(30, 110, 244, 0.24);
+  --accent: #1D1D1F;
+  --accent-hover: #3A3A3F;
+  --accent-active: #000000;
+  --accent-soft: rgba(0, 0, 0, 0.06);
+  --accent-border: rgba(0, 0, 0, 0.18);
   --accent-ink: #FFFFFF;
 
   /* 柔彩语义色 */
@@ -172,13 +172,13 @@ html.dark {
   --surface-input-hover: #1C1C1F;
   --surface-row-hover: #26262A;
   --surface-row-hover-solid: #26262A;
-  --surface-row-selected: #1B2F4D;
+  --surface-row-selected: #35353B;
   --surface-overlay: #2A2A2E;
 
   --table-fixed-bg: #1F1F22;
   --table-fixed-header-bg: #26262A;
   --table-fixed-hover-bg: #26262A;
-  --table-fixed-selected-bg: #1B2F4D;
+  --table-fixed-selected-bg: #35353B;
   --table-fixed-off-bg: #1F1F22;
   --table-fixed-shadow: -8px 0 12px -8px rgba(0, 0, 0, 0.45);
   --table-scrollbar-thumb: #5C5C64;
@@ -203,18 +203,18 @@ html.dark {
   --border-default: rgba(255, 255, 255, 0.14);
   --border-strong: rgba(255, 255, 255, 0.26);
 
-  --primary-bg: #1E6EF4;
-  --primary-hover: #3B82F7;
-  --primary-active: #1A63DD;
-  --primary-ink: #FFFFFF;
+  --primary-bg: #F5F5F7;
+  --primary-hover: #FFFFFF;
+  --primary-active: #D8D8DD;
+  --primary-ink: #1D1D1F;
   --brand-accent: #34D399;
 
-  --accent: #5CB8FF;
-  --accent-hover: #85CAFF;
-  --accent-active: #3DA5F5;
-  --accent-soft: rgba(92, 184, 255, 0.16);
-  --accent-border: rgba(92, 184, 255, 0.34);
-  --accent-ink: #0B0D11;
+  --accent: #F5F5F7;
+  --accent-hover: #FFFFFF;
+  --accent-active: #D8D8DD;
+  --accent-soft: rgba(255, 255, 255, 0.10);
+  --accent-border: rgba(255, 255, 255, 0.26);
+  --accent-ink: #1D1D1F;
 
   --ok-bg: rgba(34, 197, 94, 0.14);
   --ok-text: #4ADE80;
@@ -276,8 +276,8 @@ html.dark {
     --border-default: #86868E;
     --border-strong: #5C5C64;
     --control-off: #6A6A70;
-    --accent: #0B45A8;
-    --primary-bg: #0B50C4;
+    --accent: #000000;
+    --primary-bg: #000000;
     --fill: rgba(118, 118, 128, 0.24);
   }
 
@@ -287,7 +287,7 @@ html.dark {
     --border-subtle: rgba(255, 255, 255, 0.34);
     --border-default: rgba(255, 255, 255, 0.5);
     --border-strong: rgba(255, 255, 255, 0.7);
-    --accent: #8FD0FF;
+    --accent: #FFFFFF;
     --fill: rgba(235, 235, 245, 0.26);
   }
 }
@@ -1161,8 +1161,23 @@ textarea:focus-visible {
   margin-left: -4px;
 }
 
+/* 深色模式主色是近白，组件库写死的白字、白勾要换成深色才看得见 */
+.el-radio {
+  --el-radio-input-border: 1px solid var(--control-off);
+}
+.el-radio__input.is-checked .el-radio__inner::after {
+  background-color: var(--accent-ink);
+}
+:is(.el-date-table, .el-month-table, .el-year-table) td:is(.current, .selected, .start-date, .end-date):not(.disabled) .el-date-table-cell__text {
+  color: var(--accent-ink);
+}
+.el-button--primary.is-plain {
+  --el-button-hover-text-color: var(--accent-ink);
+}
+
 .el-checkbox {
   --el-checkbox-border-radius: 4px;
+  --el-checkbox-checked-icon-color: var(--accent-ink);
   --el-checkbox-input-border: 1px solid var(--control-off);
   height: auto;
   min-height: 32px;
@@ -1175,7 +1190,7 @@ textarea:focus-visible {
   color: var(--text-secondary);
 }
 
-/* 有值的筛选项：克制柔蓝底提示生效条件 */
+/* 有值的筛选项：浅灰底加描边，提示正在生效 */
 .filter-active .el-select__wrapper,
 .filter-active .el-input__wrapper,
 .filter-active.el-date-editor {
@@ -1282,6 +1297,13 @@ textarea:focus-visible {
   --el-button-hover-bg-color: color-mix(in srgb, var(--danger-bg) 88%, black);
   --el-button-hover-border-color: color-mix(in srgb, var(--danger-bg) 88%, black);
   --el-button-hover-text-color: #FFFFFF;
+}
+
+/* 主色与正文同色，文字链接靠下划线区分 */
+.el-button--primary.is-link > span,
+:is(.md-link, .link-btn, .guide-link, .inline-action, .jump-link, .mini-link, .foot-link.accent) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .el-button.is-link {

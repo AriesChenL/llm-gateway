@@ -1241,7 +1241,6 @@ function goChannels() {
   font-weight: 500;
   cursor: pointer;
 }
-.link-btn:hover { text-decoration: underline; }
 .link-btn.muted-link { color: var(--text-tertiary); font-weight: 400; }
 .link-btn.muted-link:hover { color: var(--text-primary); }
 
