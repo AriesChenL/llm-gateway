@@ -683,5 +683,4 @@ const rowClass = ({ row }: { row: KeyRow }) => (row.enabled ? '' : 'is-off')
   color: var(--accent);
   cursor: pointer;
 }
-.guide-link:hover { text-decoration: underline; }
 </style>

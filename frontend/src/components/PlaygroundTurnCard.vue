@@ -506,9 +506,7 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 }
 .markdown :deep(.md-link) {
   color: var(--accent);
-  text-decoration: none;
 }
-.markdown :deep(.md-link:hover) { text-decoration: underline; }
 .markdown :deep(.md-code-wrap) {
   margin: 10px 0;
   border-radius: var(--r-md);
@@ -635,7 +633,6 @@ const cacheStatusBadge = computed<{ kind: BadgeKind; label: string }>(() => {
 }
 .foot-link:hover:not(:disabled) { color: var(--text-primary); }
 .foot-link.accent { color: var(--accent); }
-.foot-link.accent:hover { text-decoration: underline; }
 .foot-link:disabled { opacity: 0.4; cursor: not-allowed; }
 
 @media (prefers-reduced-motion: reduce) {

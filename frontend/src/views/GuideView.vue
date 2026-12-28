@@ -662,7 +662,6 @@ function goTrace() {
   color: var(--accent);
   cursor: pointer;
 }
-.inline-action:hover { text-decoration: underline; }
 
 .mono-input :deep(.el-input__inner),
 .mono-select :deep(.el-select__selected-item) {
@@ -1098,7 +1097,6 @@ function goTrace() {
   cursor: pointer;
   white-space: nowrap;
 }
-.jump-link:hover { text-decoration: underline; }
 
 .status-reason {
   margin: 0;

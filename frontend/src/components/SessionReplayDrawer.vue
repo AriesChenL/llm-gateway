@@ -461,9 +461,6 @@ function openInLogs() {
   color: var(--accent);
   cursor: pointer;
 }
-.mini-link:hover {
-  text-decoration: underline;
-}
 .turns-list {
   list-style: none;
   margin: 0;

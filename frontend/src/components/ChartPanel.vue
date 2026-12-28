@@ -55,8 +55,8 @@ const description = computed(() => {
 })
 
 // 浅色一组与白底的对比度都不低于 3:1
-const LIGHT = ['#1E6EF4', '#C2710C', '#15924A', '#DB2777', '#7C5CF0', '#0D9488']
-const DARK = ['#5CB8FF', '#FBBF24', '#34D399', '#F472B6', '#A78BFA', '#2DD4BF']
+const LIGHT = ['#1D1D1F', '#C2710C', '#15924A', '#DB2777', '#7C5CF0', '#0D9488']
+const DARK = ['#F5F5F7', '#FBBF24', '#34D399', '#F472B6', '#A78BFA', '#2DD4BF']
 
 const palette = computed(() => (isDark.value ? DARK : LIGHT))
 

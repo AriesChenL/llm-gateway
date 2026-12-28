@@ -45,7 +45,7 @@ Layout (`com.lynn.gateway`):
     - `.el-dialog` is already capped to the viewport with a scrolling body and fixed footer; don't add inner `max-height`s. Dialogs that show a secret once must disable closing by mask click and Esc.
     - Flex containers with `gap` that hold several `el-button`s must be listed in the `margin-left: 0` rule in `theme.css`.
   - Look and behaviour follow the Apple HIG:
-    - Blue (`--accent` for text/outline/selection, `--primary-bg` for solid buttons) means interactive or selected; green/amber/red mean status only. At most one solid primary button per area, everything else uses `--fill`. Text contrast is at least 4.5:1.
+    - The accent is monochrome, near-black in light and near-white in dark (`--accent` for text/outline/selection, `--primary-bg` for solid buttons), and means interactive or selected; text links are underlined because they share the text color; green/amber/red mean status only. At most one solid primary button per area, everything else uses `--fill`. Text contrast is at least 4.5:1.
     - Translucent material is only for the sidebar and the top bar, never for content. Charts, tables and dialogs stay opaque.
     - Never show a failed load as "no data": load with `useLoad` and render `TableSkeleton` -> `LoadError` -> `EmptyState` -> data; show `-` instead of 0 until `loaded`. `api()` toasts failed writes itself and leaves failed reads to the page.
     - Form dialogs use `useUnsavedGuard` as `:before-close` and submit through `<el-form id @submit.prevent>` + `native-type="submit" form="id"`; full-page forms use `useLeaveGuard`. Validation errors go next to the field, not into a toast.
